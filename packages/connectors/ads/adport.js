@@ -133,6 +133,25 @@ async function createAdportMetaReader(scope, accessToken, fetchImpl = fetch) {
       if (rows.length > 1) throw new TypeError('Meta returned more than one account/day row');
       return rows.map(row => mapMetaDaily(row, trusted, account, day));
     },
+    async readCampaignDaily(id, day) {
+      const account = selected(id);
+      if (!validDay(day)) throw new TypeError('Expected a completed reporting day');
+      const rows = await read(() => provider('act_' + account.id + '/insights').insights({
+        account_id: account.id, level: 'campaign',
+        fields: [...METRICS, 'campaign_id', 'campaign_name'], limit: 101,
+        time_range: { since: day, until: day },
+      }));
+      if (rows.length > 100) throw new TypeError('Campaign report exceeds the 100 row limit');
+      const seen = new Set();
+      return rows.map(row => {
+        if (typeof row.campaign_id !== 'string' || !/^\d{1,32}$/.test(row.campaign_id) || seen.has(row.campaign_id)) {
+          throw new TypeError('Invalid campaign report grain');
+        }
+        seen.add(row.campaign_id);
+        return { ...mapMetaDaily(row, trusted, account, day), campaignId: row.campaign_id,
+          name: typeof row.campaign_name === 'string' ? row.campaign_name : null };
+      });
+    },
   });
 }
 

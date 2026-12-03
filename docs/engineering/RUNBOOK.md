@@ -83,3 +83,13 @@ Record deployment endpoints (nonsecret), environment names, operator contact, sy
 | KiotViet | `clientId`, `clientSecret`, `retailerName` |
 
 Rotate Shopee and TikTok Shop pilot tokens through the approved credential store and reload the profile. Keep raw values out of Git, chat and logs. Use `python -B scripts/local_dashboard.py --test --browser` for the disposable path.
+
+### First read-only pilot
+
+Start with a single approved Meta ad account and Shopee shop. Record the app access or review status, read scopes, asset ownership, API version, credential reference and rotation owner in AUTH-01B. Grant only the profile operations selected for the pilot. Meta campaign/day statistics additionally use `campaign_performance`.
+
+Use Integration Center to activate the pending connection, discover the approved asset and test access. Select one completed day for Meta performance and one short Shopee order window. Reconcile spend and currency against Ads Manager, and order IDs, order status and reported amounts against Seller Centre. Record timezone, data grain and the evidence timestamp. Once an owner records successful bounded verification and worker grants, sync one completed day and reconcile the corresponding provider reports. Record separate authorization, live-read and sync results per provider. Keep commerce settlement outside canonical sales until the settlement policy is approved.
+
+### Optional offline marketing audit
+
+Deploy the MIT Claude Ads source at commit `660b53340df3a0fb58347d3b4ea5bd4feff3145b` with its `plugins/paid-ads` control-plane resources. Set `MARCOM_CLAUDE_ADS_ROOT` to that checkout and `MARCOM_CLAUDE_ADS_PYTHON` to the absolute path of a Python 3.11+ interpreter. The web server passes a normalized one-account snapshot by stdin and invokes `claude_ads_core.diagnostics.run_diagnostics`. The host does not need API credentials for this audit. Without the optional runtime the UI still reports source coverage. Missing campaign, search-term and conversion evidence leaves waste and score unknown.

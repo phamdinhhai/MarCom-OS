@@ -51,6 +51,9 @@ async function directRead(reader, asset, { operation, day, recordId }) {
   if (operation === 'performance') {
     return { rows: (await reader.readDaily(id, day)).map(({ tenantId, connectionId, ...row }) => row) };
   }
+  if (operation === 'campaign_performance') {
+    return { rows: (await reader.readCampaignDaily(id, day)).map(({ tenantId, connectionId, ...row }) => row) };
+  }
   if (reader.listAccounts) {
     const accounts = await reader.listAccounts();
     const account = accounts.find(row => row.id === id && row.currency === asset.currency &&

@@ -44,3 +44,9 @@ Copy [SESSION_TEMPLATE](../templates/SESSION_TEMPLATE.md) below, append in chron
 - `npm.cmd test`, `& ./scripts/test-db.ps1` and `python -B scripts/local_dashboard.py --test --browser` passed. Local fixture checks covered authorization, direct-read provenance and unchanged sync rows, disconnect, product activity and date filtering. [Evidence](../evidence/P0-004.md)
 - Reviewed pinned upstream module paths. No dependency was added. Live provider APIs remain blocked pending operation-specific authorized assets. [Source audit](../integrations/SOURCE_AUDIT.md)
 - Restarted the disposable dashboard at `http://127.0.0.1:4173` and verified HTTP 200. [Local runbook](../engineering/RUNBOOK.md)
+
+## P0-005 — 2026-12-03
+
+- Owner Codex. Started from P0-004 `d7e90fc` and retained screenshot commit `fb762c8`. Adopted Chart.js, Meta campaign/day Insights and optional pinned Claude Ads diagnostics. Kept the existing Bootstrap stack, schema, RLS and worker. [ADR-0008](../adr/0008-product-reporting-and-audit.md)
+- Delivered Overview charts, campaign search/sort/pagination, commerce filters and details, P&L coverage, and provider connection cards. Prepared CRM/n8n reference envelope.
+- Ran connector, workflow contract, disposable SQL, PostgREST/Chromium and offline diagnostics checks. Captured the full fixture dashboard. No approvals or live provider evidence were supplied. [Evidence](../evidence/P0-005.md)

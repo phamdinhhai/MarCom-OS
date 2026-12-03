@@ -8,7 +8,7 @@ aside { background: #142c24; padding: 28px 18px; color: #e2eee8; }
 nav { display: grid; gap: 4px; }
 nav a { color: #c1d7cb; padding: 9px 11px; border-radius: 7px; font-size: .9rem; text-decoration: none; }
 nav a:hover, nav a:focus-visible, nav a.nav-current { background: #2b5946; color: white; }
-main { width: min(1330px, 100%); padding: 38px clamp(20px, 4vw, 60px); margin-inline: auto; }
+main { width: min(1330px, 100%); min-width: 0; padding: 38px clamp(20px, 4vw, 60px); margin-inline: auto; }
 header { display: flex; gap: 16px; justify-content: space-between; align-items: flex-end; margin-bottom: 26px; flex-wrap: wrap; }
 header h1 { margin: 9px 0 5px; font-size: clamp(1.55rem, 3vw, 2.3rem); letter-spacing: -.045em; }
 header p, .hint { color: var(--muted); margin: 0; }
@@ -20,6 +20,32 @@ header form:last-child { text-align: right; }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .metric h2 { font-size: .86rem; color: var(--muted); margin: 0 0 16px; }
 .metric strong { font-size: clamp(1.12rem, 2.35vw, 1.9rem); display: block; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.metric-comparison { display: block; color: #3d8360; margin-top: 8px; font-weight: 600; }
+.dashboard-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 20px 0; }
+.chart-panel { min-height: 270px; }
+.chart-frame { height: 220px; position: relative; color: var(--muted); }
+.chart-panel h2, .integration-card h2 { font-size: 1rem; margin: 0 0 4px; }
+.panel-heading, .integration-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.filter-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+.filter-bar input, .filter-bar select { width: auto; min-width: 150px; flex: 1 1 170px; }
+.integration-card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.integration-card { min-width: 0; }
+.connection-detail { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 12px; }
+.connection-detail summary { color: #236345; font-weight: 650; margin-bottom: 8px; }
+.connection-facts { display: grid; grid-template-columns: minmax(100px, .8fr) 1.2fr; gap: 4px 12px; font-size: .8rem; }
+.connection-facts dt { color: var(--muted); font-weight: 550; }
+.connection-facts dd { margin: 0; overflow-wrap: anywhere; }
+[data-operation-result]:not(:empty) { margin-top: 12px; }
+.integration-inputs { display: flex; gap: 8px; margin-bottom: 10px; }
+.integration-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.connection-step { margin-top: 10px; }
+.connection-step strong { display: block; font-size: .77rem; color: var(--muted); margin-bottom: 5px; }
+.audit-panel { margin-top: 20px; }
+.audit-panel h2 { font-size: 1.05rem; }
+.audit-panel .filter-bar { margin: 0; }
+#audit-result { white-space: pre-wrap; color: var(--muted); margin-top: 10px; }
+.metric-inline { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
+.metric-inline span { font-size: 1.35rem; font-weight: 700; }
 .section-heading { font-size: 1.02rem; margin: 25px 0 12px; }
 .table { --bs-table-color: var(--ink); --bs-table-border-color: var(--line); }
 .table th { color: var(--muted); font-size: .78rem; white-space: nowrap; }
@@ -31,4 +57,5 @@ header form:last-child { text-align: right; }
 .import-card h2 { font-size: 1.12rem; }
 #import-result { white-space: pre-wrap; margin-top: 14px; margin-bottom: 0; }
 @media (max-width: 900px) { .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 650px) { .shell { grid-template-columns: 1fr; } aside { padding: 14px; } nav { grid-template-columns: repeat(2,minmax(0,1fr)); } .workspace { margin: 6px 0 10px; } main { padding: 20px 14px; } }
+@media (max-width: 900px) { .dashboard-grid, .integration-card-grid { grid-template-columns: 1fr; } }
+@media (max-width: 650px) { .shell { grid-template-columns: minmax(0, 1fr); } aside { padding: 14px; } nav { grid-template-columns: repeat(2,minmax(0,1fr)); } .workspace { margin: 6px 0 10px; } main { padding: 20px 14px; } .integration-inputs { flex-direction: column; } }

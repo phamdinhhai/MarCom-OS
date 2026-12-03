@@ -19,6 +19,7 @@ REQUIRED_CREDENTIALS = {
 LABELS = {
     "test": "Test connection", "discover": "Discover account / shop",
     "campaigns": "List campaigns", "campaign": "Campaign details", "performance": "Read daily performance",
+    "campaign_performance": "Campaign performance",
     "orders": "List orders", "order": "Order details", "products": "List products",
     "sync_ads": "Sync Ads metrics", "sync_orders": "Sync orders", "sync_refunds": "Sync refunds",
     "connect": "Connect platform", "disconnect": "Disconnect",
@@ -77,7 +78,7 @@ def available(tenant, role, connection, asset):
     else:
         reads += ["orders"]
     if provider == "meta":
-        reads.append("campaign")
+        reads += ["campaign", "campaign_performance"]
     if provider == "shopee":
         reads += ["discover", "order", "products"]
     if provider == "tiktok_shop":

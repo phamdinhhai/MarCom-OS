@@ -49,6 +49,8 @@ Inventory based on previous research, not a live build audit. Every version/comm
 | R43 | [TikTok Shop npm SDK](https://www.npmjs.com/package/tiktok-shop-api) | ADOPT | P0 | Pin 0.1.1, MIT, generated Orders and Returns client. |
 | R44 | [KiotViet npm SDK](https://www.npmjs.com/package/kiotviet-client-sdk) | ADOPT | P0/P1 | Pin 0.5.0, MIT, invoice and return reads scoped by branch. |
 | R45 | [node-postgres](https://github.com/brianc/node-postgres) | ADOPT | P0 | Pin pg 8.23.1, MIT, parameterized scoped worker calls. |
+| R46 | [Chart.js](https://github.com/chartjs/Chart.js) | ADOPT | P0 | Pin 4.5.1, MIT, local trend and breakdown charts. |
+| R47 | [Tabler](https://github.com/tabler/tabler) | REFERENCE | P1 | Reviewed 1.4.0, MIT. Existing Bootstrap components cover the UI needs without a second stylesheet. |
 
 ## Decision tree
 1. Can existing runtime read authorized data with a bounded test, in <= half-day spike? Adopt, pin and wrap.

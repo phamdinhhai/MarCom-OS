@@ -55,7 +55,7 @@ test('Adport SDK discovers approved accounts, lists campaigns and reads exact da
   assert.equal((await reader.readCampaign('123', '456')).id, '456');
   await assert.rejects(reader.readCampaign('123', '999'), /outside scoped listing/);
   assert.ok(!paths.includes('/v25.0/999'));
-  assert.deepEqual(Object.keys(reader), ['listAccounts', 'listCampaigns', 'readCampaign', 'readDaily']);
+  assert.deepEqual(Object.keys(reader), ['listAccounts', 'listCampaigns', 'readCampaign', 'readDaily', 'readCampaignDaily']);
 });
 
 test('Adport rejects mismatched daily currency and leaves omitted measurements unknown', async () => {

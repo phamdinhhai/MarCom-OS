@@ -51,92 +51,130 @@ if (form) {
   });
 }
 
-const integrationForm = document.querySelector('#integration-form');
-if (integrationForm) {
-  const assetSelect = document.querySelector('#integration-asset');
-  const operationSelect = document.querySelector('#integration-operation');
-  const recordField = document.querySelector('#integration-record-field');
-  const recordInput = document.querySelector('#integration-record');
-  const dayInput = document.querySelector('#integration-day');
-  const result = document.querySelector('#integration-result');
-  const submitButton = integrationForm.querySelector('[type="submit"]');
-  function updateFields() {
-    const action = operationSelect.value;
-    recordField.hidden = !['campaign', 'order'].includes(action);
-    recordInput.required = !recordField.hidden;
-    const dated = ['performance', 'orders', 'test', 'sync_ads', 'sync_orders', 'sync_refunds'].includes(action);
-    dayInput.disabled = !dated || assetSelect.selectedOptions[0].dataset.source === 'provider_fixture';
-  }
-  function refreshOperations() {
-    const selected = assetSelect.selectedOptions[0];
-    const allowed = new Set((selected.dataset.operations || '').split(',').filter(Boolean));
-    [...operationSelect.options].forEach(option => { option.hidden = !allowed.has(option.value); });
-    const first = [...operationSelect.options].find(option => allowed.has(option.value));
-    if (first) operationSelect.value = first.value;
-    dayInput.value = selected.dataset.source === 'provider_fixture' ? integrationForm.dataset.fixtureDay : integrationForm.dataset.liveDay;
-    updateFields();
-  }
-  assetSelect.addEventListener('change', refreshOperations);
-  operationSelect.addEventListener('change', updateFields);
-  refreshOperations();
+const overviewData = document.querySelector('#overview-data');
+if (overviewData && window.Chart) {
+  const data = JSON.parse(overviewData.textContent);
+  const palette = ['#2b5946', '#5e9f7f', '#a6cdb7', '#d39b5e', '#c96a6a'];
+  const money = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: data.currency });
+  const makeChart = (id, config) => {
+    const element = document.getElementById(id);
+    if (!config.data.datasets.some(dataset => dataset.data.some(value => value != null))) {
+      element.parentElement.textContent = 'No data for this period.';
+      return;
+    }
+    config.options.maintainAspectRatio = false;
+    config.options.plugins.tooltip = { callbacks: { label: (item) => item.raw == null
+      ? 'Unknown' : (item.dataset.label || item.label) + ' · ' + money.format(item.raw) } };
+    new Chart(element, config);
+  };
+  makeChart('overview-trend', {
+    type: 'line', data: { labels: data.trends.map(row => row.date), datasets: [
+      { label: 'Net revenue', data: data.trends.map(row => row.revenue), borderColor: '#2b5946', backgroundColor: '#2b5946', tension: .25 },
+      { label: 'Ad spend', data: data.trends.map(row => row.spend), borderColor: '#d39b5e', backgroundColor: '#d39b5e', tension: .25 },
+    ] }, options: { responsive: true, interaction: { mode: 'index', intersect: false }, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true } } },
+  });
+  const distribution = (id, values) => makeChart(id, {
+    type: 'bar', data: { labels: values.map(row => row.label || row.channel),
+      datasets: [{ data: values.map(row => row.value), backgroundColor: palette }] },
+    options: { indexAxis: 'y', responsive: true, plugins: { legend: { display: false } },
+      scales: { x: { beginAtZero: true, ticks: { maxTicksLimit: 4 } } } },
+  });
+  distribution('overview-spend', data.spend);
+  distribution('overview-revenue', data.revenue);
+}
 
-  function showResult(payload) {
+const auditButton = document.querySelector('#run-audit');
+if (auditButton) {
+  auditButton.addEventListener('click', async () => {
+    const result = document.querySelector('#audit-result');
+    auditButton.disabled = true;
+    result.textContent = 'Running read-only diagnostics…';
+    try {
+      const account = document.querySelector('#audit-account').selectedOptions[0];
+      const query = new URLSearchParams({ tenant: auditButton.dataset.tenant,
+        from: auditButton.dataset.from, day: auditButton.dataset.day,
+        connection: account.value, account: account.dataset.account });
+      const response = await fetch('/marketing-audit', { method: 'POST', body: query });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || 'Audit failed');
+      result.textContent = [
+        'Status: ' + payload.status.replaceAll('_', ' '),
+        payload.provenance,
+        'Coverage: ' + Math.round((payload.coverage || 0) * 100) + '%',
+        'Health score: ' + (payload.health_score ?? 'Insufficient data'),
+        'Wasted spend: ' + (payload.wasted_spend ?? 'Unknown'),
+        ...payload.anomalies,
+        ...(payload.recommendations || []),
+      ].join('\n');
+    } catch (error) {
+      result.textContent = error.message || 'Audit failed.';
+    } finally {
+      auditButton.disabled = false;
+    }
+  });
+}
+
+const integrationButtons = document.querySelectorAll('[data-integration-action]');
+if (integrationButtons.length) {
+  const showResult = (result, payload) => {
     const summary = document.createElement('p');
-    summary.textContent = [payload.provenance, payload.health, payload.checkedAt, payload.status,
+    summary.textContent = [payload.provenance, payload.health, payload.status,
       Number.isInteger(payload.changed) ? payload.changed + ' rows changed' : null,
-      payload.more ? 'Showing the first page' : null].filter(Boolean).join(' · ');
+      payload.more ? 'Showing the first page' : null].filter(Boolean).join(' · ') || 'Action completed.';
     result.replaceChildren(summary);
     if (!payload.rows?.length) {
       if (payload.rows) summary.append(' · No records');
       return;
     }
-    const labels = { id: 'ID', status: 'Status', sourceDate: 'Source date', sourceTimezone: 'Timezone',
-      reportedOrderValue: 'Reported order value', paymentRecordedAt: 'Payment recorded',
-      sourceName: 'Source', paidRevenue: 'Paid revenue', netSales: 'Net sales',
-      settledRevenue: 'Settled revenue', items: 'Items' };
-    const keys = Object.keys(payload.rows[0]);
-    const container = document.createElement('div');
-    container.className = 'panel table-responsive';
+    const wrapper = document.createElement('div');
+    wrapper.className = 'table-responsive';
     const table = document.createElement('table');
-    table.className = 'table align-middle mb-0';
-    container.append(table);
-    const header = table.createTHead().insertRow();
+    table.className = 'table table-sm';
+    wrapper.append(table);
+    const keys = [...new Set(payload.rows.flatMap(row => Object.keys(row)))];
+    const headings = table.createTHead().insertRow();
     keys.forEach((key) => {
       const cell = document.createElement('th');
       cell.scope = 'col';
-      cell.textContent = labels[key] || key.replace(/([a-z])([A-Z])/g, '$1 $2');
-      header.append(cell);
+      cell.textContent = key.replace(/([a-z])([A-Z])/g, '$1 $2');
+      headings.append(cell);
     });
     const body = table.createTBody();
-    payload.rows.forEach((row) => {
-      const line = body.insertRow();
-      keys.forEach((key) => {
+    payload.rows.forEach(row => {
+      const tr = body.insertRow();
+      keys.forEach(key => {
         const value = row[key];
-        line.insertCell().textContent = value == null ? 'Unknown' : Array.isArray(value)
+        tr.insertCell().textContent = value == null ? 'Unknown' : Array.isArray(value)
           ? value.map(item => [item.itemId, item.modelId, item.quantity].map(part => part ?? 'Unknown').join(' / ')).join(', ')
           : String(value);
       });
     });
-    result.append(container);
-  }
-  integrationForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const selected = assetSelect.selectedOptions[0];
-    const data = new URLSearchParams({ tenant: integrationForm.dataset.tenant,
-      connection: selected.dataset.connection, asset: selected.dataset.asset,
-      operation: operationSelect.value, day: dayInput.value, record: recordInput.value });
-    submitButton.disabled = assetSelect.disabled = operationSelect.disabled = true;
+    result.append(wrapper);
+  };
+  integrationButtons.forEach((button) => button.addEventListener('click', async () => {
+    const card = button.closest('[data-provider-card]');
+    const result = card.querySelector('[data-operation-result]');
+    const day = card.querySelector('[data-operation-day]')?.value || '';
+    const record = card.querySelector('[data-operation-record]')?.value || '';
+    if (['campaign', 'order'].includes(button.dataset.integrationAction) && !record.trim()) {
+      result.textContent = 'Enter a campaign or order ID.';
+      card.querySelector('[data-operation-record]').focus();
+      return;
+    }
+    const data = new URLSearchParams({ tenant: button.dataset.tenant, connection: button.dataset.connection,
+      asset: button.dataset.asset, operation: button.dataset.integrationAction, day, record });
+    const controls = card.querySelectorAll('[data-integration-action]');
+    controls.forEach(item => { item.disabled = true; });
     result.textContent = 'Running action…';
     try {
       const response = await fetch('/provider-direct-read', { method: 'POST', body: data });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || 'Provider operation failed');
-      if (payload.reload) window.location.reload();
-      else showResult(payload);
+      if (payload.reload) window.location.reload(); else showResult(result, payload);
     } catch (error) {
       result.textContent = error.message || 'Provider operation failed.';
     } finally {
-      submitButton.disabled = assetSelect.disabled = operationSelect.disabled = false;
+      controls.forEach(item => { item.disabled = false; });
     }
-  });
+  }));
 }

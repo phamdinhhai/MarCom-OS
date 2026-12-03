@@ -53,3 +53,15 @@ Short hashes above identify the audited public source trees. Re-resolve to full 
 
 ## Timebox
 Half-day per P0 candidate; prioritize usable paths. If blocked by review/credentials record BLOCKED and continue independent tasks; if build/quality fails choose fallback. Keep actual evidence separate from hypotheses. Re-audit on upstream update.
+## P0-005 adoption
+
+| Module and pin | Adopted interface | Product integration and verification |
+|---|---|---|
+| Bootstrap `5.3.8`, MIT. Tabler `1.4.0` metadata, MIT | Bootstrap forms, responsive tables, grid utilities and buttons | Keep existing Bootstrap and CSS. Tabler overlaps these components and was not installed. |
+| Chart.js `4.5.1`, MIT, `9c5cf9fac7ec04a71b516e2aff3f7d76876be369` | UMD `Chart` line and bar controllers | Map existing reports to datasets in the Overview. Verify with Chromium. |
+| Adport Meta `0.19.0`, Apache-2.0 | `MetaAdsProvider.getCampaign` and `insights({ level: 'campaign' })` | A bounded campaign/day mapping validates account, date, currency and unique campaign ID. Fixture transport verifies different campaign and account counts. |
+| Existing Adport Google/TikTok `0.19.0` and commerce SDKs `2.15.0 / 0.1.1 / 0.5.0` | Google search and TikTok campaign/report reads, Shopee shop/product/order, TikTok Shop authorization/order, KiotViet invoices and returns | Existing read adapters and worker reused from P0-004. No change to granted operations beyond Meta campaign/day. |
+| Claude Ads Core `3.0.0`, MIT, `660b53340df3a0fb58347d3b4ea5bd4feff3145b` | `diagnostics.run_diagnostics`, `control_registry.load_control_registry` and AccountSnapshot v1 | Reviewed pinned source, schema and license. Execute the module offline with Python 3.12. Use its scoring policy and findings; the existing account totals are insufficient for a score or waste. |
+| Get MCP Ads and official SDK/MCP | Prior Apache-2.0 community MCP read tools and provider-specific official candidates | Keep as fallback for capability gaps. Existing Adport and SDK methods cover this slice. |
+
+See [notices](../../third-party-notices/README.md) and [P0-005 evidence](../evidence/P0-005.md).

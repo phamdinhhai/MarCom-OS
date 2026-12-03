@@ -13,3 +13,8 @@
 | node-postgres | 8.23.1 | MIT, published package license |
 
 Package integrity and transitive dependency pins are in [package-lock.json](../package-lock.json). Source pins and fixture evidence are in [P0-002](../docs/evidence/P0-002.md) and [P0-003](../docs/evidence/P0-003.md).
+## P0-005 product reporting
+
+- Chart.js `4.5.1`, MIT, publish commit `9c5cf9fac7ec04a71b516e2aff3f7d76876be369`. The locally served UMD artifact ships with `node_modules/chart.js/LICENSE.md` and its embedded license banner. [Upstream](https://github.com/chartjs/Chart.js/tree/9c5cf9fac7ec04a71b516e2aff3f7d76876be369)
+- Chart.js transitively uses `@kurkle/color@0.3.4`, MIT, publish commit `a0c1acd578abdff7918fcd4365a9651639872412`. [Upstream](https://github.com/kurkle/color/tree/a0c1acd578abdff7918fcd4365a9651639872412)
+- Optional Claude Ads Core `3.0.0`, MIT, commit `660b53340df3a0fb58347d3b4ea5bd4feff3145b`. Operators supply the pinned source distribution with its LICENSE. MarCom calls the diagnostic module directly. [Upstream](https://github.com/AgriciDaniel/claude-ads/tree/660b53340df3a0fb58347d3b4ea5bd4feff3145b)

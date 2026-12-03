@@ -53,6 +53,11 @@
 | JOB-01C | P0 | Execute bounded provider worker jobs | JOB-01A,DATA-02 | claimed attempt, durable output/checkpoint, replay and concurrency evidence | DONE |
 | UI-01A | P0 | Display provider origins, readiness and fixture sync locally | BI-01A,DATA-02 | HTTP authorization, RLS, dashboard visibility, operator-only fixture sync | DONE |
 | UI-01B | P0 | Add internal-pilot connection actions and direct provider reads | UI-01A,DATA-02 | selected-tenant activation, local revoke, scoped fixture reads, unchanged sync state and visible provenance | DONE |
+| UI-01C | P0 | Product Overview, campaign explorer, Commerce and P&L | UI-01B,DATA-01 | local charts, period comparison, filters and unknown handling | DONE |
+| UI-01D | P0 | Provide guided actions and status per provisioned connection | UI-01B | browser fixture actions, separate fixture/live state, role and scope regression | DONE |
+| ADS-02B | P0 | Adopt Meta campaign/day Insights for direct reads | ADS-02A,UI-01B | campaign-grain response, null-safe ratios and HTTP fixture | DONE |
+| AI-01A | P1 | Adopt offline Claude Ads AccountSnapshot diagnostics | DATA-02 | bounded, scoped input, upstream execution and insufficient-data result | DONE |
+| ATTR-01A | P1 | Define source-scoped CRM and n8n reference envelope | DATA-02 | reference fields, idempotency and matching rules documented | DONE |
 
 ## Task update protocol
 Add entry below for every attempted task: date/session ID, task ID, owner, status transition, files changed, evidence (commands and sanitized outcome), blockers and next action. Mark BLOCKED_PERMISSION in capability ledger when appropriate; a blocked live read is not DONE. Use [task template](../templates/TASK_TEMPLATE.md) for detailed implementation notes. No fabricated checkmarks.
@@ -92,3 +97,9 @@ Add entry below for every attempted task: date/session ID, task ID, owner, statu
 - UI-01B → DONE for local acceptance. Added account/shop selection, activation, scoped test and read actions, local disconnect, and separate manual synchronization.
 - ADS-02A and SALES-02A retain their fixture persistence proof. Added direct Meta campaign details, Shopee shop/products/order details, TikTok Shop shop discovery and order detail. The dashboard shows date comparisons, payment timestamp and product activity. [Evidence](../evidence/P0-004.md)
 - AUTH-01B, ADS-01B, SALES-01B and DEMO-01B retain their external blockers. The next eligible live action is a bounded read on an approved profile. AI-01 retains its status. The audit identified CLI scoring and diagnostics for a future snapshot integration. [Source audit](../integrations/SOURCE_AUDIT.md)
+
+### P0-005 · 2026-12-03 · Owner Codex
+
+- UI-01C, UI-01D and ADS-02B added product reports, guided provider cards and one-day Meta campaign Insights through the existing read-only operation runner. Local browser and disposable API verified.
+- AI-01A executed Claude Ads Core on a normalized account snapshot and kept insufficient-data outputs explicit. ATTR-01A defines CRM/n8n reference evidence. AI-01 and ATTR-01 retain their integration and rollout dependencies.
+- AUTH-01B, ADS-01B and SALES-01B remain blocked on authorized assets and server-side credentials. Google/TikTok campaign performance, native settlement and higher-grain audit evidence remain open. [Evidence](../evidence/P0-005.md)

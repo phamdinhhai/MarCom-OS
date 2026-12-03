@@ -1,5 +1,7 @@
 """Focused Chromium journey for the local read-only dashboard."""
 
+from pathlib import Path
+
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -16,19 +18,26 @@ def verify(base, operator):
         page.get_by_role("button", name="Apply").click()
         expect(page.get_by_text("100,000,000", exact=True)).to_be_visible()
         expect(page.get_by_text("470,000,000", exact=True)).to_be_visible()
+        expect(page.get_by_role("img", name="Revenue and spend trend")).to_be_visible()
+        assert page.evaluate("Boolean(window.Chart?.getChart('overview-trend'))")
+        page.get_by_role("button", name="Run audit").click()
+        expect(page.locator("#audit-result")).to_contain_text("Health score:")
 
         page.get_by_role("link", name="Advertising").click()
         expect(page.get_by_role("heading", name="Advertising performance")).to_be_visible()
         expect(page.get_by_text("Platform conversions").first).to_be_visible()
+        page.get_by_label("Search campaigns").fill("Fixture Meta campaign")
+        page.get_by_role("button", name="Filter").click()
+        expect(page.get_by_text("Fixture Meta campaign", exact=True)).to_be_visible()
+        expect(page.get_by_text("Fixture Google campaign", exact=True)).to_have_count(0)
 
         page.get_by_role("link", name="Integration center").click()
-        page.get_by_label("Account or shop").select_option(label="Shopee · 10 · Provider fixture")
-        page.get_by_label("Action", exact=True).select_option("products")
-        page.get_by_role("button", name="Run action").click()
-        expect(page.locator("#integration-result")).to_contain_text("Provider fixture")
-        expect(page.locator("#integration-result")).to_contain_text("661")
+        page.get_by_role("button", name="List products").click()
+        expect(page.locator("[data-operation-result]").filter(has_text="661")).to_contain_text("Provider fixture")
+        page.get_by_role("button", name="Campaign performance", exact=True).click()
+        expect(page.locator("[data-operation-result]").filter(has_text="72000")).to_contain_text("8877")
 
-        page.get_by_role("link", name="CSV data import").click()
+        page.get_by_role("link", name="CSV data import", exact=True).click()
         page.get_by_label("CSV file").set_input_files({
             "name": "synthetic-ads.csv", "mimeType": "text/csv",
             "buffer": (b"date,source,account,timezone,currency,spend\n"
@@ -40,6 +49,12 @@ def verify(base, operator):
         expect(page.locator("#import-result")).to_contain_text("1 database rows changed")
         page.get_by_role("link", name="Overview").click()
         expect(page.get_by_text("98,000,000", exact=True)).to_be_visible()
+        page.get_by_role("link", name="CSV data import", exact=True).click()
+        page.get_by_label("CSV file").set_input_files(Path(__file__).parent / "fixtures" / "csv" / "ads.csv")
+        page.get_by_role("button", name="Preview CSV").click()
+        expect(page.get_by_role("button", name="Commit valid rows")).to_be_enabled()
+        page.get_by_role("button", name="Commit valid rows").click()
+        expect(page.locator("#import-result")).to_contain_text("1 database rows changed")
 
         page.get_by_role("link", name="Organization settings").click()
         expect(page.get_by_role("heading", name="Organization settings")).to_be_visible()

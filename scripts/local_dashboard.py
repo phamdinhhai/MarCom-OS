@@ -166,13 +166,13 @@ def main():
         print("Dashboard " + url, flush=True)
         if args.test:
             sys.path.insert(0, str(ROOT / "tests"))
+            if args.browser:
+                from browser_vertical import verify as verify_browser
+                verify_browser(url, env["MARCOM_ACCESS_TOKEN"])
             from http_vertical import verify
             verify(url, rest_url, env["MARCOM_ACCESS_TOKEN"], jwt(signing, VIEWER),
                    jwt(signing, OTHER_OPERATOR), TENANT, OTHER_TENANT, OTHER_CONNECTION,
                    jwt(signing, ADMIN), PENDING_META)
-            if args.browser:
-                from browser_vertical import verify as verify_browser
-                verify_browser(url, env["MARCOM_ACCESS_TOKEN"])
         else:
             return web.wait()
     except KeyboardInterrupt:

@@ -52,3 +52,16 @@ Use runtime validation (e.g. existing Zod/schema library) for provider payloads 
 
 ## Job lifecycle
 queued → running → succeeded/partial/failed/blocked → replay (new attempt, same dedup grain). Lock per connection/resource/partition. Checkpoint commit in same transaction as successful upsert or after durable batch commit. Failed rows quarantined; partial windows labeled. Error categories: auth, permission, rate_limit, transient, validation, schema_drift, ambiguous_write. Do not retry permission/schema errors automatically.
+## Marketing-to-revenue reference contract
+
+For an approved CRM or n8n workflow, use an envelope with `schema_version`, `connection_id`, `event_id`, `event_type`, `occurred_at` with UTC offset, and a source-native `reference_id`. Resolve the tenant and allowed source from the signed connection or scoped worker. Scope event idempotency to tenant, connection and event ID. Reject unsupported versions and cross-tenant references.
+
+| Type | Minimal evidence |
+|---|---|
+| `lead` | Source lead reference and creation timestamp |
+| `conversation` | Source conversation reference and optional lead reference from the same source |
+| `touchpoint` | Timestamp, source/channel and optional campaign, click or UTM references |
+| `order` | Source order reference and optional canonical order reference resolved by an approved source mapping |
+| `payment` | Source payment reference, source order reference, currency and payment status. Amount and settled timestamp remain unknown without evidence. |
+
+Link evidence carries the referenced source, match method and observation time. An explicit source ID or approved mapping may link events. Ambiguous links stay unassigned. Conversation and lead references do not require message bodies, email or phone. Orders map to the single authorized revenue source, and platform conversion values stay in platform reporting. This defines the handoff for ATTR-01. No ingestion route is active for these event types.

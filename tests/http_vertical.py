@@ -36,6 +36,10 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     for value in ("CSV fixture", "100,000,000", "470,000,000", "4.70×", "80,000,000"):
         assert value in page, value
     assert "Provider advertising" in page and "Provider fixture" in page
+    assert "Revenue and spend trend" in page and "Revenue by sales channel" in page
+    chart = json.loads(page.split('id="overview-data" type="application/json">', 1)[1].split("</script>", 1)[0])
+    assert chart["trends"][0]["revenue"] == 470_000_000 and chart["trends"][0]["spend"] == 100_000_000
+    assert chart["revenue"] == [{"channel": "synthetic-pos", "value": 470_000_000}]
     for value in ("321000.25", "202500.125001", "125000"):
         assert value in page, value
     for view, marker in {
@@ -55,6 +59,9 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
             assert "fixture-item-1" in page and "661" in page
         elif view == "integrations":
             assert "Provider approval pending" in page and "Sync Meta Ads fixture" in page
+            assert "Last fixture sync" in page and "Last live sync" in page
+        elif view == "profitability":
+            assert "Net COGS" in page and "Contribution margin" in page and "17.0%" in page
     unknown = send(client, "/?day=2026-12-04&tenant=" + tenant)
     assert "470,000,000" not in unknown and "—" in unknown
     send(client, "/?tenant=" + other_tenant, status=403)
@@ -66,6 +73,10 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     send(client, f"/?tenant={tenant}&from=2026-12-02&day=2026-12-01", status=400)
     ads_range = send(client, f"/?tenant={tenant}&view=advertising&from=2026-12-01&day=2026-12-02")
     assert "2026-12-01" in ads_range and "2026-12-02" in ads_range
+    scoped_commerce = send(client, f"/?tenant={tenant}&view=commerce&day=2026-12-01&provider=shopee&store=10")
+    assert "876543" in scoped_commerce and "54321" in scoped_commerce and "93000.125" not in scoped_commerce
+    empty_campaign_page = send(client, f"/?tenant={tenant}&view=advertising&day=2026-12-01&page=2")
+    assert "Page 2" in empty_campaign_page and "Previous" in empty_campaign_page
 
     file = (ROOT / "tests" / "fixtures" / "csv" / "ads.csv").read_bytes()
     key = "?kind=ads&tenant=" + tenant
@@ -116,6 +127,16 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     result = direct(client, meta, "123", "campaign", record="8877")
     assert result["provenance"] == "Provider fixture" and result["rows"][0]["id"] == "8877"
     assert direct(client, meta, "123", "performance")["rows"][0]["clicks"] is None
+    campaign_report = direct(client, meta, "123", "campaign_performance")
+    assert campaign_report["rows"][0]["spend"] == "72000" and campaign_report["rows"][0]["campaignId"] == "8877"
+    assert campaign_report["rows"][0]["platformConversions"] is None and campaign_report["rows"][0]["cpa"] is None
+    assert campaign_report["rows"][0]["ctr"] == "2.50%" and campaign_report["rows"][0]["cpc"] == "3,600.00"
+    audit_body = urlencode(dict(tenant=tenant, connection=meta, account="123", day="2026-12-01")).encode()
+    audit = json.loads(send(client, "/marketing-audit", audit_body))
+    assert audit["provenance"] == "Provider fixture" and audit["coverage"] == 0.75
+    assert audit["health_score"] is None and audit["wasted_spend"] is None
+    send(login(viewer), "/marketing-audit", audit_body, status=403)
+    send(other, "/marketing-audit", audit_body, status=403)
     assert direct(client, str(UUID(int=0x1002)), "1234567890", "discover")["rows"][0]["id"] == "1234567890"
     assert direct(client, str(UUID(int=0x1003)), "1001", "discover")["rows"][0]["id"] == "1001"
     assert direct(client, str(UUID(int=0x1006)), "77", "orders")["rows"][0]["id"] == "731"

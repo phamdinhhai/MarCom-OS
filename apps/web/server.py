@@ -19,13 +19,14 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from csv_import import MAX_BYTES, parse_csv, supabase_request
 from provider_fixtures import DAY, FIXTURES, run_fixture
-from provider_operations import LABELS, available, run as run_provider_operation, timestamp
+from provider_operations import LABELS, available, profile_for, run as run_provider_operation, timestamp
 
 PAGES = {
     "overview": "Overview", "advertising": "Advertising performance",
@@ -37,6 +38,7 @@ ASSETS = {
     "/styles.css": (HERE / "styles.css", "text/css"),
     "/app.js": (HERE / "app.js", "text/javascript"),
     "/bootstrap.css": (ROOT / "node_modules/bootstrap/dist/css/bootstrap.min.css", "text/css"),
+    "/chart.umd.js": (ROOT / "node_modules/chart.js/dist/chart.umd.js", "text/javascript"),
 }
 SOURCE_LABELS = {"provider_fixture": "Provider fixture", "live": "Verified live"}
 PROVIDER_NAMES = {
@@ -58,6 +60,26 @@ def query(token, table, columns, **filters):
     return supabase_request(table + "?" + urlencode(dict(select=columns, **filters)), token)
 
 
+def local_time(value, reporting_zone):
+    if not value:
+        return None
+    try:
+        return timestamp(value).astimezone(ZoneInfo(reporting_zone)).strftime("%d/%m/%Y %H:%M")
+    except (ValueError, ZoneInfoNotFoundError):
+        return value
+
+
+def query_batch(token, relation, columns, order, **filters):
+    # The PostgREST row limit also applies to broad reporting periods.
+    batches = []
+    for offset in range(0, 5000, 500):
+        rows = query(token, relation, columns, order=order, limit=500, offset=offset, **filters)
+        batches.extend(rows)
+        if len(rows) < 500:
+            return batches
+    return None
+
+
 def context(token, tenant=None):
     # Only 1 authorized organization is selected at a time. RLS validates the signed subject.
     match = dict(id="eq." + tenant) if tenant else {}
@@ -77,15 +99,6 @@ def connections(token, scope, **filters):
                  tenant_id=scope, order="provider,id", limit=100, **filters)
 
 
-def provider_state(token, scope):
-    origins = query(token, "v_provider_connection_origins",
-                    "connection_id,provider,source_type,verified_at", tenant_id=scope, limit=100)
-    syncs = query(token, "v_provider_sync",
-                  "connection_id,resource,status,error_category,last_success_at",
-                  tenant_id=scope, limit=100)
-    return origins, syncs
-
-
 def integration_assets(token, scope, **filters):
     return query(token, "v_integration_assets",
                  "connection_id,provider,asset_id,currency,source_timezone,source_type,live_read_verified_at",
@@ -100,78 +113,197 @@ def fixture_sync_available(org_id, connection, role):
             and not connection["revoked_at"])
 
 
-def provider_table(rows, columns):
+def provider_table(rows, columns, **options):
     display = [{**row, "source_type": SOURCE_LABELS[row["source_type"]],
                 "provider": PROVIDER_NAMES.get(row["provider"], row["provider"])} for row in rows]
-    return table(display, columns)
+    return table(display, columns, **options)
 
 
-def integration_panel(token, tenant, scope, cfg, role):
-    origins, syncs = provider_state(token, scope)
-    assets = integration_assets(token, scope)
-    rows, actions, options = [], [], []
-    now = datetime.now(timezone.utc)
-    for connection in cfg:
-        current = [item for item in origins if item["connection_id"] == connection["id"]]
-        history = [item for item in syncs if item["connection_id"] == connection["id"]]
-        provider = connection["provider"]
-        if provider == "csv":
-            source = "Synthetic CSV fixture" if connection["csv_is_fixture"] else "Imported CSV"
-            authorization = connection["status"]
-            capability = "CSV import"
+def json_script(value):
+    return json.dumps(value, ensure_ascii=True, separators=(",", ":")).replace("</", "<\\/")
+
+
+def chart_rows(token, scope, currency, start, end):
+    rows = query(token, "v_marketing_overview",
+                 "report_date,spend,net_revenue,source_type", tenant_id=scope,
+                 currency="eq." + currency, order="report_date", limit=31,
+                 **period_filter("report_date", start, end))
+    by_day = {row["report_date"]: row for row in rows}
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    points = []
+    for offset in range((last - first).days + 1):
+        day = (first + timedelta(days=offset)).isoformat()
+        row = by_day.get(day, {})
+        points.append({"date": day, **{key: float(row[column]) if row.get(column) is not None else None
+                                      for key, column in (("spend", "spend"), ("revenue", "net_revenue"))}})
+    return points
+
+
+def breakdown_rows(token, scope, currency, start, end):
+    orders = query_batch(token, "v_dashboard_orders", "source_name,net_revenue",
+                         "source_name,store_id,external_order_id", tenant_id=scope, currency="eq." + currency,
+                         status="in.(paid,fulfilled,partially_refunded,refunded)",
+                         **period_filter("report_date", start, end))
+    if orders is None:
+        return []
+    revenue = {}
+    for row in orders:
+        key = row.get("source_name") or "Unknown source"
+        item = revenue.setdefault(key, {"channel": key, "net": Decimal("0"), "known": True})
+        if row.get("net_revenue") is None:
+            item["known"] = False
         else:
-            verified = any(item["source_type"] == "live" and item["verified_at"]
-                           and timestamp(item["verified_at"]) <= now for item in current)
-            source = ", ".join("Live verification pending" if item["source_type"] == "live" and not verified
-                               else SOURCE_LABELS[item["source_type"]] for item in current) or "—"
-            authorization = ("Verified read" if verified else "Provider approval pending") if connection["status"] == "active" else connection["status"]
-            if connection["expires_at"] and timestamp(connection["expires_at"]) <= now and connection["status"] != "revoked":
-                authorization = "Expired"
-            capability = "Read adapter"
-        rows.append(dict(
-            provider=PROVIDER_NAMES.get(provider, provider), state=capability, status=authorization,
-            source=source, scopes=", ".join(connection["scopes"]) or "—",
-            last_success=max((item["last_success_at"] for item in history if item["last_success_at"]), default=None),
-            error=", ".join(item["resource"] + ": " + item["error_category"] for item in history if item["error_category"]) or "—",
-            revoke="Revoked" if connection["revoked_at"] or connection["status"] == "revoked" else
-                   ("Owner-managed" if provider != "csv" else "Local import"),
-        ))
-        if fixture_sync_available(tenant, connection, role):
-            actions.append(f'<form action="/provider-fixture/sync" method="post">'
-                           f'<input type="hidden" name="tenant" value="{tenant}">'
-                           f'<input type="hidden" name="connection" value="{escape(connection["id"])}">'
-                           f'<button class="btn btn-sm btn-outline-success">Sync {escape(PROVIDER_NAMES[provider])} fixture</button></form>')
-        for asset in [item for item in assets if item["connection_id"] == connection["id"]]:
+            item["net"] += Decimal(row["net_revenue"])
+    return [{"channel": row["channel"], "value": float(row["net"]) if row["known"] else None} for row in revenue.values()]
+
+
+def overview_charts(token, scope, currency, start, end, reporting_zone):
+    rows = query_batch(token, "v_provider_ads_summary", "provider,source_type,source_timezone,spend",
+                       "report_date,provider,source_type,source_timezone", tenant_id=scope,
+                       currency="eq." + currency, source_timezone="eq." + reporting_zone,
+                       **period_filter("report_date", start, end))
+    groups = {}
+    for item in rows or []:
+        key = item["provider"], item["source_type"]
+        groups.setdefault(key, []).append(item["spend"])
+    spend = [{"label": PROVIDER_NAMES[provider] + " · " + SOURCE_LABELS[origin],
+              "value": float(sum(values)) if all(value is not None for value in values) else None}
+             for (provider, origin), values in groups.items()]
+    panels = (("trend", "Revenue and spend trend", "Canonical CSV report by day"),
+              ("spend", "Spend by platform", "Provider account reports in the reporting currency and timezone"),
+              ("revenue", "Revenue by sales channel", "Net sales from the canonical order source"))
+    body = '<div class="dashboard-grid">' + "".join(
+        f'<section class="panel chart-panel"><h2>{heading}</h2><p class="hint">{hint}</p>'
+        f'<div class="chart-frame"><canvas id="overview-{key}" role="img" aria-label="{heading}"></canvas></div></section>'
+        for key, heading, hint in panels) + '</div>'
+    data = {"currency": currency, "trends": chart_rows(token, scope, currency, start, end), "spend": spend,
+            "revenue": breakdown_rows(token, scope, currency, start, end)}
+    return body + '<script id="overview-data" type="application/json">' + json_script(data) + '</script>'
+
+
+def pnl_rows(token, scope, currency, start, end, reporting_zone, aggregate):
+    try:
+        zone = ZoneInfo(reporting_zone)
+    except ZoneInfoNotFoundError:
+        return []
+    lower = datetime.combine(date.fromisoformat(start), datetime.min.time(), zone).isoformat()
+    upper = datetime.combine(date.fromisoformat(end) + timedelta(days=1), datetime.min.time(), zone).isoformat()
+    costs = (("gross", "Paid revenue (before refunds)"), ("refund_amount", "Refunds"),
+             ("net_cogs", "Net COGS"), ("fees", "Fees"), ("other_variable_cost", "Other variable costs"))
+    rows = query_batch(token, "orders", ",".join(key for key, _ in costs), "connection_id,external_order_id",
+                       tenant_id=scope, currency="eq." + currency,
+                       status="in.(paid,fulfilled,partially_refunded,refunded)",
+                       **{"and": f"(paid_at.gte.{lower},paid_at.lt.{upper})"})
+    complete_days = rows is not None and len(rows) == aggregate.get("paid_orders")
+    lines = []
+    for key, label in costs:
+        values = [row[key] for row in rows] if rows is not None else []
+        total = sum(values) if complete_days and values and all(value is not None for value in values) else None
+        lines.append({"line": label, "value": amount(total), "coverage": f"{sum(value is not None for value in values)}/{len(values)}" if values else "—"})
+    lines += [{"line": label, "value": amount(aggregate.get(key))}
+              for key, label in (("net_revenue", "Net sales"), ("spend", "Advertising spend"),
+                                 ("contribution_profit", "Contribution profit"))]
+    return lines
+
+
+def audit_snapshot(token, scope, connection_id, account, start, end):
+    assets = integration_assets(token, scope, connection_id="eq." + connection_id)
+    asset = next((row for row in assets if row["asset_id"] == account and row["provider"] in ("meta", "google", "tiktok")), None)
+    if asset is None:
+        raise AccessDenied()
+    columns = ("spend", "impressions", "clicks", "platform_value")
+    rows = query(token, "v_provider_ads_daily", ",".join(columns), tenant_id=scope,
+                 connection_id="eq." + connection_id, account_id="eq." + account, currency="eq." + asset["currency"],
+                 source_timezone="eq." + asset["source_timezone"], source_type="eq." + asset["source_type"],
+                 order="report_date", limit=31, **period_filter("report_date", start, end))
+    days = (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+    coverage = sum(row[key] is not None for row in rows for key in columns) / (days * len(columns))
+    snapshot = None
+    if rows:
+        totals = {key: float(sum(row[key] for row in rows))
+                  if len(rows) == days and all(row[key] is not None for row in rows) else None for key in columns}
+        totals["conversion_value"] = totals.pop("platform_value")
+        snapshot = dict(schema_version="1.0.0", account=dict(platform=asset["provider"], account_id=account),
+                        currency=asset["currency"], window=dict(start=start, end=end), campaigns=[], creatives=[],
+                        conversions=[], budgets=[], **totals)
+    return {"coverage": coverage, "provenance": SOURCE_LABELS[asset["source_type"]], "snapshot": snapshot}
+
+
+def integration_panel(token, tenant, scope, cfg, role, reporting_zone):
+    syncs = query_batch(token, "v_provider_sync", "connection_id,partition_key,resource,status,error_category,last_success_at",
+                        "connection_id,resource,partition_key", tenant_id=scope) or []
+    assets = integration_assets(token, scope)
+    cards = []
+    now = datetime.now(timezone.utc)
+    last_day = (now.date() - timedelta(days=1)).isoformat()
+    for provider, name in PROVIDER_NAMES.items():
+        linked = {item["id"]: item for item in cfg if item["provider"] == provider}
+        if provider == "csv":
+            connection = next(iter(linked.values()), None)
+            if connection:
+                label = "CSV fixture" if connection["csv_is_fixture"] else "Imported CSV"
+                cards.append(f'<article class="panel integration-card"><h2>CSV data import</h2><p>{label} · '
+                             f'{escape(connection["status"])}</p><a class="btn btn-outline-success btn-sm" '
+                             f'href="/?view=import&amp;tenant={tenant}">Open CSV data import</a></article>')
+            continue
+        details = []
+        for asset in [item for item in assets if item["connection_id"] in linked]:
+            connection = linked[asset["connection_id"]]
             operations = available(tenant, role, connection, asset | {"tenant_id": tenant})
+            fixture = asset["source_type"] == "provider_fixture"
+            verified_at = timestamp(asset["live_read_verified_at"])
+            verified = not fixture and verified_at and verified_at <= now
+            expiry = timestamp(connection["expires_at"])
+            status = ("Revoked" if connection["revoked_at"] else "Expired" if expiry and expiry <= now else connection["status"].title())
+            origin = "Provider fixture" if fixture else "Verified live" if verified else "Live verification pending"
+            has_profile = not fixture and profile_for(asset | {"tenant_id": tenant}) is not None
+            auth = "Fixture access only · Provider approval pending" if fixture else status + (" · Owner-managed" if has_profile else " · Owner profile missing")
+            history = [item for item in syncs if item["connection_id"] == connection["id"] and item["partition_key"] == asset["asset_id"]]
+            success = max((item["last_success_at"] for item in history if item["last_success_at"]), default=None)
+            when = local_time(success, reporting_zone) or "—"
+            errors = ", ".join(row["error_category"] for row in history if row["error_category"]) or "—"
+            info = (("Authorization", auth), ("Granted scopes", ", ".join(connection["scopes"]) or "—"),
+                    ("Granted capabilities", ", ".join(LABELS[op] for op in operations if op not in ("connect", "disconnect")) or "—"),
+                    ("Fixture verification", "Fixture tested" if fixture else "—"), ("Live verification", "—" if fixture else origin),
+                    ("Last fixture sync", when if fixture else "—"), ("Last live sync", "—" if fixture else when), ("Sync error", errors))
+            body = '<dl class="connection-facts">' + "".join(
+                f'<dt>{escape(label)}</dt><dd>{escape(value)}</dd>' for label, value in info) + '</dl>'
             if operations:
-                origin = "Provider fixture" if asset["source_type"] == "provider_fixture" else "Provisioned live asset"
-                label = f'{PROVIDER_NAMES[provider]} · {asset["asset_id"]} · {origin}'
-                options.append(f'<option data-connection="{connection["id"]}" data-asset="{escape(asset["asset_id"])}"'
-                               f' data-operations="{",".join(operations)}" data-source="{asset["source_type"]}">{escape(label)}</option>')
-    configured = {connection["provider"] for connection in cfg}
-    rows.extend(dict(provider=name, state="Read adapter", status="Not connected", revoke="—")
-                for provider, name in PROVIDER_NAMES.items() if provider not in configured and provider != "csv")
-    body = table(rows, [("provider", "Provider"), ("state", "Implementation"), ("status", "Authorization"),
-                        ("source", "Data origin"), ("scopes", "Granted scopes"), ("last_success", "Last successful sync"),
-                        ("error", "Sync error"), ("revoke", "Disconnect / revoke")])
-    if options:
-        yesterday = (now.date() - timedelta(days=1)).isoformat()
-        operation_options = "".join(f'<option value="{key}">{label}</option>' for key, label in LABELS.items())
-        body += ('<h2 class="section-heading">Connection actions</h2>'
-                 f'<form id="integration-form" class="panel" data-tenant="{tenant}" data-fixture-day="{DAY}" data-live-day="{yesterday}">'
-                 '<label class="form-label" for="integration-asset">Account or shop</label>'
-                 f'<select class="form-select mb-3" id="integration-asset">{"".join(options)}</select>'
-                 '<label class="form-label" for="integration-operation">Action</label>'
-                 f'<select class="form-select mb-3" id="integration-operation">{operation_options}</select>'
-                 '<label class="form-label" for="integration-day">Reporting date</label>'
-                 f'<input class="form-control mb-3" id="integration-day" type="date" value="{yesterday}" max="{yesterday}">'
-                 '<div id="integration-record-field" hidden><label class="form-label" for="integration-record">Campaign or order ID</label>'
-                 '<input class="form-control mb-3" id="integration-record" maxlength="64"></div>'
-                 '<button class="btn btn-sm btn-success" type="submit">Run action</button></form>'
-                 '<section id="integration-result" class="mt-3" role="status" aria-live="polite"></section>')
-    if actions:
-        body += '<h2 class="section-heading">Manual fixture sync</h2><div class="d-flex flex-wrap gap-2">' + "".join(actions) + "</div>"
-    return body
+                buttons = {
+                    op:
+                    f'<button class="btn btn-sm btn-outline-success" type="button" data-integration-action="{op}"'
+                    f' data-tenant="{tenant}" data-connection="{connection["id"]}" data-asset="{escape(asset["asset_id"])}">'
+                    f'{escape("Disconnect locally" if op == "disconnect" else LABELS[op])}</button>'
+                    for op in operations}
+                steps = (("Authorize", ("connect",)), ("Discover asset", ("discover",)), ("Test access", ("test",)),
+                         ("Initial sync", ("sync_ads", "sync_orders", "sync_refunds")),
+                         ("Read data", ("campaigns", "campaign", "performance", "campaign_performance", "orders", "order", "products")),
+                         ("Connection management", ("disconnect",)))
+                body += '<div class="integration-inputs">'
+                if not fixture:
+                    body += f'<label>Completed day<input class="form-control form-control-sm" type="date" data-operation-day value="{last_day}" max="{last_day}"></label>'
+                if "campaign" in operations or "order" in operations:
+                    body += '<label>Campaign or order ID<input class="form-control form-control-sm" data-operation-record maxlength="64"></label>'
+                body += '</div>'
+                for label, ops in steps:
+                    actions = "".join(buttons[op] for op in ops if op in buttons)
+                    if actions:
+                        body += f'<div class="connection-step"><strong>{label}</strong><div class="integration-actions">{actions}</div></div>'
+                if "disconnect" in operations:
+                    body += '<p class="hint">Disconnect locally to stop MarCom OS access. Revoke OAuth access at the provider.</p>'
+            if fixture and fixture_sync_available(tenant, connection, role):
+                body += (f'<form class="mt-2" action="/provider-fixture/sync" method="post">'
+                         f'<input type="hidden" name="tenant" value="{tenant}"><input type="hidden" name="connection" value="{connection["id"]}">'
+                         f'<button class="btn btn-sm btn-success">Sync {escape(name)} fixture</button></form>')
+            if not fixture and not any(op.startswith("sync_") for op in operations):
+                body += '<p class="hint">Initial sync requires an approved live verification and worker grant.</p>'
+            details.append(f'<details class="connection-detail" data-provider-card open><summary>{escape(asset["asset_id"])} '
+                           f'· {escape(origin)}</summary>{body}<div data-operation-result role="status" aria-live="polite"></div></details>')
+        status_body = "".join(details) or '<p class="hint">Ask the workspace owner to authorize and provision an account or shop.</p>'
+        cards.append(f'<article id="provider-{provider}" class="panel integration-card"><h2>{escape(name)}</h2><p class="hint">Read adapter ready</p>{status_body}</article>')
+    return ('<p class="hint">Authorize with the workspace owner, discover the approved account or shop, test access and run the initial sync.</p>'
+            '<h2 class="section-heading">Last successful sync by connection</h2>'
+            '<div class="integration-card-grid">' + "".join(cards) + '</div>')
 
 
 def amount(value):
@@ -181,20 +313,37 @@ def amount(value):
     return formatted.rstrip("0").rstrip(".") if "." in formatted else formatted
 
 
-def table(rows, fields):
+def table(rows, fields, empty_message="No records for this selection.", detail_columns=()):
     if not rows:
-        return '<div class="empty panel">No records for this selection.</div>'
-    head = "".join("<th>" + escape(label) + "</th>" for _, label in fields)
-    body = "".join("<tr>" + "".join("<td>" + escape(field(row, key)) + "</td>" for key, _ in fields) + "</tr>" for row in rows)
-    return '<div class="panel table-responsive"><table class="table align-middle mb-0"><thead><tr>' + head + "</tr></thead><tbody>" + body + "</tbody></table></div>"
+        return '<div class="empty panel">' + escape(empty_message) + '</div>'
+    head = "".join('<th scope="col">' + escape(label) + "</th>" for _, label in fields)
+    if detail_columns:
+        head += '<th scope="col">Details</th>'
+    rows_html = []
+    for row in rows:
+        cells = "".join("<td>" + escape(field(row, key)) + "</td>" for key, _ in fields)
+        if detail_columns:
+            info = "".join(f'<dt>{escape(label)}</dt><dd>{escape(field(row, key))}</dd>' for key, label in detail_columns)
+            cells += '<td><details><summary>View details</summary><dl class="mt-2 mb-0">' + info + '</dl></details></td>'
+        rows_html.append("<tr>" + cells + "</tr>")
+    return '<div class="panel table-responsive"><table class="table align-middle mb-0"><thead><tr>' + head + "</tr></thead><tbody>" + "".join(rows_html) + "</tbody></table></div>"
 
 
-def kpis(row, metrics):
+def kpis(row, metrics, previous=None):
     cards = []
     for key, label in metrics:
         value = row.get(key)
         formatted = f"{value:.2f}×" if key == "mer" and value is not None else amount(value)
-        cards.append(f'<section class="panel metric"><h2>{escape(label)}</h2><strong>{formatted}</strong></section>')
+        comparison = ""
+        if previous is not None and value is not None and previous.get(key) is not None:
+            prior_value = Decimal(str(previous[key]))
+            current_value = Decimal(str(value))
+            if prior_value != 0:
+                delta = (current_value - prior_value) / abs(prior_value) * 100
+                comparison = f'<small class="metric-comparison">{delta:+.1f}% vs previous</small>'
+            else:
+                comparison = '<small class="metric-comparison">New in period</small>'
+        cards.append(f'<section class="panel metric"><h2>{escape(label)}</h2><strong>{formatted}</strong>{comparison}</section>')
     return '<div class="metrics">' + "".join(cards) + "</div>"
 
 
@@ -218,10 +367,50 @@ def period_totals(rows, days):
     return totals
 
 
-def dashboard_page(token, tenant, view, selected_date, from_date=None, compare=False):
+def clean_search(value):
+    return re.sub(r"[^\w ._-]", "", (value or "").strip())[:80]
+
+
+def page_index(filters):
+    value = filters.get("page", "")
+    return max(1, int(value)) if re.fullmatch(r"[0-9]{1,4}", value) else 1
+
+
+def filter_form(params, fields, sort_options=()):
+    hidden = "".join(f'<input type="hidden" name="{key}" value="{escape(value)}">' for key, value in params.items())
+    controls = "".join(f'<label>{label}<input class="form-control form-control-sm" name="{key}" maxlength="128" value="{escape(value)}"></label>'
+                       for key, label, value in fields)
+    if sort_options:
+        options = "".join(f'<option value="{key}"{(" selected" if selected else "")}>{label}</option>'
+                          for key, label, selected in sort_options)
+        controls += '<label>Sort by<select class="form-select form-select-sm" name="sort">' + options + '</select></label>'
+    return '<form class="filter-bar panel" method="get">' + hidden + controls + '<button class="btn btn-sm btn-success">Filter</button></form>'
+
+
+def pager(params, page, more):
+    if page == 1 and not more:
+        return ""
+    links = []
+    for visible, name, number in ((page > 1, "Previous", page - 1), (more, "Next", page + 1)):
+        if visible:
+            links.append(f'<a class="btn btn-sm btn-outline-success" href="/?{escape(urlencode(params | {"page": number}))}">{name}</a>')
+    return f'<div class="d-flex align-items-center gap-3 my-3"><span>Page {page}</span>{"".join(links)}</div>'
+
+
+def ad_metrics(row):
+    def ratio(numerator, denominator, scale=1, suffix=""):
+        a, b = row.get(numerator), row.get(denominator)
+        return f"{Decimal(a) * scale / Decimal(b):,.2f}{suffix}" if a is not None and b is not None and Decimal(b) > 0 else None
+    return row | {"ctr": ratio("clicks", "impressions", 100, "%"), "cpc": ratio("spend", "clicks"),
+                  "cpm": ratio("spend", "impressions", 1000), "cpa": ratio("spend", "platform_conversions"),
+                  "roas": ratio("platform_value", "spend", 1, "×")}
+
+
+def dashboard_page(token, tenant, view, selected_date, from_date=None, compare=False, filters=None):
     org, role = context(token, tenant)
     tenant = org["id"]
     scope = "eq." + tenant
+    filters = filters or {}
     cfg = connections(token, scope)
     csv_connection = next((row for row in cfg if row["provider"] == "csv"), None)
     provenance = ("CSV fixture" if csv_connection["csv_is_fixture"] else "Imported CSV") if csv_connection else "No CSV connection"
@@ -246,80 +435,162 @@ def dashboard_page(token, tenant, view, selected_date, from_date=None, compare=F
         if view == "profitability":
             metrics = [("gross_sales", "Gross sales"), ("net_revenue", "Net revenue"), ("spend", "Ad spend"),
                        ("contribution_profit", "Contribution profit")]
-        body = kpis(row, metrics)
+        prior = None
+        body = ""
         if compare:
             prior_start = (period_end - timedelta(days=2 * days - 1)).isoformat()
             prior_end = (period_end - timedelta(days=days)).isoformat()
             prior = period_totals(query(token, "v_marketing_overview", columns, tenant_id=scope,
                                  currency="eq." + currency, **period_filter("report_date", prior_start, prior_end)), days)
             body += f'<h2 class="section-heading">Previous period · {prior_start} to {prior_end}</h2>' + kpis(prior, metrics)
+        body = kpis(row, metrics, prior) + body
         if days > 1:
             body += '<p class="hint">Period totals require data for each selected day. Missing coverage is shown as unknown.</p>'
+        if view == "overview":
+            body += overview_charts(token, scope, currency, start, day, org["reporting_timezone"])
         body += ('<h2 class="section-heading">Reporting coverage</h2>' + table(
-            [{"label": label, "value": field(row, key)} for key, label in (
+             [{"label": label, "value": local_time(row.get(key), org["reporting_timezone"]) if key.endswith("_at") else field(row, key)} for key, label in (
                 ("paid_orders", "Eligible orders"), ("orders_with_known_refunds", "Orders with known refunds"),
                 ("orders_with_known_costs", "Orders with complete costs"), ("ads_rows_unaligned", "Ads rows in another timezone"),
                 ("oldest_ads_ingested_at", "Oldest Ads import"), ("oldest_sales_ingested_at", "Oldest Sales import"))],
             [("label", "Measure"), ("value", "Value")]))
         if view == "profitability":
             body += '<p class="hint">Contribution profit subtracts ad spend and known variable costs from net revenue. Net accounting profit is outside this report.</p>'
+            p_and_l = pnl_rows(token, scope, currency, start, day, org["reporting_timezone"], row)
+            body += '<h2 class="section-heading">P&amp;L breakdown</h2>' + table(p_and_l, [("line", "Line item"), ("value", "Amount"), ("coverage", "Orders with data")], empty_message="No P&L evidence for this period.")
+            margin = None if row.get("contribution_profit") is None or row.get("net_revenue") in (None, 0) else Decimal(row["contribution_profit"]) / Decimal(row["net_revenue"]) * 100
+            body += '<div class="panel metric-inline"><strong>Contribution margin</strong><span>' + (f'{margin:.1f}%' if margin is not None else 'Unknown') + '</span></div>'
         if view == "overview":
             provider_rows = query(token, "v_provider_ads_summary",
                 "provider,source_type,report_date,currency,source_timezone,spend,accounts,accounts_with_spend",
                 tenant_id=scope, order="report_date,provider,source_type,currency,source_timezone", limit=100,
                 **period_filter("report_date", start, day))
-            body += '<h2 class="section-heading">Provider advertising</h2>' + provider_table(provider_rows, [
+            body += '<details class="section-heading"><summary>Provider advertising evidence</summary>' + provider_table(provider_rows, [
                 ("provider", "Provider"), ("source_type", "Provenance"), ("report_date", "Date"), ("currency", "Currency"),
                 ("source_timezone", "Source timezone"), ("spend", "Spend"),
-                ("accounts", "Accounts"), ("accounts_with_spend", "With spend")])
+                ("accounts", "Accounts"), ("accounts_with_spend", "With spend")]) + '</details>'
     elif view == "advertising":
+        platform, account = (filters.get(key, "")[:128] for key in ("platform", "account"))
+        search = clean_search(filters.get("search"))
+        sort_options = {"name": ("Campaign name", "source_label.asc.nullslast"), "id": ("Campaign ID", "external_id"),
+                        "status": ("Status", "source_status.asc.nullslast")}
+        sort = filters.get("sort") if filters.get("sort") in sort_options else "name"
+        page_number = page_index(filters)
+        shared = {"view": view, "tenant": tenant, "day": day, "from": start, "compare": "1" if compare else ""}
+        filter_fields = [("platform", "Platform or source", platform), ("account", "Account ID", account),
+                         ("search", "Search campaigns", search)]
+        body = filter_form(shared, filter_fields, [(key, value[0], key == sort) for key, value in sort_options.items()])
         metrics = [("spend", "Spend"), ("impressions", "Impressions"), ("clicks", "Clicks"),
                    ("platform_conversions", "Platform conversions"), ("platform_value", "Platform value")]
-        fields = [("source_date", "Date"), ("source_name", "Source"), ("account_id", "Account"), ("source_timezone", "Source timezone"),
-                  *metrics]
-        rows = query(token, "ad_performance_daily", ",".join(key for key, _ in fields), tenant_id=scope,
-                     currency="eq." + currency, source_type="eq.csv",
-                     order="source_date,source_name,account_id", limit=100, **period_filter("source_date", start, day))
-        body = '<p class="hint">Platform-attributed conversion value stays separate from first-party revenue.</p>' + table(rows, fields)
-        native_fields = [("report_date", "Date"), ("provider", "Provider"), ("source_type", "Provenance"),
+        ratios = [("ctr", "CTR"), ("cpc", "CPC"), ("cpm", "CPM"), ("cpa", "Platform CPA"), ("roas", "Platform ROAS")]
+        native_fields = [("report_date", "Date"), ("provider", "Platform"), ("source_type", "Provenance"),
                          ("account_id", "Account"), ("currency", "Currency"), ("source_timezone", "Source timezone"), *metrics]
-        native_rows = query(token, "v_provider_ads_daily", ",".join(key for key, _ in native_fields),
-                            tenant_id=scope, order="report_date,provider,account_id", limit=100,
+        scope_filter = {"account_id": "eq." + account} if account else {}
+        native_scope = scope_filter | ({"provider": "eq." + platform} if platform else {})
+        native_rows = query(token, "v_provider_ads_daily", ",".join(key for key, _ in native_fields), tenant_id=scope,
+                            order="report_date.desc,provider,account_id,source_type", limit=100, **native_scope,
                             **period_filter("report_date", start, day))
-        body += '<h2 class="section-heading">Provider daily metrics</h2>' + provider_table(native_rows, native_fields)
-        campaign_fields = [("provider", "Provider"), ("source_type", "Provenance"), ("asset_id", "Account"),
+        campaign_fields = [("provider", "Platform"), ("source_type", "Provenance"), ("asset_id", "Account"),
                            ("external_id", "Campaign ID"), ("source_label", "Campaign"), ("source_status", "Status")]
-        campaigns = query(token, "provider_evidence", ",".join(key for key, _ in campaign_fields),
-                          tenant_id=scope, kind="eq.campaign", order="provider,external_id", limit=100)
-        body += '<h2 class="section-heading">Provider campaigns</h2>' + provider_table(campaigns, campaign_fields)
+        campaign_scope = {"provider": "eq." + platform} if platform else {}
+        if account:
+            campaign_scope["asset_id"] = "eq." + account
+        if search:
+            campaign_scope["or"] = f'(source_label.ilike."*{search}*",external_id.ilike."*{search}*")'
+        campaigns = query(token, "provider_evidence", ",".join(key for key, _ in campaign_fields) + ",source_updated_at,ingested_at",
+                          tenant_id=scope, kind="eq.campaign", order=sort_options[sort][1] + ",provider,asset_id,connection_id,external_id",
+                          limit=26, offset=(page_number - 1) * 25, **campaign_scope)
+        for campaign in campaigns:
+            campaign["synced"] = local_time(campaign["ingested_at"], org["reporting_timezone"])
+        meta_link = escape(urlencode(shared | {"view": "integrations"}))
+        body += ('<h2 class="section-heading">Campaign explorer</h2><p class="hint">Synced campaign records. '
+                 f'<a href="/?{meta_link}#provider-meta">Read Meta campaign performance</a></p>')
+        body += provider_table(campaigns[:25], campaign_fields, detail_columns=(("synced", "Last imported"),))
+        body += pager(shared | {key: value for key, _, value in filter_fields} | {"sort": sort}, page_number, len(campaigns) > 25)
+        body += '<h2 class="section-heading">Provider daily metrics</h2><p class="hint">Up to 100 account/day rows. Platform conversions and ROAS use provider attribution.</p>'
+        body += provider_table([ad_metrics(row) for row in native_rows], native_fields + ratios)
+        fields = [("source_date", "Date"), ("source_name", "Source"), ("account_id", "Account"), ("source_timezone", "Source timezone"), *metrics]
+        csv_scope = scope_filter | ({"source_name": "eq." + platform} if platform else {})
+        rows = query(token, "ad_performance_daily", ",".join(key for key, _ in fields), tenant_id=scope,
+                     currency="eq." + currency, source_type="eq.csv", order="source_date.desc,source_name,account_id",
+                     limit=100, **csv_scope, **period_filter("source_date", start, day))
+        body += '<h2 class="section-heading">CSV advertising</h2>' + table([ad_metrics(row) for row in rows], fields + ratios)
     elif view == "commerce":
+        provider, store = (filters.get(key, "")[:128] for key in ("provider", "store"))
+        search = clean_search(filters.get("search"))
+        page_number = page_index(filters)
+        shared = {"view": view, "tenant": tenant, "day": day, "from": start, "compare": "1" if compare else ""}
+        filter_fields = [("provider", "Sales channel", provider), ("store", "Store or branch ID", store),
+                         ("search", "Search orders", search)]
+        body = filter_form(shared, filter_fields)
+        revenue = query_batch(token, "v_dashboard_orders", "status,gross,net_revenue", "source_name,store_id,external_order_id",
+                              **day_filter, **({"source_name": "eq." + provider} if provider else {}),
+                              **({"store_id": "eq." + store} if store else {}),
+                              status="in.(paid,fulfilled,partially_refunded,refunded)")
+        revenue = revenue or []
+        totals = {key: sum(row[col] for row in revenue) if revenue and all(row[col] is not None for row in revenue) else None
+                  for key, col in (("paid", "gross"), ("net", "net_revenue"))}
+        body += kpis(totals, [("paid", "CSV paid revenue"), ("net", "CSV net sales"), ("settled", "Settled revenue")])
         fields = [("report_date", "Date"), ("external_order_id", "Order"), ("source_name", "Source"), ("store_id", "Store"),
                   ("status", "Status"), ("gross", "Reported order value"), ("refund_amount", "Refund"), ("net_revenue", "Net sales")]
-        rows = query(token, "v_dashboard_orders", ",".join(key for key, _ in fields),
-                     **day_filter, order="external_order_id", limit=100)
-        body = table(rows, fields)
-        evidence_fields = [("report_date", "Date"), ("provider", "Provider"), ("source_type", "Provenance"), ("kind", "Record"),
-                           ("external_id", "ID"), ("external_order_id", "Linked order"), ("source_status", "Status"),
-                           ("currency", "Currency"), ("source_total", "Reported amount"), ("paid_at", "Payment recorded"),
-                           ("settled_total", "Settled amount"), ("item_rows", "Item rows")]
-        evidence = query(token, "v_provider_commerce_detail", ",".join(key for key, _ in evidence_fields),
-                         tenant_id=scope, order="report_date,provider,kind,external_id", limit=100,
-                         **period_filter("report_date", start, day))
-        body += ('<h2 class="section-heading">Provider order and return evidence</h2>'
-                 '<p class="hint">Reported amounts are order totals or requested refunds. Paid revenue, net sales and settlements require additional evidence.</p>'
-                 + provider_table(evidence, evidence_fields))
+        csv_scope = ({"source_name": "eq." + provider} if provider else {}) | ({"store_id": "eq." + store} if store else {})
+        if search:
+            csv_scope["external_order_id"] = f"ilike.*{search}*"
+        rows = query(token, "v_dashboard_orders", ",".join(key for key, _ in fields), **day_filter,
+                     order="report_date.desc,source_name,store_id,external_order_id", limit=26,
+                     offset=(page_number - 1) * 25, **csv_scope)
+        body += '<h2 class="section-heading">CSV orders</h2>' + table(rows[:25], fields)
+        evidence_fields = [("report_date", "Date"), ("provider", "Provider"), ("source_type", "Provenance"),
+                           ("asset_id", "Store"), ("external_id", "Order"), ("source_status", "Status"),
+                           ("currency", "Currency"), ("source_total", "Reported order value"),
+                           ("paid_at", "Payment recorded"), ("paid_revenue", "Paid revenue"),
+                           ("net_sales", "Net sales"), ("settled_total", "Settled amount")]
+        native_scope = ({"provider": "eq." + provider} if provider else {}) | ({"asset_id": "eq." + store} if store else {})
+        evidence_scope = native_scope | {"or": f'(external_id.ilike."*{search}*",external_order_id.ilike."*{search}*")'} if search else native_scope
+        columns = ("report_date,provider,asset_id,source_type,external_id,external_order_id,source_status,currency,"
+                   "source_total,paid_at,settled_total,item_rows")
+        orders = query(token, "v_provider_commerce_detail", columns, tenant_id=scope, kind="eq.order",
+                       order="report_date.desc,provider,asset_id,external_id,connection_id", limit=26,
+                       offset=(page_number - 1) * 25, **evidence_scope, **period_filter("report_date", start, day))
+        for order in orders:
+            order["paid_at"] = local_time(order["paid_at"], org["reporting_timezone"])
+        body += '<h2 class="section-heading">Provider orders</h2>' + provider_table(
+            orders[:25], evidence_fields, detail_columns=(("item_rows", "Line items"), ("external_id", "Source order reference")))
+        body += pager(shared | {key: value for key, _, value in filter_fields}, page_number, len(rows) > 25 or len(orders) > 25)
+        returns = query(token, "v_provider_commerce_detail", columns, tenant_id=scope, kind="eq.refund",
+                        order="report_date.desc,provider,asset_id,external_id,connection_id", limit=100, **evidence_scope,
+                        **period_filter("report_date", start, day))
+        body += '<h2 class="section-heading">Provider returns</h2><p class="hint">Up to 100 return records.</p>' + provider_table(returns, evidence_fields[:4] + [
+            ("external_id", "Return"), ("external_order_id", "Linked order"), ("source_status", "Status"),
+            ("currency", "Currency"), ("source_total", "Requested refund"), ("settled_total", "Settled amount")])
         product_fields = [("report_date", "Date"), ("provider", "Provider"), ("asset_id", "Shop or branch"),
                           ("source_type", "Provenance"), ("item_id", "Item"), ("model_id", "Model"),
                           ("order_rows", "Orders with item"), ("reported_units", "Reported units"),
                           ("rows_with_quantity", "Rows with quantity"), ("item_rows", "Item rows")]
         products = query(token, "v_provider_product_activity", ",".join(key for key, _ in product_fields),
                          tenant_id=scope, order="report_date,provider,asset_id,item_id,model_id", limit=100,
-                         **period_filter("report_date", start, day))
+                         **native_scope, **period_filter("report_date", start, day))
         body += ('<h2 class="section-heading">Product activity by source</h2>'
-                 '<p class="hint">Order evidence can include unpaid and cancelled orders.</p>'
+                 '<p class="hint">Quantity evidence can include unpaid and cancelled orders.</p>'
                  + provider_table(products, product_fields))
+    if view == "overview":
+        body += '<section class="panel audit-panel"><h2>Marketing audit</h2>'
+        assets = [asset for asset in integration_assets(token, scope) if asset["provider"] in ("meta", "google", "tiktok")]
+        if role in ("operator", "admin") and assets:
+            options = "".join(f'<option value="{asset["connection_id"]}" data-account="{escape(asset["asset_id"])}">'
+                              f'{escape(PROVIDER_NAMES[asset["provider"]])} · {escape(asset["asset_id"])} · '
+                              f'{escape("Provider fixture" if asset["source_type"] == "provider_fixture" else "Live asset")}</option>'
+                              for asset in assets)
+            body += ('<div class="filter-bar"><div><label class="form-label" for="audit-account">Ad account</label>'
+                     f'<select class="form-select" id="audit-account">{options}</select></div>'
+                     f'<button class="btn btn-sm btn-outline-success align-self-end" id="run-audit" data-tenant="{tenant}"'
+                     f' data-from="{start}" data-day="{day}">Run audit</button></div>'
+                     '<div id="audit-result" role="status" aria-live="polite"></div>')
+        else:
+            body += '<p class="hint">An operator or admin needs an advertising account with reporting data.</p>'
+        body += '</section>'
     elif view == "integrations":
-        body = integration_panel(token, tenant, scope, cfg, role)
+        body = integration_panel(token, tenant, scope, cfg, role, org["reporting_timezone"])
     elif view == "import":
         can_import = role in ("operator", "admin") and csv_connection and csv_connection["status"] == "active"
         if can_import:
@@ -339,8 +610,11 @@ def dashboard_page(token, tenant, view, selected_date, from_date=None, compare=F
                   ("lease_until", "Lease until"), ("error_category", "Error"), ("updated_at", "Updated")]
         rows = query(token, "sync_jobs", ",".join(key for key, _ in fields), tenant_id=scope,
                      order="updated_at.desc,id", limit=100)
+        for row in rows:
+            for key in ("lease_until", "updated_at"):
+                row[key] = local_time(row[key], org["reporting_timezone"])
         body = table(rows, fields)
-    else:
+    elif view == "settings":
         body = table([org | {"role": role, "writeback": "Disabled", "policy": "Provisional"}],
                      [("name", "Organization"), ("base_currency", "Currency"), ("reporting_timezone", "Timezone"),
                       ("role", "Membership"), ("writeback", "Provider write-back"), ("policy", "Pilot rules")])
@@ -355,7 +629,9 @@ def dashboard_page(token, tenant, view, selected_date, from_date=None, compare=F
         escape(urlencode(dict(view=key, **nav_params))) + '">' + escape(name) + "</a>" for key, name in PAGES.items())
     compare_control = ('<label class="form-check-label"><input class="form-check-input" name="compare" value="1" type="checkbox"'
                        + (" checked" if compare else "") + '> Previous period</label>') if view in ("overview", "profitability") else ""
-    date_form = (f'<form class="date-filter" method="get"><input type="hidden" name="view" value="{view}">'
+    retained_filters = "".join(f'<input type="hidden" name="{key}" value="{escape(value)}">'
+                               for key, value in filters.items() if value and key != "page")
+    date_form = (f'<form class="date-filter" method="get"><input type="hidden" name="view" value="{view}">{retained_filters}'
                  f'<input type="hidden" name="tenant" value="{tenant}"><label for="from">From</label>'
                  f'<input class="form-control form-control-sm" id="from" type="date" name="from" value="{from_date or ""}">'
                  '<label for="day">Reporting date</label>'
@@ -368,14 +644,15 @@ def dashboard_page(token, tenant, view, selected_date, from_date=None, compare=F
                   f'<main><header><div><span class="badge text-bg-success">{escape(provenance)}</span>'
                   f'<h1>{escape(PAGES[view])}</h1><p>{escape(currency)} · {escape(org["reporting_timezone"])}</p></div>'
                   f'<div>{date_form}<form action="/logout" method="post"><button class="btn btn-sm btn-link">Sign out</button></form></div>'
-                  f'</header>{body}</main></div>')
+                  f'</header>{body}</main></div>', charts=view == "overview")
 
 
-def layout(title, body):
+def layout(title, body, charts=False):
+    chart = '<script defer src="/chart.umd.js"></script>' if charts else ""
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{escape(title)} · MarCom OS</title>
 <link rel="stylesheet" href="/bootstrap.css"><link rel="stylesheet" href="/styles.css">
-<script defer src="/app.js"></script></head><body>{body}</body></html>'''
+{chart}<script defer src="/app.js"></script></head><body>{body}</body></html>'''
 
 
 def login_page(message=""):
@@ -468,10 +745,11 @@ class Dashboard(BaseHTTPRequestHandler):
             day = params.get("day", [None])[0]
             from_date = params.get("from", [None])[0]
             compare = params.get("compare", [""])[0] == "1"
+            filters = {key: params.get(key, [""])[0] for key in ("platform", "account", "search", "sort", "page", "provider", "store")}
             return self.send(200, dashboard_page(token, str(UUID(tenant)) if tenant else None, view,
                                                  date.fromisoformat(day).isoformat() if day else None,
                                                  date.fromisoformat(from_date).isoformat() if from_date else None,
-                                                 compare))
+                                                 compare, filters))
         except AccessDenied:
             if self.session_id() in self.sessions and urlsplit(self.path).query:
                 return self.send(403, "Workspace unavailable")
@@ -568,6 +846,12 @@ class Dashboard(BaseHTTPRequestHandler):
                     raise ValueError("Invalid order ID")
                 result = run_provider_operation(asset, operation, day, record_id,
                                                 "manual:" + secrets.token_hex(12))
+                if operation in ("performance", "campaign_performance"):
+                    result["rows"] = [ad_metrics(row | {"platform_conversions": row["platformConversions"],
+                                                        "platform_value": row["platformValue"]})
+                                      for row in result["rows"]]
+                    for row in result["rows"]:
+                        del row["platform_conversions"], row["platform_value"]
                 if asset["source_type"] == "live" and not operation.startswith("sync_"):
                     _, current_role = context(self.token(), tenant)
                     updated = connections(token, "eq." + tenant, id="eq." + connection_id)
@@ -586,6 +870,46 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(status, {"error": "Provider operation unavailable"})
             except (OSError, RuntimeError):
                 return self.json(502, {"error": "Provider read or sync failed"})
+        if path.path == "/marketing-audit":
+            try:
+                token = self.token()
+                form = parse_qs(self.read_body(4096).decode())
+                tenant = str(UUID(form["tenant"][0]))
+                start = date.fromisoformat(form.get("from", [form.get("day", [DAY])[0]])[0]).isoformat()
+                end = date.fromisoformat(form.get("day", [DAY])[0]).isoformat()
+                org, role = context(token, tenant)
+                if role not in ("operator", "admin"):
+                    raise AccessDenied()
+                if not 0 <= (date.fromisoformat(end) - date.fromisoformat(start)).days < 31:
+                    raise ValueError("Invalid audit range")
+                connection_id = str(UUID(form["connection"][0]))
+                snapshot = audit_snapshot(token, "eq." + org["id"], connection_id, form["account"][0], start, end)
+                runner_root = os.environ.get("MARCOM_CLAUDE_ADS_ROOT")
+                runner = os.environ.get("MARCOM_CLAUDE_ADS_PYTHON") if runner_root else None
+                if runner and not Path(runner).is_absolute():
+                    raise RuntimeError("Audit runner is not configured")
+                child_env = {key: value for key, value in os.environ.items()
+                             if not key.upper().startswith(("MARCOM_", "SUPABASE_", "PYTHON"))}
+                if runner:
+                    child_env["MARCOM_CLAUDE_ADS_ROOT"] = runner_root
+                result = subprocess.run([runner or sys.executable, "-I", "-B", str(ROOT / "scripts" / "marketing_audit.py")],
+                                        input=json.dumps(snapshot), text=True, encoding="utf-8", env=child_env,
+                                        capture_output=True, timeout=20)
+                if result.returncode:
+                    return self.json(502, {"error": "Marketing audit failed"})
+                return self.json(200, json.loads(result.stdout))
+            except AccessDenied:
+                return self.json(403, {"error": "Marketing audit requires an authorized operator or admin"})
+            except (KeyError, ValueError):
+                return self.json(400, {"error": "Invalid audit range"})
+            except subprocess.TimeoutExpired:
+                return self.json(504, {"error": "Marketing audit timed out"})
+            except HTTPError as exc:
+                status = 403 if exc.code in (401, 403) else 502
+                exc.close()
+                return self.json(status, {"error": "Audit data unavailable"})
+            except (OSError, RuntimeError):
+                return self.json(502, {"error": "Marketing audit unavailable"})
         if path.path not in ("/csv/preview", "/csv/commit"):
             return self.json(404, {"error": "Page unavailable"})
         try:

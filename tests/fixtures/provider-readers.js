@@ -82,6 +82,11 @@ function metaFixture(a) {
     } else if (url.pathname.endsWith('/act_' + id + '/insights')) {
       const range = JSON.parse(url.searchParams.get('time_range'));
       if (range.since !== DAY || range.until !== DAY) throw new Error('Unexpected Meta fixture date');
+      if (url.searchParams.get('level') === 'campaign') {
+        return Response.json({ data: [{ account_id: id, account_currency: a.currency,
+          date_start: DAY, date_stop: DAY, campaign_id: '8877', campaign_name: 'Fixture Meta campaign',
+          spend: '72000', impressions: '800', clicks: '20' }] });
+      }
       data = [{ account_id: id, account_currency: a.currency, date_start: DAY, date_stop: DAY,
         spend: '321000.25', impressions: '1100', action_values: [{ action_type: 'omni_purchase', value: '654000' }] }];
     }

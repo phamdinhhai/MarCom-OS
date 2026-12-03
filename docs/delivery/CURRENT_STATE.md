@@ -1,6 +1,6 @@
 # Current state — handoff snapshot
 
-Last updated 2026-12-03, session P0-004. [Task board](TASKS.md) · [Session log](SESSION_LOG.md)
+Last updated 2026-12-03, session P0-005. [Task board](TASKS.md) · [Session log](SESSION_LOG.md)
 
 | Area | State |
 |---|---|
@@ -10,7 +10,8 @@ Last updated 2026-12-03, session P0-004. [Task board](TASKS.md) · [Session log]
 | Ads | Meta, Google Ads and TikTok Ads complete disposable fixture reads and durable persistence. Account and campaign discovery and daily Ads metrics display by origin. |
 | Sales | Shopee, TikTok Shop and KiotViet complete disposable fixture reads and durable order/return evidence. Source totals are available for review. Settled provider revenue is unknown. |
 | Scheduler | Scoped Node runner exercises claim, idempotent writes and checkpoint. Inactive n8n export prepared. Runtime scheduling and production endpoint await approval. |
-| Product dashboard | Bootstrap dashboard displays provenance, synchronization status, date ranges, comparisons and product activity. Integration Center provides fixture direct reads and scoped connection actions. Metabase is optional. |
+| Product dashboard | Bootstrap and Chart.js Overview, scoped campaign explorer, filtered commerce orders/returns, P&L cost coverage and provider cards. Meta campaign/day direct metrics verified locally. Metabase is optional. |
+| Marketing audit | Optional pinned Claude Ads offline diagnostics ran on a scoped account snapshot. Missing evidence leaves score and wasted spend unknown. CRM/n8n reference contract prepared. |
 | Release | NO-GO. App access, eligible assets, bounded live reads, settlement, D10 security and owner approval remain open. |
 
 ## Next actions

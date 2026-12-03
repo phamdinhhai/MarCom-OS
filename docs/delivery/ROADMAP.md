@@ -8,6 +8,8 @@ P0-003 extends the local dashboard to six fixture providers through an atomic wo
 
 P0-004 adds scoped direct reads and a pilot profile contract to Integration Center. Run a bounded live read when the first approved asset is provisioned. Product activity and date comparison use existing SQL reporting. [P0-004 evidence](../evidence/P0-004.md)
 
+P0-005 adds Overview charts, campaign and commerce exploration, P&L coverage, connection cards and optional offline diagnostics. First live pilot remains a bounded Meta Ads and Shopee read after approved profiles are provisioned. [P0-005 evidence](../evidence/P0-005.md)
+
 D1–D10 are working days from actual kickoff, not promised dates. Assumes 2–3 engineers, existing infrastructure and authorized credentials. Permission approvals may take longer; no wait on blocked connector. W3–4 are expansion targets. Keep TASKS as authoritative status.
 
 | Day | Stream A — integration | Stream B — data and product | Gate |
