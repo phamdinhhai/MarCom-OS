@@ -21,3 +21,9 @@
 D-01: First real pilot tenant and accessible accounts. D-02: Revenue recognition/FX/timezone. D-03: Existing deployment, actual engineering capacity and preferred backend. D-04: Commercial license review and app-review owner. D-05: Approved first mutation use case and limits (deferred).
 
 P0-002 uses VND and Asia/Ho_Chi_Minh provisionally. Confirm refund settlement, tax/shipping/discount treatment, cross-source order reconciliation, comparison range and external rollout before live pilot. [ADR-0005](../adr/0005-local-dashboard-and-pilot-defaults.md)
+## P0-004
+
+- Live reads remain blocked until app review, asset permissions, vault references and tenant ownership are recorded. The profile contract rejects unbound credentials.
+- A pending live asset is visible as `Live verification pending`. It cannot be used for sync or direct reads until the operation profile and activation gate pass.
+- Provider item totals and payment timestamps are source evidence. Settlement, net sales and contribution policy remain unresolved for native commerce sources.
+- The UI remains a loopback Bootstrap application. Shared demo exposure and production deployment remain out of scope.

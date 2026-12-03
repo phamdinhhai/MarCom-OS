@@ -103,6 +103,17 @@ function refundRow(row, scope) {
 function bindTikTokShopReads(client, input) {
   const recordScope = scope(input);
   return Object.freeze({
+    async readShop() {
+      const data = await read(() => client.authorization.getAuthorizedShops());
+      const shop = data.shops?.find(row => row.id === recordScope.storeId && row.cipher === input.shopCipher);
+      if (!shop) throw new TypeError('Approved TikTok Shop unavailable');
+      return { id: shop.id, name: shop.name, region: shop.region, sellerType: shop.sellerType };
+    },
+    async readOrder(id) {
+      const details = rows(await read(() => client.orders.getOrderDetail({ ids: [id] })), 'orders');
+      if (details.length > 1 || details.some(row => row.id !== id)) throw new TypeError('Unexpected TikTok Shop order details');
+      return details.length ? orderRow(details[0], recordScope) : null;
+    },
     async readOrders(window, cursor = null) {
       const query = range(window, cursor, 'orders');
       const result = await read(() => client.orders.getOrderList({
@@ -139,7 +150,7 @@ async function createTikTokShopReader(input, credentials, fetchImpl = fetch) {
     accessToken: credentials.accessToken, shopCipher: credentials.shopCipher, timeoutMs: 15000,
     fetch: (url, options) => fetchImpl(url, { ...options, redirect: 'error' }),
   });
-  return bindTikTokShopReads(client, input);
+  return bindTikTokShopReads(client, { ...input, shopCipher: credentials.shopCipher });
 }
 
 module.exports = { bindTikTokShopReads, createTikTokShopReader };

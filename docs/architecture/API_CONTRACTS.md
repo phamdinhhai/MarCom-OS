@@ -40,6 +40,14 @@ interface WriteAdapter {
   verify(ctx: Context, actionId: string): Promise<unknown>;
 }
 ```
+
+## Integration Center operation contract
+
+`POST /provider-direct-read` accepts the tenant, provisioned connection, asset, operation, completed reporting date and optional campaign or order identifier. The browser sends identifiers only. The server verifies the signed membership, role, exact asset, origin, expiry, source provenance and operation profile before invoking `scripts/provider_operation.js`. Supported local operations include account/shop discovery, campaign and order detail, daily performance, product reads and fixture sync. A direct read does not write the sync ledger. A live sync additionally requires a verified asset and existing worker scope.
+
+The response includes `provenance`, `checkedAt`, `rows`, optional `more`, and `health` for a test operation. Provider order rows label `reportedOrderValue` and `paymentRecordedAt`. `paidRevenue`, `netSales` and `settledRevenue` remain unknown when source evidence is incomplete.
+
+`POST /rest/v1/rpc/set_integration_connection` is an authenticated, exact-tenant admin operation. Connect requires a pending connection, non-empty server-side `auth_ref`, a live asset and an unexpired connection. Disconnect is a local revoke and fences future worker leases. The RPC never receives raw credentials.
 Use runtime validation (e.g. existing Zod/schema library) for provider payloads and canonical mapping. Credentials resolved from server vault via connection context, never passed in arbitrary MCP tool arguments. Separate adapters for Ads, Commerce, CRM, Tracking; optional capabilities instead of pretending everything supports CRUD.
 
 ## Job lifecycle

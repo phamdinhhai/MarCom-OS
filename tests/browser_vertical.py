@@ -21,6 +21,13 @@ def verify(base, operator):
         expect(page.get_by_role("heading", name="Advertising performance")).to_be_visible()
         expect(page.get_by_text("Platform conversions").first).to_be_visible()
 
+        page.get_by_role("link", name="Integration center").click()
+        page.get_by_label("Account or shop").select_option(label="Shopee · 10 · Provider fixture")
+        page.get_by_label("Action", exact=True).select_option("products")
+        page.get_by_role("button", name="Run action").click()
+        expect(page.locator("#integration-result")).to_contain_text("Provider fixture")
+        expect(page.locator("#integration-result")).to_contain_text("661")
+
         page.get_by_role("link", name="CSV data import").click()
         page.get_by_label("CSV file").set_input_files({
             "name": "synthetic-ads.csv", "mimeType": "text/csv",
@@ -38,4 +45,4 @@ def verify(base, operator):
         expect(page.get_by_role("heading", name="Organization settings")).to_be_visible()
         expect(page.get_by_text("Disabled", exact=True)).to_be_visible()
         browser.close()
-    print("PASS: Chromium login, navigation, CSV preview/commit and organization settings")
+    print("PASS: Chromium login, navigation, provider product listing, CSV preview/commit and organization settings")

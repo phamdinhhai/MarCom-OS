@@ -10,5 +10,6 @@ Baseline decisions are **proposed**, not proof of implemented infrastructure. Ac
 | [0004](0004-csv-fallback-contract.md) | CSV fallback, reporting grain and worker scope | Accepted for development fixtures |
 | [0005](0005-local-dashboard-and-pilot-defaults.md) | Loopback SQL dashboard and provisional VND/Ho Chi Minh City defaults | Accepted for local slice; pilot policy provisional |
 | [0006](0006-provider-evidence-and-optional-bi.md) | Scoped provider writes, separate settlement evidence and optional Metabase | Accepted for implementation and fixtures |
+| [0007](0007-direct-provider-operations.md) | Direct reads, connection activation and product evidence | Accepted for internal pilot implementation |
 
 Use [ADR template](../templates/ADR_TEMPLATE.md) for new decisions.

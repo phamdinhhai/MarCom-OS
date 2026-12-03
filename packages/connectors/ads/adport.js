@@ -113,6 +113,16 @@ async function createAdportMetaReader(scope, accessToken, fetchImpl = fetch) {
         .listCampaigns({ account_id: account.id, limit: 100 }));
       return result.campaigns.map(row => ({ id: row.id, accountId: account.id, name: row.name, status: row.status }));
     },
+    async readCampaign(id, campaignId) {
+      const account = selected(id);
+      if (!/^\d{1,32}$/.test(campaignId)) throw new TypeError('Invalid Meta campaign ID');
+      const reader = provider('act_' + account.id + '/campaigns');
+      const listing = await read(() => reader.listCampaigns({ account_id: account.id, limit: 100 }));
+      if (!listing.campaigns.some(row => row.id === campaignId)) throw new Error('Campaign outside scoped listing');
+      const item = await read(() => provider(campaignId).getCampaign({ account_id: account.id, campaign_id: campaignId }));
+      if (item.id !== campaignId) throw new TypeError('Unexpected Meta campaign');
+      return { id: item.id, name: item.name, status: item.status, objective: item.objective };
+    },
     async readDaily(id, day) {
       const account = selected(id);
       if (!validDay(day)) throw new TypeError('Expected a calendar date in YYYY-MM-DD format');

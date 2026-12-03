@@ -17,7 +17,7 @@ python scripts/csv_import.py ads tests/fixtures/csv/ads.csv --dry-run
 python scripts/csv_import.py sales tests/fixtures/csv/sales.csv --dry-run
 ```
 
-`test-db.ps1` applies six migrations in disposable Supabase Postgres. Tests cover tenant isolation, worker leases, atomic provider writes, CSV and reporting. `local_dashboard.py --test` runs six provider fixtures through the scoped worker, then verifies the dashboard and CSV commits over PostgREST. CSV dry-runs return exit 2 for deliberately rejected rows. Add `--browser` for Chromium using Playwright Python 1.49.1 and its installed Chromium browser.
+`test-db.ps1` applies seven migrations in disposable Supabase Postgres. Tests cover tenant isolation, worker leases, atomic provider writes, CSV and reporting. `local_dashboard.py --test` runs six provider fixtures through the scoped worker, then verifies the dashboard and CSV commits over PostgREST. CSV dry-runs return exit 2 for deliberately rejected rows. Add `--browser` for Chromium using Playwright Python 1.49.1 and its installed Chromium browser.
 
 ## Launch the local CSV dashboard
 
@@ -65,3 +65,21 @@ Review `sync_jobs` failures, `v_sync_health` freshness, token expirations, recon
 
 ## Handoff requirements
 Record deployment endpoints (nonsecret), environment names, operator contact, sync schedule, how to run a manual replay, how to revoke connection, backup restore procedure, known blocked capabilities and last test. Until filled, production operations are NOT READY.
+## Integration Center pilot profile
+
+1. In an authorized dev or pilot database, provision a `pending` connection with its approved scopes, expiration and vault reference. Add a `marcom_private.provider_assets` row with the approved asset ID, provider, currency and IANA timezone. Leave `live_read_verified_at` unset until the owner records bounded read evidence.
+2. Inject `MARCOM_PILOT_PROFILES` as a JSON array from secret storage into the server process. Each object has `tenant_id`, `connection_id`, `asset_id`, `provider`, `currency`, `source_timezone`, `operations` and `credentials`. Bind all six identifiers and dimensions to the provisioned asset. Set `operations` to approved action identifiers such as `test`, `discover`, `campaigns` or `orders`. The fixture launcher deliberately clears live profiles.
+3. Start `python -B apps/web/server.py --port 4173` with the authorized Supabase REST configuration. An organization admin signs in, selects the asset and uses **Connect platform**. An operator tests the approved endpoint, selects one completed date and performs the bounded read. Record the granted operation and sanitized result in the evidence ledger.
+4. After verification, a database owner may record the timestamp and provision the existing `marcom_private.worker_scopes` grant. Inject the scoped `MARCOM_PILOT_WORKER_DB` and include the approved `sync_ads`, `sync_orders` or `sync_refunds` operation in the asset profile. The dashboard uses the existing fenced worker.
+5. **Disconnect** revokes the connection in MarCom OS and prevents later reads and syncs. The platform owner handles upstream token revocation.
+
+| Provider | Credential keys for the injected profile |
+|---|---|
+| Meta Ads | `accessToken` |
+| Google Ads | `clientId`, `clientSecret`, `refreshToken`, `developerToken`, optional `loginCustomerId` |
+| TikTok Ads | `appId`, `secret`, `accessToken`, optional `sandbox` |
+| Shopee | `partnerId` as a number, `partnerKey`, `accessToken` |
+| TikTok Shop | `appKey`, `appSecret`, `accessToken`, `shopCipher` |
+| KiotViet | `clientId`, `clientSecret`, `retailerName` |
+
+Rotate Shopee and TikTok Shop pilot tokens through the approved credential store and reload the profile. Keep raw values out of Git, chat and logs. Use `python -B scripts/local_dashboard.py --test --browser` for the disposable path.

@@ -13,8 +13,9 @@ header { display: flex; gap: 16px; justify-content: space-between; align-items: 
 header h1 { margin: 9px 0 5px; font-size: clamp(1.55rem, 3vw, 2.3rem); letter-spacing: -.045em; }
 header p, .hint { color: var(--muted); margin: 0; }
 header form:last-child { text-align: right; }
-.date-filter { display: flex; align-items: center; gap: 8px; font-size: .82rem; }
+.date-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .82rem; }
 .date-filter label { white-space: nowrap; }
+.date-filter input[type="date"] { width: auto; }
 .panel { background: white; border: 1px solid var(--line); border-radius: 13px; box-shadow: 0 8px 22px rgb(21 55 40 / 5%); padding: 18px; }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .metric h2 { font-size: .86rem; color: var(--muted); margin: 0 0 16px; }

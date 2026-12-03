@@ -21,6 +21,8 @@ P0-003 fixture coverage includes Meta/Google/TikTok Ads accounts, campaigns and 
 
 `provider, connection_ref, operation, transport, endpoint_or_tool, api_version, required_scopes, granted_scopes, account_role, app_review_status, source_commit, status, checked_at, evidence_ref, disabled_reason`.
 
+P0-004 direct-operation states are available for provisioned assets. Fixture direct reads are verified through HTTP and Chromium. Live profiles are server-side only and remain pending until a bounded authorized response records `live_read_verified_at`. No provider operation is marked `LIVE_READ_VERIFIED`.
+
 Status: NOT_IMPLEMENTED, IMPLEMENTED, FIXTURE_VERIFIED, BLOCKED_PERMISSION, LIVE_READ_VERIFIED, LIVE_WRITE_VERIFIED, DISABLED. Only enable a write after operation-specific verification in authorized test environment plus approval gate. Keep all unknown permission/review requirements explicitly unknown. OAuth token != asset permission != App Review. No claim that official MCP exempts commercial apps from platform review.
 
 ## Official documentation anchors (re-check)

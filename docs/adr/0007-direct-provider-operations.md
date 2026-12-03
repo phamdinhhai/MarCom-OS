@@ -1,0 +1,11 @@
+# ADR-0007 — Direct provider reads for the internal pilot
+
+Date 2026-12-03. Accepted for local implementation. Provider verification remains subject to AUTH-01B.
+
+Adopt a complete upstream application, subsystem or module when its interfaces, security boundary and license fit. Next consider the existing SDK, a thin adapter or an existing service interface. Build the product-specific authorization and presentation only where upstream has no equivalent. The installed Adport and commerce modules cover the current read surface without adding a second runtime. [Source audit](../integrations/SOURCE_AUDIT.md)
+
+Integration Center selects an account or shop from tenant-scoped provisioned assets. An active admin may activate a pending connection and revoke the local connection using an RPC that rechecks the exact tenant and membership. An operator or admin may use read operations explicitly approved for that asset. Pilot credentials come from server-side secret injection. The application binds a profile to tenant, connection, asset, provider, currency and timezone. Shopee and TikTok Shop pilot access tokens are rotated out of band. Self-service OAuth and commercial credential lifecycle require further work.
+
+The direct operation reads one scoped account, record, page or reporting date through the existing SDK. It does not advance reporting windows or write provider records. It returns only mapped data and the provenance of that response. A successful direct read can serve as evidence for a separate verification decision. The application cannot promote an asset to verified. Manual live sync still requires a verified asset, an explicit sync operation grant and a matching database worker scope. Local revoke blocks new reads and worker commits and leaves prior reporting evidence available.
+
+Use reported order totals, payment timestamp, and settlement as distinct fields. A recorded payment timestamp establishes source evidence of payment and leaves the paid amount unknown. Provider item activity is grouped by day, origin, provider, shop or branch, and product/model. Reported units require quantities on all contributing item rows. Canonical net sales and contribution calculations continue to use the approved CSV path.

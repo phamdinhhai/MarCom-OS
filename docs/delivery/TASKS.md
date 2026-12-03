@@ -52,6 +52,7 @@
 | SALES-03A | P0 | Expand TikTok Shop and KiotViet fixture coverage | SRC-01,SALES-02A | scoped orders/invoices and returns, worker persistence and dashboard evidence | DONE |
 | JOB-01C | P0 | Execute bounded provider worker jobs | JOB-01A,DATA-02 | claimed attempt, durable output/checkpoint, replay and concurrency evidence | DONE |
 | UI-01A | P0 | Display provider origins, readiness and fixture sync locally | BI-01A,DATA-02 | HTTP authorization, RLS, dashboard visibility, operator-only fixture sync | DONE |
+| UI-01B | P0 | Add internal-pilot connection actions and direct provider reads | UI-01A,DATA-02 | selected-tenant activation, local revoke, scoped fixture reads, unchanged sync state and visible provenance | DONE |
 
 ## Task update protocol
 Add entry below for every attempted task: date/session ID, task ID, owner, status transition, files changed, evidence (commands and sanitized outcome), blockers and next action. Mark BLOCKED_PERMISSION in capability ledger when appropriate; a blocked live read is not DONE. Use [task template](../templates/TASK_TEMPLATE.md) for detailed implementation notes. No fabricated checkmarks.
@@ -85,3 +86,9 @@ Add entry below for every attempted task: date/session ID, task ID, owner, statu
 - BOOT-03 created baseline 0cdad76 after regression and staged-file checks. DATA-02 and JOB-01C implement an atomic scoped writer and runner for complete bounded windows.
 - ADS-02A, ADS-03A, SALES-02A, SALES-03A and UI-01A passed disposable provider fixtures. Live verification remains with AUTH-01B, ADS-01B and SALES-01B and operation-specific provider approvals. ADS-02/SALES-02 and ADS-03/SALES-03 remain gated on live verification and settlement where applicable.
 - JOB-01B stays blocked on approved n8n runtime and deployed internal worker endpoint. BI-01 and BI-01B are optional under ADR-0006. The authorized private demo and security release gate remain pending. [Evidence](../evidence/P0-003.md)
+
+### P0-004 · 2026-12-03 · Owner Codex
+
+- UI-01B → DONE for local acceptance. Added account/shop selection, activation, scoped test and read actions, local disconnect, and separate manual synchronization.
+- ADS-02A and SALES-02A retain their fixture persistence proof. Added direct Meta campaign details, Shopee shop/products/order details, TikTok Shop shop discovery and order detail. The dashboard shows date comparisons, payment timestamp and product activity. [Evidence](../evidence/P0-004.md)
+- AUTH-01B, ADS-01B, SALES-01B and DEMO-01B retain their external blockers. The next eligible live action is a bounded read on an approved profile. AI-01 retains its status. The audit identified CLI scoring and diagnostics for a future snapshot integration. [Source audit](../integrations/SOURCE_AUDIT.md)

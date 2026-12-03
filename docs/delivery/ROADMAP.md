@@ -6,6 +6,8 @@ P0-002 delivered the local D5 CSV path through PostgREST and a tenant-authorized
 
 P0-003 extends the local dashboard to six fixture providers through an atomic worker and writer. Continue with explicit provider grants, bounded live-read comparison, settlement policy and approved scheduler deployment. Metabase is optional. [P0-003 evidence](../evidence/P0-003.md)
 
+P0-004 adds scoped direct reads and a pilot profile contract to Integration Center. Run a bounded live read when the first approved asset is provisioned. Product activity and date comparison use existing SQL reporting. [P0-004 evidence](../evidence/P0-004.md)
+
 D1–D10 are working days from actual kickoff, not promised dates. Assumes 2–3 engineers, existing infrastructure and authorized credentials. Permission approvals may take longer; no wait on blocked connector. W3–4 are expansion targets. Keep TASKS as authoritative status.
 
 | Day | Stream A — integration | Stream B — data and product | Gate |

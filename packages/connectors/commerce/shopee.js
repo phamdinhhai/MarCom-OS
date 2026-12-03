@@ -114,6 +114,27 @@ function bindShopeeReads(sdk, scope) {
     sourceName: 'shopee', storeId: String(scope.shopId) };
 
   return Object.freeze({
+    async readShop() {
+      const row = await call(() => sdk.shop.getShopInfo());
+      return { id: recordScope.storeId, name: row.shop_name, status: row.status, region: row.region };
+    },
+    async listProducts() {
+      const page = await call(() => sdk.product.getItemList({ offset: 0, page_size: 25, item_status: 'NORMAL' }));
+      const rows = page.item ?? [];
+      if (!Array.isArray(rows) || rows.length > 25 || rows.some(row => !Number.isSafeInteger(row.item_id))) {
+        throw new TypeError('Unexpected Shopee product page');
+      }
+      return { rows: rows.map(row => ({ id: String(row.item_id), status: row.item_status })),
+        more: page.has_next_page === true };
+    },
+    async readOrder(id) {
+      const detail = await call(() => sdk.order.getOrderDetail({
+        order_sn_list: [id], response_optional_fields: 'item_list,pay_time,total_amount',
+      }));
+      if (!Array.isArray(detail.order_list) || detail.order_list.length > 1 ||
+          detail.order_list.some(row => row.order_sn !== id)) throw new TypeError('Unexpected Shopee order details');
+      return detail.order_list.length ? orderRow(detail.order_list[0], recordScope) : null;
+    },
     async readOrders(window, cursor = null) {
       readWindow(window, cursor, 'orders');
       const marker = cursor?.marker;

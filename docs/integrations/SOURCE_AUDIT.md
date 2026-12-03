@@ -20,8 +20,36 @@ SRC-01 records candidate pins and original smoke results. P0-002 records the mor
 
 P0-003 adopts Adport Google and TikTok modules at `0.19.0` (Apache-2.0), `tiktok-shop-api@0.1.1` (MIT), `kiotviet-client-sdk@0.5.0` (MIT), and `pg@8.23.1` (MIT). The Adport raw read surfaces preserve unknown metrics. Published package commits, transport fixtures and persistence tests are recorded in [P0-003 evidence](../evidence/P0-003.md).
 
+P0-004 reviewed pinned entrypoints for Get MCP Ads R02–04, official Google Ads MCP R09, MKT CLI R10, Nalarin R11, TikTok Shop SDK R14, Sapo MCP R19, Lemon Ecom R24, VentaSync R25, AutoPost R34 and Claude Ads R38. The installed Adport and commerce SDKs remain the adopted runtime because their scoped read contracts already pass. Nalarin contributes OAuth/account UI reference. Sapo MCP has order/product read tools. Claude Ads has report validation and scoring. Lemon Ecom is GPL-3.0, VentaSync is AGPL-3.0 and AutoPost has no license evidence in the audited commit. Those sources remain reference-only. Official MCP candidates do not remove provider authorization or App Review requirements. [P0-004 evidence](../evidence/P0-004.md)
+
 ## Mandatory audit record (one per dependency)
 Copy [source audit template](../templates/SOURCE_AUDIT_TEMPLATE.md) here or link a dedicated evidence file. Include repo URL, immutable commit/tag, date, license path/NOTICE, upstream file paths/functions, exact build/smoke test command, sanitized result, API version/scopes, read/write classification, host dependency, secret storage, tenant boundary, known limitations, decision ADOPT/ADAPT/REJECT/REFERENCE and owner. No live secrets or account identifiers.
+
+## P0-004 module review
+
+Public GitHub repository metadata, recursive source trees and selected raw sources were fetched at the pins below. License results for reused packages are from the installed artifacts and prior evidence. Other entries indicate source review or candidate status. [Repository URLs](REPOSITORY_REGISTER.md) · [Package pins](../evidence/P0-003.md)
+
+| Candidate and pin | Reusable module or service | Decision |
+|---|---|---|
+| Adport R01 0.19.0, Apache-2.0 | `MetaAdsProvider.listAccounts/listCampaigns/getCampaign/insights`. `GoogleAdsRestClient` for accessible customers and GAQL. `TikTokClient.get` for discovery, campaigns and reporting. | Adopt these modules. Keep current transport constraints and mappings. Google provider exposes `mutate` with `validateOnly` for a future preview spike under WRITE-01. |
+| Get Meta R02 `52fa3417`, Apache-2.0 | `src/platforms/meta/tools.ts` and `reporting-context.ts`. Read tooling and report dimensions. | Read-only MCP fallback for a concrete report gap. |
+| Get Google R03 `bac137c8`, Apache-2.0 | `src/platforms/google-ads/discovery-tools.ts`, `client.ts`, `src/core/google-oauth.ts`. | Fallback discovery and report service. Keep Adport for current GAQL. |
+| Get TikTok R04 `1de86b0e`, Apache-2.0 | `src/platforms/tiktok/tools.ts` and `client.ts`. | Read-only fallback. The server tool registry also needs a write-tool review before adoption. |
+| Official Google MCP R09 `c4fd32e9`, Apache-2.0 | `ads_mcp/tools/search.py` and `get_resource_metadata.py`. Server also has asset creation tools. | Candidate for bounded GAQL and metadata reads under a tool allowlist. |
+| Official Meta Ads MCP | Meta developer documentation returned HTTP 200 and identifies the Ads MCP server. | Hosted service candidate. Tool, grant and asset verification remain open. [Official documentation](https://developers.facebook.com/documentation/ads-commerce/ads-ai-connectors/ads-mcp-server/ads-mcp-server-overview) |
+| Official TikTok Ads MCP | Checked TikTok Business API and candidate help links. Business API docs resolved. Candidate links returned the generic Business Resource Center. | No official Ads MCP tool contract confirmed. Keep the installed TikTok Ads adapter and official Business SDK fallback. [Official API docs](https://business-api.tiktok.com/portal/docs?id=1738455508553729) |
+| MKT CLI R10 `3f3737ba`, MIT OR Apache-2.0 | `crates/mkt-cli/src/commands/campaign.rs` and `mkt-core/src/auth/token.rs`. | Service-interface fallback for campaign operations. Runtime and tenant credential isolation remain untested. |
+| Nalarin R11 `c500cc5a`, MIT | `backend/app/services/meta_ads_oauth.py` exposes `build_oauth_url`, `exchange_code` and `list_ad_accounts`. Google OAuth and `backend/app/core/oauth_state.py` are scoped candidates for later self-service. | Review those modules at OAuth implementation. The current provisioned pilot uses signed sessions and existing adapters. |
+| Shopee R12 npm 2.15.0, MIT | `shop.getShopInfo`, `product.getItemList`, `order.getOrderList/getOrderDetail` and `returns.getReturnList`. | Adopt SDK signing and managers. Keep bounded projections and existing order/refund mapping. |
+| TikTok Shop R14 `cba355a9` and R43 npm 0.1.1, MIT | R14 generated Orders, Products and Authorization clients. Installed R43 has `authorization.getAuthorizedShops` and `orders.getOrderDetail`. | Adopt R43 for current reads. Confirm market and exact Partner API version before using finance or products endpoints. |
+| KiotViet R44 npm 0.5.0, MIT | `invoices.list`, `returns.list`, SDK token acquisition. | Adopt existing branch-scoped adapter. Returns list is scoped after receipt. |
+| Sapo R19 `65a7af8c`, MIT | `src/server.ts#createServer`, `src/client/http.ts`, `src/tools/orders-counter.ts`, `src/tools/order-transactions.ts` and `src/analytics/reports.ts`. | Ready for a private-app read-tool spike after a tenant is authorized. Select a read-only mode and audit the full tool registry per tenant. |
+| Lemon Ecom R24 `725dc4c2`, GPL-3.0 | `lemon-web/src/api/ecom/order.js` and `report.js`. | Reference pending license approval. |
+| VentaSync R25 `48cd26ca`, AGPL-3.0 | `app/Actions/Sales/OrderReads.php`, `Catalog/ProductReads.php`, `Channels/Orders/FeePayload.php`. | Reference pending license approval. |
+| AutoPost R34 `bdff809c`, no license confirmed | `src/lib/platforms/shopify/sync.ts` uses local database, Shopify client and Drizzle. `src/components/dashboard/profit-chart.tsx` is a product reference. | Reference only. |
+| Claude Ads R38 `660b5334`, MIT | `plugins/paid-ads/claude_ads_core/cli.py` exposes ingest, score, diagnose and render. `scoring.py#score_account` consumes a versioned audit contract. | Candidate for an approved offline snapshot audit. No scorer port or plugin deployment in P0-004. |
+
+Short hashes above identify the audited public source trees. Re-resolve to full pins before any new dependency or service adoption. No external code was copied and no upstream service was given project data.
 
 ## Timebox
 Half-day per P0 candidate; prioritize usable paths. If blocked by review/credentials record BLOCKED and continue independent tasks; if build/quality fails choose fallback. Keep actual evidence separate from hypotheses. Re-audit on upstream update.

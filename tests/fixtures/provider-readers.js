@@ -37,6 +37,10 @@ async function shopeeFixture(scope, shopId, cleanup) {
       } else if (url.pathname.endsWith('/order/get_order_detail')) {
         const ids = (query.get('order_sn_list') ?? '').split(',');
         data = { order_list: orders.filter(order => ids.includes(order.order_sn)) };
+      } else if (url.pathname.endsWith('/shop/get_shop_info')) {
+        data = { shop_name: 'Fixture Shopee shop', region: 'VN', status: 'NORMAL' };
+      } else if (url.pathname.endsWith('/product/get_item_list') && query.get('page_size') === '25') {
+        data = { item: [{ item_id: 661, item_status: 'NORMAL' }], has_next_page: false };
       } else if (url.pathname.endsWith('/returns/get_return_list')) {
         const next = query.get('page_no') === '2';
         data = { return: [returns[next ? 1 : 0]], more: !next };
@@ -73,6 +77,8 @@ function metaFixture(a) {
       data = [{ account_id: id, name: 'Fixture Meta account', currency: a.currency, account_status: 1 }];
     } else if (url.pathname.endsWith('/act_' + id + '/campaigns')) {
       data = [{ id: '8877', account_id: id, name: 'Fixture Meta campaign', status: 'PAUSED' }];
+    } else if (url.pathname.endsWith('/8877')) {
+      return Response.json({ id: '8877', account_id: id, name: 'Fixture Meta campaign', status: 'PAUSED' });
     } else if (url.pathname.endsWith('/act_' + id + '/insights')) {
       const range = JSON.parse(url.searchParams.get('time_range'));
       if (range.since !== DAY || range.until !== DAY) throw new Error('Unexpected Meta fixture date');
@@ -88,6 +94,12 @@ function tikTokShopTransport(input, options) {
   const route = new URL(input);
   if (!route.searchParams.has('sign')) throw new Error('Unsigned TikTok Shop fixture request');
   const orderId = '9007199254740993556';
+  if (route.pathname === '/authorization/202309/shops' && options.method === 'GET') {
+    return Response.json({ code: 0, data: { shops: [
+      { id: 'other-shop', cipher: 'out-of-scope' },
+      { id: 'fixture-shop', cipher: 'synthetic', name: 'Fixture TikTok Shop', region: 'VN' },
+    ] } });
+  }
   if (route.pathname === '/order/202309/orders/search' && options.method === 'POST') {
     return Response.json({ code: 0, data: { orders: [{ id: orderId }] } });
   }

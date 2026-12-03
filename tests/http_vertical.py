@@ -11,7 +11,7 @@ from uuid import UUID
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other_connection):
+def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other_connection, admin, pending_meta):
     def send(client, path, data=None, status=200, origin=None):
         headers = {"Origin": origin or base} if data is not None else {}
         request = Request(base + path, data=data, headers=headers)
@@ -51,11 +51,21 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
         elif view == "commerce":
             for value in ("Shopee", "TikTok Shop", "KiotViet", "876543", "54321", "93000.125", "268000", "Settled amount"):
                 assert value in page, value
+            assert "Product activity by source" in page and "Rows with quantity" in page
+            assert "fixture-item-1" in page and "661" in page
         elif view == "integrations":
             assert "Provider approval pending" in page and "Sync Meta Ads fixture" in page
     unknown = send(client, "/?day=2026-12-04&tenant=" + tenant)
     assert "470,000,000" not in unknown and "—" in unknown
     send(client, "/?tenant=" + other_tenant, status=403)
+    comparison = send(client, f"/?tenant={tenant}&day=2026-12-02&compare=1")
+    assert "Previous period · 2026-12-01 to 2026-12-01" in comparison and "470,000,000" in comparison
+    range_page = send(client, f"/?tenant={tenant}&from=2026-12-01&day=2026-12-02")
+    assert "471,000,000" in range_page and "80,000,000" not in range_page
+    assert "Period totals require data for each selected day" in range_page
+    send(client, f"/?tenant={tenant}&from=2026-12-02&day=2026-12-01", status=400)
+    ads_range = send(client, f"/?tenant={tenant}&view=advertising&from=2026-12-01&day=2026-12-02")
+    assert "2026-12-01" in ads_range and "2026-12-02" in ads_range
 
     file = (ROOT / "tests" / "fixtures" / "csv" / "ads.csv").read_bytes()
     key = "?kind=ads&tenant=" + tenant
@@ -84,6 +94,73 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     send(client, sync_path, fixture_form, status=403, origin="http://example.invalid")
     assert "Last successful sync" in send(client, sync_path, fixture_form)
 
+    direct_path = "/provider-direct-read"
+    def direct(browser, connection, asset, operation, status=200, org=tenant, origin=None, **extra):
+        data = urlencode(dict(tenant=org, connection=connection, asset=asset, operation=operation, **extra)).encode()
+        return json.loads(send(browser, direct_path, data, status=status, origin=origin))
+
+    def persisted(token):
+        snapshot = []
+        for path, columns in (("sync_jobs", "id,updated_at"), ("provider_evidence", "external_id,ingested_at")):
+            request = Request(rest + f"/{path}?select={columns}&tenant_id=eq.{tenant}&order={columns}",
+                              headers={"Authorization": "Bearer " + token})
+            with urlopen(request, timeout=5) as response:
+                snapshot.append(json.load(response))
+        return snapshot
+
+    before = persisted(operator)
+    meta = str(UUID(int=0x1001))
+    shopee = str(UUID(int=0x1004))
+    tiktok_shop = str(UUID(int=0x1005))
+    assert direct(client, meta, "123", "test")["health"] == "Reachable"
+    result = direct(client, meta, "123", "campaign", record="8877")
+    assert result["provenance"] == "Provider fixture" and result["rows"][0]["id"] == "8877"
+    assert direct(client, meta, "123", "performance")["rows"][0]["clicks"] is None
+    assert direct(client, str(UUID(int=0x1002)), "1234567890", "discover")["rows"][0]["id"] == "1234567890"
+    assert direct(client, str(UUID(int=0x1003)), "1001", "discover")["rows"][0]["id"] == "1001"
+    assert direct(client, str(UUID(int=0x1006)), "77", "orders")["rows"][0]["id"] == "731"
+    assert direct(client, shopee, "10", "discover")["rows"][0]["region"] == "VN"
+    assert direct(client, shopee, "10", "products")["rows"] == [{"id": "661", "status": "NORMAL"}]
+    result = direct(client, shopee, "10", "order", record="order-001")["rows"][0]
+    assert result["reportedOrderValue"] == "876543" and result["paymentRecordedAt"]
+    assert all(result[key] is None for key in ("paidRevenue", "netSales", "settledRevenue"))
+    result = direct(client, tiktok_shop, "fixture-shop", "discover")["rows"]
+    assert result == [{"id": "fixture-shop", "name": "Fixture TikTok Shop", "region": "VN"}]
+    assert direct(client, tiktok_shop, "fixture-shop", "order",
+                  record="9007199254740993556")["rows"][0]["id"] == "9007199254740993556"
+    assert persisted(operator) == before
+    direct(login(viewer), meta, "123", "campaigns", status=403)
+    direct(other, meta, "123", "campaigns", status=403)
+    direct(client, meta, "not-approved", "campaigns", status=403)
+    direct(client, meta, "123", "campaigns", status=403, origin="http://example.invalid")
+    direct(client, meta, "123", "disconnect", status=403)
+
+    administrator = login(admin)
+    pending_page = f"/?view=integrations&tenant={other_tenant}"
+    page = send(administrator, pending_page)
+    assert "Live verification pending" in page and "Verified live" not in page
+    assert "vault:synthetic-contract-only" not in page
+    activation = Request(rest + "/rpc/set_integration_connection", data=json.dumps(dict(
+        p_tenant_id=other_tenant, p_connection_id=pending_meta, p_asset_id="999", p_connect=True,
+    )).encode(), headers={"Authorization": "Bearer " + other_user, "Content-Type": "application/json"})
+    try:
+        urlopen(activation, timeout=5)
+    except HTTPError as error:
+        assert error.code == 403
+    else:
+        raise AssertionError("Operator bypassed admin activation through PostgREST")
+    direct(other, pending_meta, "999", "connect", status=403, org=other_tenant)
+    direct(administrator, pending_meta, "999", "connect", status=403)
+    assert direct(administrator, pending_meta, "999", "connect", org=other_tenant)["reload"]
+    direct(administrator, pending_meta, "999", "test", status=403, org=other_tenant)
+    assert "Live verification pending" in send(administrator, pending_page)
+    assert direct(administrator, pending_meta, "999", "disconnect", org=other_tenant)["reload"]
+    assert "Revoked" in send(administrator, pending_page)
+    direct(administrator, pending_meta, "999", "connect", status=403, org=other_tenant)
+    assert direct(administrator, meta, "123", "disconnect")["reload"]
+    direct(client, meta, "123", "campaigns", status=403)
+    send(client, sync_path, fixture_form, status=403)
+
     request = Request(rest + "/v_provider_ads_daily?tenant_id=eq." + tenant,
                       headers={"Authorization": "Bearer " + other_user})
     with urlopen(request, timeout=5) as response:
@@ -103,3 +180,4 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     send(client, "/logout", b"")
     assert "Use an authorized" in send(client, "/")
     print("PASS: 8 dashboard screens, six provider fixture displays, manual sync gates, CSV reconciliation and tenant isolation")
+    print("PASS: provider direct reads without ingestion, pending activation, tenant and role denial, local disconnect")

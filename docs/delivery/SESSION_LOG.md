@@ -36,3 +36,11 @@ Copy [SESSION_TEMPLATE](../templates/SESSION_TEMPLATE.md) below, append in chron
 - Added six-provider persistence contract. Meta, Google, TikTok, Shopee, TikTok Shop and KiotViet fixtures run through scoped adapters, a leased worker and an atomic provider writer. Source provenance and unsettled commerce evidence remain separate from CSV revenue. [ADR-0006](../adr/0006-provider-evidence-and-optional-bi.md)
 - The local dashboard now shows native provider Ads and commerce evidence, last successful sync, errors, authorization status and an operator-only fixture sync action. Metabase is optional.
 - `npm.cmd test`, `& ./scripts/test-db.ps1`, `python -B scripts/local_dashboard.py --test --browser`, `node --test workflows/n8n/provider-read-sync.test.js` and `npm.cmd audit --omit=dev` were executed. No live API or production write was attempted. [Evidence](../evidence/P0-003.md)
+
+## P0-004 — 2026-12-03
+
+- Owner Codex. Added tenant-scoped Integration Center activation/revoke, secret-injected pilot profiles, direct Ads/commerce reads and a separate sync action using the existing worker. [ADR-0007](../adr/0007-direct-provider-operations.md)
+- Added Meta campaign detail, Shopee shop/product/order reads, TikTok Shop authorized shop/order reads, reporting ranges, prior-period comparison and source-level product activity.
+- `npm.cmd test`, `& ./scripts/test-db.ps1` and `python -B scripts/local_dashboard.py --test --browser` passed. Local fixture checks covered authorization, direct-read provenance and unchanged sync rows, disconnect, product activity and date filtering. [Evidence](../evidence/P0-004.md)
+- Reviewed pinned upstream module paths. No dependency was added. Live provider APIs remain blocked pending operation-specific authorized assets. [Source audit](../integrations/SOURCE_AUDIT.md)
+- Restarted the disposable dashboard at `http://127.0.0.1:4173` and verified HTTP 200. [Local runbook](../engineering/RUNBOOK.md)

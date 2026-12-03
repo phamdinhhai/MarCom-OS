@@ -25,6 +25,8 @@ OTHER_CONNECTION = "bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb"
 OPERATOR = "22222222-2222-4222-8222-222222222222"
 VIEWER = "33333333-3333-4333-8333-333333333333"
 OTHER_OPERATOR = "44444444-4444-4444-8444-444444444444"
+ADMIN = "55555555-5555-4555-8555-555555555555"
+PENDING_META = "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"
 
 
 def docker(*args, script=None, check=True):
@@ -65,7 +67,7 @@ def wait_http(url):
     raise RuntimeError("Local HTTP service did not become ready")
 
 
-def seed_workspace(db):
+def seed_workspace(db, test):
     psql(db, f"""
 insert into auth.users(id) values ('{OPERATOR}'), ('{VIEWER}'), ('{OTHER_OPERATOR}');
 insert into public.organizations (id,name) values
@@ -82,6 +84,17 @@ insert into marcom_private.csv_sales_sources values
 insert into public.sync_jobs(tenant_id,connection_id,resource,status,idempotency_key)
  values ('{TENANT}','{CONNECTION}','fixture.ads','succeeded','fixture-dashboard'),
  ('{OTHER_TENANT}','{OTHER_CONNECTION}','private.fixture','queued','other-fixture');
+""")
+    if test:
+        psql(db, f"""
+insert into auth.users(id) values ('{ADMIN}');
+insert into public.memberships (tenant_id,user_id,role) values
+ ('{TENANT}','{ADMIN}','admin'), ('{OTHER_TENANT}','{ADMIN}','admin');
+insert into public.platform_connections(id,tenant_id,provider,status,auth_ref)
+ values ('{PENDING_META}','{OTHER_TENANT}','meta','pending','vault:synthetic-contract-only');
+insert into marcom_private.provider_assets
+ (tenant_id,connection_id,provider,asset_id,currency,source_timezone,source_type)
+ values ('{OTHER_TENANT}','{PENDING_META}','meta','999','VND','Asia/Ho_Chi_Minh','live');
 """)
 
 
@@ -119,7 +132,7 @@ def main():
             raise RuntimeError("Local database did not become ready")
         for migration in sorted((ROOT / "supabase" / "migrations").glob("*.sql")):
             psql(db, migration.read_text(encoding="utf-8"))
-        seed_workspace(db)
+        seed_workspace(db, args.test)
         worker_password = secrets.token_hex(24)
         psql(db, provision(TENANT, worker_password))
         worker_port = docker("port", db, "5432/tcp").stdout.strip().rsplit(":", 1)[-1]
@@ -132,6 +145,12 @@ def main():
         wait_http(rest_url + "/")
         env = fixture_environment(TENANT, worker_port, worker_password)
         env.update(MARCOM_LOCAL_REST_URL=rest_url, MARCOM_ACCESS_TOKEN=jwt(signing, OPERATOR))
+        env.pop("MARCOM_PILOT_WORKER_DB", None)
+        env["MARCOM_PILOT_PROFILES"] = json.dumps([dict(
+            tenant_id=OTHER_TENANT, connection_id=PENDING_META, asset_id="999", provider="meta",
+            currency="VND", source_timezone="Asia/Ho_Chi_Minh",
+            credentials=dict(accessToken="synthetic-contract-only"), operations=[],
+        )]) if args.test else "[]"
         env["MARCOM_FIXTURE_SESSION"] = env["MARCOM_ACCESS_TOKEN"]
         for kind, initial in (("ads", 3), ("sales", 5)):
             assert cli_import(env, kind)["changed_rows"] == initial
@@ -149,7 +168,8 @@ def main():
             sys.path.insert(0, str(ROOT / "tests"))
             from http_vertical import verify
             verify(url, rest_url, env["MARCOM_ACCESS_TOKEN"], jwt(signing, VIEWER),
-                   jwt(signing, OTHER_OPERATOR), TENANT, OTHER_TENANT, OTHER_CONNECTION)
+                   jwt(signing, OTHER_OPERATOR), TENANT, OTHER_TENANT, OTHER_CONNECTION,
+                   jwt(signing, ADMIN), PENDING_META)
             if args.browser:
                 from browser_vertical import verify as verify_browser
                 verify_browser(url, env["MARCOM_ACCESS_TOKEN"])

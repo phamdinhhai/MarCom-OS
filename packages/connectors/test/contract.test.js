@@ -13,6 +13,7 @@ test('Adport SDK discovers approved accounts, lists campaigns and reads exact da
       { account_id: '999', currency: 'USD', name: 'Out of scope' },
     ],
     '/v25.0/act_123/campaigns': [{ id: '456', account_id: '123', name: 'Fixture campaign', status: 'PAUSED' }],
+    '/v25.0/456': { id: '456', account_id: '123', name: 'Fixture campaign', status: 'PAUSED' },
     '/v25.0/act_123/insights': [{
       account_id: '123', account_currency: 'VND', date_start: day, date_stop: day,
       spend: '100000000', impressions: '1000', clicks: '80',
@@ -33,7 +34,8 @@ test('Adport SDK discovers approved accounts, lists campaigns and reads exact da
       assert.equal(url.searchParams.get('level'), 'account');
     }
     assert.ok(routes[url.pathname], url.pathname);
-    return Response.json({ data: routes[url.pathname] });
+    const result = routes[url.pathname];
+    return Response.json(Array.isArray(result) ? { data: result } : result);
   });
 
   assert.deepEqual(await reader.listAccounts(), [{
@@ -50,7 +52,10 @@ test('Adport SDK discovers approved accounts, lists campaigns and reads exact da
   await assert.rejects(reader.listCampaigns('999'), /outside authorized/);
   await assert.rejects(reader.readDaily('123', '2026-02-30'), /calendar date/);
   assert.equal(paths.length, 3);
-  assert.deepEqual(Object.keys(reader), ['listAccounts', 'listCampaigns', 'readDaily']);
+  assert.equal((await reader.readCampaign('123', '456')).id, '456');
+  await assert.rejects(reader.readCampaign('123', '999'), /outside scoped listing/);
+  assert.ok(!paths.includes('/v25.0/999'));
+  assert.deepEqual(Object.keys(reader), ['listAccounts', 'listCampaigns', 'readCampaign', 'readDaily']);
 });
 
 test('Adport rejects mismatched daily currency and leaves omitted measurements unknown', async () => {
@@ -136,7 +141,7 @@ test('Shopee installed SDK initializes a scoped read surface without network tra
   const reader = await createShopeeReader({ ...scope, shopId: 10 },
     { partnerId: 42, partnerKey: 'synthetic' },
     { async get() { return null; }, async store() {}, async clear() {} });
-  assert.deepEqual(Object.keys(reader), ['readOrders', 'readRefunds']);
+  assert.deepEqual(Object.keys(reader), ['readShop', 'listProducts', 'readOrder', 'readOrders', 'readRefunds']);
 });
 
 test('Shopee sync resumes an inclusive watermark and propagates sink failure', async () => {
