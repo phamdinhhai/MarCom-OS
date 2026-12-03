@@ -4,8 +4,8 @@ Initial archive: **empty**. Prior P0-004 tasks are not automatically North Star 
 
 | Date | Goal ID | Scope version | Commit | Test IDs & level | Evidence path | Owner approval (if needed) | Result |
 |---|---|---|---|---|---|---|---|
-| 2026-12-03 | G01 | INS baseline v1 | `013feac` | T09 `LOCAL_E2E`, T17 `STATIC` and root regression suite | [P0-006](../evidence/P0-006.md), [P0-005](../evidence/P0-005.md) | N/A for baseline preservation | PASS |
-| 2026-12-03 | G14 | INS read-only audit v1 | `013feac` | T12 `LOCAL_E2E`: pinned Claude Ads healthy Meta snapshot replay, missing snapshot and unsupported platform | [P0-005](../evidence/P0-005.md), [P0-006](../evidence/P0-006.md) | N/A, offline diagnostics only | PASS |
+| 2026-12-03 | G01 | INS baseline v1 | `cae6ed4` | T09 `LOCAL_E2E`, T17 `STATIC` and root regression suite | [P0-006](../evidence/P0-006.md), [P0-005](../evidence/P0-005.md) | N/A for baseline preservation | PASS |
+| 2026-12-03 | G14 | INS read-only audit v1 | `cae6ed4` | T12 `LOCAL_E2E`: pinned Claude Ads healthy Meta snapshot replay, missing snapshot and unsupported platform | [P0-005](../evidence/P0-005.md), [P0-006](../evidence/P0-006.md) | N/A, offline diagnostics only | PASS |
 
 ## 2026-12-03 release snapshot
 

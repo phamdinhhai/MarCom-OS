@@ -4,7 +4,7 @@ Last updated 2026-12-03, session P0-006 / North Star L0. [Task board](TASKS.md) 
 
 | Area | State |
 |---|---|
-| Workspace | Local baseline `0cdad76` and P0-003 `677134f` on `main`, no remote. |
+| Workspace | Local `main` at `cae6ed4`, preserving P0-004/P0-005 history. No remote changes. |
 | Database | Seven Supabase migrations. Scoped provider assets, local activation/revoke, atomic writer, provenance-aware reports and worker fences tested on Postgres 17.12. |
 | CSV fallback | HTTP preview/commit/replay through PostgREST. The original CSV report still reconciles 100m spend, 470m net revenue, 4.70× MER and 80m contribution. |
 | Ads | Meta, Google Ads and TikTok Ads complete disposable fixture reads and durable persistence. Account and campaign discovery and daily Ads metrics display by origin. |
