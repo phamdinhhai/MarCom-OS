@@ -1,12 +1,13 @@
 # Resume checkpoint — update each session
 
-Seed: 2026-12-03; last supplied report P0-004 `d7e90fc` on main. Actual repo state unknown after strategic pivot instruction. No local runtime inspection in this documentation pack. Do not assume this file overrides actual newer state.
+Checkpoint: 2026-12-03, following the P0-006 evaluation.
 
-- Current phase: L0 runtime evaluation complete; G02 REVIEW.
-- Last verified: root `main` at `cae6ed4`; Adport Cloud `be2b4d0e37a814b817b02eb2f49314f86f6dc2e8` boots at `http://127.0.0.1:3000` in ForkLab; MarCom dashboard at `http://127.0.0.1:4173`; VentaSync sign-in at `http://127.0.0.1:4182`. Nalarin clean Docker migration fails on `ix_refresh_tokens_token`.
-- Next action: obtain upstream Adport security release or owner approval for the isolated `cross-spawn@7.1.0` override, then rerun T17 and browser-test the opt-in MarCom Analytics link with independent login/session to satisfy T18. Preserve P0-004 and existing DB.
-- Next independent actions: G04 connection UX reuse, G10 existing analytics bridge; G05/G06 owner authorization in parallel.
-- Known external blockers: provider assets/scopes/vault references, revenue policy, private deployment/n8n if used, license decisions, controlled test write approvals and UAT.
+- Status: G01 and G14 PASS. G02 REVIEW, G03 PARTIAL. G16 disposable restore passed, with deployment and UAT pending.
+- Baseline and runtime: root implementation checkpoint `cae6ed4`. Original Adport Cloud `be2b4d0e37a814b817b02eb2f49314f86f6dc2e8` opened at `http://127.0.0.1:3000`. The isolated fork `490cd94a` ran on `http://localhost:3100` during the browser test and then stopped. MarCom fixture runs at `http://127.0.0.1:4173`. VentaSync sign-in is at `http://127.0.0.1:4182`. Nalarin clean Docker migration fails on `ix_refresh_tokens_token`.
+- Next action: continue FORK-03/T18 with asset mapping, direct read and subsystem failure. Reproduce Adport's skipped HTTP tests and review four full-suite failures before deployment. Use the native Adport accounts/API contract and the existing MarCom scope model.
+- Independent follow-ups: G10 filtered exports for the existing analytics UX and G04 provider workflow readiness. When the first Ads and Sales assets are authorized, run G05/G06 immediately on the existing read adapters.
+- External inputs: pilot tenant and allowed assets, scopes, server-side vault references and test window for Meta and Shopee first, then remaining sources. G11 needs authoritative revenue/settlement rules. G12 needs AGPL deployment approval and authorized Lazada and CRM assets. G15 needs separate exact write approvals. G16 needs a private environment and owner UAT.
+- Local verification commands: `& ./scripts/test-db.ps1 -VerifyRestore`, `python -B scripts/local_dashboard.py --test --browser`, and the fork run commands in the [runbook](../engineering/RUNBOOK.md).
 - Evidence: [P0-006](../evidence/P0-006.md), `docs/evidence/P0-006/screenshots/`. Current internal gate: NO-GO. No live provider action is authorized by this pack alone.
 
 ## Update template

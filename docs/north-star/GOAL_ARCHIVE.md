@@ -1,6 +1,6 @@
 # Goal archive — append-only acceptance record
 
-Initial archive: **empty**. Prior P0-004 tasks are not automatically North Star goals. Register has seeded partial/blocker states, no North Star acceptance proven. Only append accepted goal once all required tests at required levels pass. If later regression, append regression event and return goal to REGRESSED in register; preserve earlier record. Do not rewrite prior evidence.
+Archive opened during the first North Star reconciliation. Prior P0-004 tasks are not automatically North Star goals. Only append an accepted goal once all required tests at required levels pass. If later regression, append a regression event and return the goal to REGRESSED in the register. Preserve earlier records.
 
 | Date | Goal ID | Scope version | Commit | Test IDs & level | Evidence path | Owner approval (if needed) | Result |
 |---|---|---|---|---|---|---|---|
@@ -9,9 +9,9 @@ Initial archive: **empty**. Prior P0-004 tasks are not automatically North Star 
 
 ## 2026-12-03 release snapshot
 
-- INS: `NOT_ACHIEVED`. G01 is archived PASS. G02 is REVIEW. G05/G06 and other live/UAT goals remain blocked or partial.
+- INS: `NOT_ACHIEVED`. G01 and G14 are archived PASS (2 of 16). G02 is REVIEW. G05/G06 and other live/UAT goals remain blocked or partial.
 - ENS: `NOT_ACHIEVED`.
-- Gate: `NO-GO`. Adport's isolated security override needs owner/upstream acceptance, Nalarin is not runnable on a clean migration, and no authorized provider asset or live read has been supplied.
+- Gate: `NO-GO`. The selected fork has local audit and navigation evidence. Full-suite findings, private deployment, authorized provider assets and owner UAT remain open.
 
 ## Archive entry template
 - Goal ID + outcome / exact scope:

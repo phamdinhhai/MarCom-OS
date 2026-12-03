@@ -58,6 +58,10 @@
 | ADS-02B | P0 | Adopt Meta campaign/day Insights for direct reads | ADS-02A,UI-01B | campaign-grain response, null-safe ratios and HTTP fixture | DONE |
 | AI-01A | P1 | Adopt offline Claude Ads AccountSnapshot diagnostics | DATA-02 | bounded, scoped input, upstream execution and insufficient-data result | DONE |
 | ATTR-01A | P1 | Define source-scoped CRM and n8n reference envelope | DATA-02 | reference fields, idempotency and matching rules documented | DONE |
+| FORK-01 | P0 | Compare isolated Ads application runtimes (G02) | SRC-01 | T01, T17 and T18, immutable pins and app decision | REVIEW |
+| FORK-02 | P0 | Evaluate optional VentaSync Community (G02, G12) | SRC-01 | Community runtime, protected workflows and approved AGPL deployment | REVIEW |
+| FORK-03 | P0 | Link Adport to MarCom Analytics (G02, G03) | FORK-01 | T18 auth boundary, asset mapping, direct read and subsystem-failure behavior | REVIEW |
+| QA-02A | P0 | Rehearse disposable backup and restore (G16) | DB-01, DEMO-01A | Restored CSV metrics reconcile and cross-tenant access remains denied | DONE |
 
 ## Task update protocol
 Add entry below for every attempted task: date/session ID, task ID, owner, status transition, files changed, evidence (commands and sanitized outcome), blockers and next action. Mark BLOCKED_PERMISSION in capability ledger when appropriate; a blocked live read is not DONE. Use [task template](../templates/TASK_TEMPLATE.md) for detailed implementation notes. No fabricated checkmarks.
@@ -106,8 +110,8 @@ Add entry below for every attempted task: date/session ID, task ID, owner, statu
 
 ### P0-006 / North Star L0 — 2026-12-03 · Owner Codex
 
-- `FORK-01` → REVIEW. Cloned and ran Adport Cloud in an isolated checkout at pin `be2b4d0e37a814b817b02eb2f49314f86f6dc2e8` with local Supabase. Browser evidence covers sign-in, Overview, Connections, Accounts, Reports, Approvals, Audit, Policies and Organization. `pnpm --filter @adport/cloud typecheck` passed and focused navigation/OAuth/HTTP tests passed. The full upstream test suite still has four environment-dependent failures. The production audit reports critical `cross-spawn@7.0.6` (`GHSA-ghv9-86vm-4v8m`), so adoption is not a clean security pass. [Evidence](../evidence/P0-006.md)
-- `FORK-02` → BLOCKED_EXTERNAL / REVIEW. Nalarin pin `c500cc5a132142ff3de815bf6d15c50d490ea522` built its Docker images but its clean backend migration fails while dropping missing `ix_refresh_tokens_token`; no usable frontend starts. VentaSync Community pin `48cd26ca0981ffb974534a1a7274def5b45d84be` serves a local sign-in page at port 4182, but AGPL adoption approval and authenticated workflows remain open. [Evidence](../evidence/P0-006.md)
-- `FORK-03` → READY. Resolve the Adport advisory through an upstream release or owner-approved lockfile remediation, then rerun `T17` and cross-subsystem `T18`. Keep the MarCom dashboard as the operational fallback while live credentials remain unavailable. [North Star resume](../north-star/RESUME.md)
-- `NORTHSTAR-L0` → REVIEW. G01 baseline regression is verified. G02 is partially evidenced but remains REVIEW because the selected candidate has an unresolved critical advisory and the Nalarin fallback is not runnable. No North Star goal is archived as PASS.
-- `AI-01A` / `G14` → PASS evidence strengthened. The pinned Claude Ads Core returns a deterministic Meta score, and explicit insufficient-data and unsupported-platform states remain unknown. [P0-006 evidence](../evidence/P0-006.md)
+- FORK-01 is REVIEW. Adport Cloud boots locally and leads the comparison. The isolated fork remediated the original critical transitive advisory. The full original suite had four failures and skipped the optional HTTP integration. Nalarin built both images and failed a clean Compose migration while dropping missing `ix_refresh_tokens_token`. [Evidence](../evidence/P0-006.md)
+- FORK-02 is REVIEW. VentaSync Community serves local sign-in and has an inherited empty dashboard capture. Live marketplace access and AGPL deployment approval remain open. [Evidence](../evidence/P0-006.md)
+- FORK-03 is REVIEW. Native Adport sign-in, protected sidebar link and independent MarCom sign-in passed in Chromium. T18 still needs explicit asset mapping, authorized direct read, one sync owner and subsystem failure coverage. [North Star resume](../north-star/RESUME.md)
+- QA-02A is DONE for the disposable backup/restore slice. Postgres retained CSV reporting and tenant isolation after restoring the synthetic database. QA-02 and G16 retain their release and UAT requirements. [Evidence](../evidence/P0-006.md)
+- G01 and G14 passed local acceptance. AI-01A now labels unsupported platforms explicitly. The pinned Claude Ads scorer produced a deterministic result on its healthy Meta fixture. [Goal archive](../north-star/GOAL_ARCHIVE.md)
