@@ -1,16 +1,16 @@
 # Current state — handoff snapshot
 
-Last updated 2026-12-03, session P0-006 / North Star L0. [Task board](TASKS.md) · [Session log](SESSION_LOG.md)
+Last updated 2026-12-04, session P0-006 / North Star. [Task board](TASKS.md) · [Session log](SESSION_LOG.md)
 
 | Area | State |
 |---|---|
-| Workspace | Local `main` at `cae6ed4`, preserving P0-004/P0-005 history. No remote changes. |
+| Workspace | Local implementation checkpoint `dd69666` on `main`, preserving P0-004/P0-005 history. |
 | Database | Seven Supabase migrations. Scoped provider assets, local activation/revoke, atomic writer, provenance-aware reports, worker fences and disposable `pg_dump`/`pg_restore` rehearsal tested on Postgres 17.12. |
 | CSV fallback | HTTP preview/commit/replay through PostgREST. The original CSV report still reconciles 100m spend, 470m net revenue, 4.70× MER and 80m contribution. |
 | Ads | Meta, Google Ads and TikTok Ads complete disposable fixture reads and durable persistence. Account and campaign discovery and daily Ads metrics display by origin. |
 | Sales | Shopee, TikTok Shop and KiotViet complete disposable fixture reads and durable order/return evidence. Source totals are available for review. Settled provider revenue is unknown. |
 | Scheduler | Scoped Node runner exercises claim, idempotent writes and checkpoint. Inactive n8n export prepared. Runtime scheduling and production endpoint await approval. |
-| Product dashboard | Bootstrap and Chart.js Overview, scoped campaign explorer, filtered commerce orders/returns, P&L cost coverage and provider cards. Meta campaign/day direct metrics verified locally. Metabase is optional. |
+| Product dashboard | Bootstrap and Chart.js Overview, scoped campaign explorer, filtered commerce orders/returns, P&L cost coverage and provider cards. Overview and Profitability export the scoped period Summary CSV. Meta campaign/day direct metrics verified locally. Metabase is optional. |
 | Fork-first candidates | Adport Cloud `v0.19.1` boots and supports local authenticated navigation at `http://127.0.0.1:3000` in isolated ForkLab. Nalarin clean Docker migration fails before frontend startup. VentaSync Community sign-in serves at `http://127.0.0.1:4182`. |
 | Bridge | Isolated Adport branch `490cd94a` adds a server-configured link to MarCom Analytics. Browser verified anonymous hiding, authenticated link, separate MarCom sign-in and no cookie sharing. Asset mapping and API bridge remain open. |
 | Marketing audit | Optional pinned Claude Ads offline diagnostics ran on a scoped account snapshot. Missing evidence leaves score and wasted spend unknown. CRM/n8n reference contract prepared. |

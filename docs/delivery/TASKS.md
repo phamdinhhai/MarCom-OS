@@ -62,6 +62,7 @@
 | FORK-02 | P0 | Evaluate optional VentaSync Community (G02, G12) | SRC-01 | Community runtime, protected workflows and approved AGPL deployment | REVIEW |
 | FORK-03 | P0 | Link Adport to MarCom Analytics (G02, G03) | FORK-01 | T18 auth boundary, asset mapping, direct read and subsystem-failure behavior | REVIEW |
 | QA-02A | P0 | Rehearse disposable backup and restore (G16) | DB-01, DEMO-01A | Restored CSV metrics reconcile and cross-tenant access remains denied | DONE |
+| UI-01E | P0 | Export Overview and Profitability period summaries (G10) | UI-01C | CSV matches reported period, preserves unknown and origin, passes tenant denial and Chromium download | DONE |
 
 ## Task update protocol
 Add entry below for every attempted task: date/session ID, task ID, owner, status transition, files changed, evidence (commands and sanitized outcome), blockers and next action. Mark BLOCKED_PERMISSION in capability ledger when appropriate; a blocked live read is not DONE. Use [task template](../templates/TASK_TEMPLATE.md) for detailed implementation notes. No fabricated checkmarks.
