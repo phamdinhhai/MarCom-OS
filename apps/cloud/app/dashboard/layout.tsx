@@ -11,13 +11,15 @@ import { headers } from 'next/headers';
 import { REQUEST_PATH_HEADER, safeDashboardReturnPath } from '@/lib/return-path';
 import { UpgradeProvider } from '@/components/upgrade-context';
 import { upgradeBillingOptions } from '@/lib/cloud/billing-options';
+import { marcomAnalyticsUrl } from '@/lib/marcom-analytics';
 
 export const dynamic = 'force-dynamic';
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const tenant = await requireDashboardTenant();
+  const requestHeaders = await headers();
   if (!tenant.onboardingCompletedAt && !tenant.onboardingSkippedAt && ['owner', 'admin'].includes(tenant.role)) {
-    const destination = safeDashboardReturnPath((await headers()).get(REQUEST_PATH_HEADER));
+    const destination = safeDashboardReturnPath(requestHeaders.get(REQUEST_PATH_HEADER));
     if (!['/dashboard/billing', '/dashboard/preferences', '/dashboard/policies', '/dashboard/projects', '/dashboard/organization', '/dashboard/developer'].includes(new URL(destination, 'https://adport.invalid').pathname)) {
       redirect('/onboarding?return_to=' + encodeURIComponent(destination));
     }
@@ -32,7 +34,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
     <Shell tenant={{ organizationName: tenant.organizationName, userName: tenant.userName, avatarUrl: tenant.userAvatarUrl,
       role: tenant.role, organizationRole: tenant.organizationRole,
       projectSwitcher: <ProjectSwitcher projects={tenant.projects} currentProjectId={tenant.organizationId} />,
-      planUsage: <SidebarPlanUsage plan={entitlement.plan} usage={usage} /> }} pendingApprovals={pendingApprovals}>
+      planUsage: <SidebarPlanUsage plan={entitlement.plan} usage={usage} /> }} pendingApprovals={pendingApprovals}
+      analyticsUrl={marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, requestHeaders.get('host'))}>
       {children}
       <ProductAnalytics key={`${tenant.userId}:${tenant.organizationId}`} />
     </Shell>

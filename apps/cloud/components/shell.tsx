@@ -5,7 +5,6 @@ import { BrandLockup } from '@/components/logos';
 import { ContextNav, Nav, SidebarFrame, UtilityNav } from '@/components/nav';
 import { SupportWidget } from '@/components/support-widget';
 import { ProfileAvatar } from '@/components/profile-identity';
-import { marcomAnalyticsUrl } from '@/lib/marcom-analytics';
 import { PiChartBar } from 'react-icons/pi';
 
 export interface ShellTenant {
@@ -18,9 +17,10 @@ export interface ShellTenant {
   planUsage?: React.ReactNode;
 }
 
-export function Shell({ tenant, pendingApprovals = 0, children }: { tenant: ShellTenant; pendingApprovals?: number; children: React.ReactNode }) {
+export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, children }: {
+  tenant: ShellTenant; pendingApprovals?: number; analyticsUrl?: string | null; children: React.ReactNode;
+}) {
   const canManageOrganization = ['owner', 'admin'].includes(tenant.organizationRole);
-  const analyticsUrl = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN);
   return (
     <DashboardNavigation><div className="app-shell">
       <a className="skip-link" href="#content">Skip to content</a>
