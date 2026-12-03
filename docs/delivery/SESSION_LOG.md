@@ -53,10 +53,15 @@ Copy [SESSION_TEMPLATE](../templates/SESSION_TEMPLATE.md) below, append in chron
 
 ## P0-006 / North Star L0 — 2026-12-03
 
-- Verified actual workspace state: root `main` remains at `013feac`, North Star docs were untracked, and the existing MarCom dashboard answered HTTP 200 at `http://127.0.0.1:4173`.
-- Cloned/ran Adport Cloud at `be2b4d0e37a814b817b02eb2f49314f86f6dc2e8` in isolated ForkLab with local Supabase. Playwright captured local sign-in and seven protected routes. Adport typecheck passed, focused navigation/OAuth/HTTP tests passed, and full build passed in an isolated branch.
-- Adport original production audit found `cross-spawn@7.0.6` critical. An isolated adoption branch pins `7.1.0`, passes `pnpm audit --prod`, adds a server-configured MarCom Analytics link, and passes 27 focused tests. This is pending upstream/owner acceptance and does not change the main MarCom runtime yet.
+- Started from root `main` at `013feac` with the North Star pack untracked. The existing MarCom dashboard returned HTTP 200 at `http://127.0.0.1:4173`.
+- Reused the isolated Adport Cloud clone at `be2b4d0e37a814b817b02eb2f49314f86f6dc2e8`. Playwright captured local sign-in and protected routes. Typecheck and focused navigation and OAuth tests passed. The optional upstream HTTP tests skipped. The isolated fork build passed.
+- The original production audit found a critical advisory for `cross-spawn@7.0.6`. The isolated fork pins `7.1.0`, reports zero known vulnerabilities from the production audit, and passes 28 focused tests for navigation and OAuth. Full-suite findings remain open.
 - Nalarin Docker images built but clean migration failed on missing `ix_refresh_tokens_token`. VentaSync Community returned a local sign-in page on port 4182. No provider credentials, live reads, live writes or customer data were used.
 - Root regression: `npm.cmd test`, n8n contract tests, `npm.cmd audit --omit=dev`, `scripts/test-db.ps1` and `scripts/local_dashboard.py --test --browser` passed. Evidence: [P0-006](../evidence/P0-006.md).
 - Final bridge probe passed with the existing sanitized local Adport account: anonymous users do not see the MarCom link, authenticated users open the independent MarCom sign-in page, and no Adport cookie is sent to the analytics origin. The bridge still has no shared identity or asset mapping.
 - Extended `scripts/test-db.ps1 -VerifyRestore` with a disposable backup/restore rehearsal. The restored database preserved the CSV reconciliation and tenant boundary. No existing database or production data was touched.
+
+## North Star G10 — 2026-12-04
+
+- UI-01E delivered the Summary CSV in Overview and Profitability. It reuses the current SQL period reporting path and server session, preserves null metrics, and carries the selected and optional previous period. Chromium downloaded both views. HTTP tests verified viewer and operator export, anonymous and tenant denial, and exact reconciliation. [Evidence](../evidence/P0-006.md)
+- During cleanup, an earlier interactive fixture container pair was removed and the local dashboard was restarted on port 4173. The fixture database was disposable, and the restarted fixture passed sign-in and Summary CSV verification. No project or upstream database was removed.
