@@ -5,6 +5,8 @@ import { BrandLockup } from '@/components/logos';
 import { ContextNav, Nav, SidebarFrame, UtilityNav } from '@/components/nav';
 import { SupportWidget } from '@/components/support-widget';
 import { ProfileAvatar } from '@/components/profile-identity';
+import { marcomAnalyticsUrl } from '@/lib/marcom-analytics';
+import { PiChartBar } from 'react-icons/pi';
 
 export interface ShellTenant {
   organizationName: string;
@@ -18,6 +20,7 @@ export interface ShellTenant {
 
 export function Shell({ tenant, pendingApprovals = 0, children }: { tenant: ShellTenant; pendingApprovals?: number; children: React.ReactNode }) {
   const canManageOrganization = ['owner', 'admin'].includes(tenant.organizationRole);
+  const analyticsUrl = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN);
   return (
     <DashboardNavigation><div className="app-shell">
       <a className="skip-link" href="#content">Skip to content</a>
@@ -26,6 +29,11 @@ export function Shell({ tenant, pendingApprovals = 0, children }: { tenant: Shel
         workspace={tenant.projectSwitcher ?? tenant.organizationName}
       >
         <Nav pendingApprovals={pendingApprovals} />
+        {analyticsUrl && <nav className="nav" aria-label="MarCom OS">
+          <a href={analyticsUrl} target="_blank" rel="noopener noreferrer">
+            <PiChartBar aria-hidden="true" />MarCom Analytics
+          </a>
+        </nav>}
         <div className="sidebar-lower">{tenant.planUsage}<UtilityNav canManageOrganization={canManageOrganization} /></div>
         <div className="sidebar-foot">
           <DashboardLink className="user sidebar-account" href="/dashboard/preferences" aria-label="Account settings">
