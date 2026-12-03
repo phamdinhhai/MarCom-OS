@@ -15,6 +15,7 @@ from decimal import Decimal
 from html import escape
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import StringIO
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -406,7 +407,7 @@ def ad_metrics(row):
                   "roas": ratio("platform_value", "spend", 1, "×")}
 
 
-def dashboard_page(token, tenant, view, selected_date, from_date=None, compare=False, filters=None):
+def dashboard_page(token, tenant, view, selected_date, from_date=None, compare=False, filters=None, download=False):
     org, role = context(token, tenant)
     tenant = org["id"]
     scope = "eq." + tenant
@@ -442,6 +443,17 @@ def dashboard_page(token, tenant, view, selected_date, from_date=None, compare=F
             prior_end = (period_end - timedelta(days=days)).isoformat()
             prior = period_totals(query(token, "v_marketing_overview", columns, tenant_id=scope,
                                  currency="eq." + currency, **period_filter("report_date", prior_start, prior_end)), days)
+        if download:
+            fields = ("spend", "gross_sales", "net_revenue", "mer", "contribution_profit",
+                      "paid_orders", "orders_with_known_refunds", "orders_with_known_costs")
+            output = StringIO(newline="")
+            writer = csv.writer(output)
+            writer.writerow(("period", "from", "through", "currency", "provenance", *fields))
+            writer.writerow(("selected", start, day, currency, provenance, *(row.get(key) for key in fields)))
+            if prior is not None:
+                writer.writerow(("previous", prior_start, prior_end, currency, provenance, *(prior.get(key) for key in fields)))
+            return output.getvalue()
+        if prior is not None:
             body += f'<h2 class="section-heading">Previous period · {prior_start} to {prior_end}</h2>' + kpis(prior, metrics)
         body = kpis(row, metrics, prior) + body
         if days > 1:
@@ -624,6 +636,10 @@ def dashboard_page(token, tenant, view, selected_date, from_date=None, compare=F
         nav_params["from"] = from_date
     if compare:
         nav_params["compare"] = "1"
+    export_link = ""
+    if view in ("overview", "profitability"):
+        export_query = escape(urlencode(dict(view=view, download="csv", **nav_params)))
+        export_link = f'<a class="btn btn-sm btn-outline-success" href="/?{export_query}">Download summary CSV</a>'
     links = "".join(
         '<a class="' + ("nav-current" if view == key else "") + '" href="/?' +
         escape(urlencode(dict(view=key, **nav_params))) + '">' + escape(name) + "</a>" for key, name in PAGES.items())
@@ -643,7 +659,7 @@ def dashboard_page(token, tenant, view, selected_date, from_date=None, compare=F
                   f'<div class="workspace">{escape(org["name"])}</div><nav aria-label="Workspace">{links}</nav></aside>'
                   f'<main><header><div><span class="badge text-bg-success">{escape(provenance)}</span>'
                   f'<h1>{escape(PAGES[view])}</h1><p>{escape(currency)} · {escape(org["reporting_timezone"])}</p></div>'
-                  f'<div>{date_form}<form action="/logout" method="post"><button class="btn btn-sm btn-link">Sign out</button></form></div>'
+                  f'<div>{date_form}{export_link}<form action="/logout" method="post"><button class="btn btn-sm btn-link">Sign out</button></form></div>'
                   f'</header>{body}</main></div>', charts=view == "overview")
 
 
@@ -735,23 +751,28 @@ class Dashboard(BaseHTTPRequestHandler):
             return self.send(200, file.read_bytes(), mime) if file.is_file() else self.send(404, "Asset unavailable")
         if path.path != "/":
             return self.send(404, "Page unavailable")
+        params = parse_qs(path.query)
+        download = params.get("download", [""])[0] == "csv"
         try:
             token = self.token()
-            params = parse_qs(path.query)
             view = params.get("view", ["overview"])[0]
-            if view not in PAGES:
+            if view not in PAGES or (download and view not in ("overview", "profitability")):
                 return self.send(404, "Page unavailable")
             tenant = params.get("tenant", [None])[0]
             day = params.get("day", [None])[0]
             from_date = params.get("from", [None])[0]
             compare = params.get("compare", [""])[0] == "1"
             filters = {key: params.get(key, [""])[0] for key in ("platform", "account", "search", "sort", "page", "provider", "store")}
-            return self.send(200, dashboard_page(token, str(UUID(tenant)) if tenant else None, view,
-                                                 date.fromisoformat(day).isoformat() if day else None,
-                                                 date.fromisoformat(from_date).isoformat() if from_date else None,
-                                                 compare, filters))
+            result = dashboard_page(token, str(UUID(tenant)) if tenant else None, view,
+                                    date.fromisoformat(day).isoformat() if day else None,
+                                    date.fromisoformat(from_date).isoformat() if from_date else None,
+                                    compare, filters, download=download)
+            if download:
+                return self.send(200, result, "text/csv; charset=utf-8",
+                                 Content_Disposition='attachment; filename="marcom-report-summary.csv"')
+            return self.send(200, result)
         except AccessDenied:
-            if self.session_id() in self.sessions and urlsplit(self.path).query:
+            if download or (self.session_id() in self.sessions and path.query):
                 return self.send(403, "Workspace unavailable")
             return self.send(200, login_page())
         except HTTPError as exc:

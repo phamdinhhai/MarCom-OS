@@ -20,6 +20,10 @@ def verify(base, operator):
         expect(page.get_by_text("470,000,000", exact=True)).to_be_visible()
         expect(page.get_by_role("img", name="Revenue and spend trend")).to_be_visible()
         assert page.evaluate("Boolean(window.Chart?.getChart('overview-trend'))")
+        with page.expect_download() as download:
+            page.get_by_role("link", name="Download summary CSV").click()
+        assert download.value.suggested_filename == "marcom-report-summary.csv"
+        assert "470000000" in Path(download.value.path()).read_text(encoding="utf-8")
         page.get_by_role("button", name="Run audit").click()
         expect(page.locator("#audit-result")).to_contain_text("Health score:")
 

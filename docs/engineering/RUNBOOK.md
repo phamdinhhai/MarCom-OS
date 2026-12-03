@@ -93,3 +93,11 @@ Use Integration Center to activate the pending connection, discover the approved
 ### Optional offline marketing audit
 
 Deploy the MIT Claude Ads source at commit `660b53340df3a0fb58347d3b4ea5bd4feff3145b` with its `plugins/paid-ads` control-plane resources. Set `MARCOM_CLAUDE_ADS_ROOT` to that checkout and `MARCOM_CLAUDE_ADS_PYTHON` to the absolute path of a Python 3.11+ interpreter. The web server passes a normalized one-account snapshot by stdin and invokes `claude_ads_core.diagnostics.run_diagnostics`. The host does not need API credentials for this audit. Without the optional runtime the UI still reports source coverage. Missing campaign, search-term and conversion evidence leaves waste and score unknown.
+
+## ForkLab local evaluation
+
+The original Adport checkout in `D:/AI-for-Enterprise/MarCom-OS-ForkLab/adport` is pinned to `be2b4d0e37a814b817b02eb2f49314f86f6dc2e8`. Follow the pinned `docs/cloud/local-development.md` from that checkout and use only the dedicated local Supabase project. Start Supabase with `supabase.cmd start` if its containers are down. Configure local server values through the ignored Cloud environment file or process environment. Use a fresh isolated project when bootstrapping a new database.
+
+The local worktree `adport-marcom` contains branch `marcom-north-star` at `490cd94a`. Install with `corepack.cmd pnpm install --frozen-lockfile` and build with `corepack.cmd pnpm exec turbo run build --filter='@adport/cloud^...'`. For the link test use `ADPORT_CLOUD_BASE_URL=http://localhost:3100` and `MARCOM_ANALYTICS_ORIGIN=http://127.0.0.1:4173`. Start with `corepack.cmd pnpm --filter @adport/cloud start --hostname 127.0.0.1 --port 3100`. Visit the configured `localhost` hostname, sign in with a local test account, and select **MarCom Analytics**. The analytics origin uses a separate hostname and asks for its own sign-in. At deployment, the reverse proxy must supply the browser-facing host and overwrite any incoming forwarded-host header.
+
+`& ./scripts/test-db.ps1 -VerifyRestore` exercises a populated backup and restore on the disposable, network-isolated database. It checks restored CSV totals and cross-tenant denial. The container holds the dump and removes it on exit. This rehearsal covers MarCom reporting and does not restore other subsystems. [P0-006 evidence](../evidence/P0-006.md)

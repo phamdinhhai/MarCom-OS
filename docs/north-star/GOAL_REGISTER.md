@@ -13,7 +13,7 @@ Baseline seed from P0-004 report, not verified against current workspace. Reconc
 | G07 | INS | Scheduled durable live sync | T05,T06,T19 | One Ads+Sales live pipeline, then all 6 core sync; 3 cycles | PARTIAL | Fixture worker E2E, live/approved scheduler pending |
 | G08 | INS | All three core Ads coverage | T03,T04,T07 | Meta, Google, TikTok live read; campaign details/metrics where supported | PARTIAL | 3 fixture E2E, no live verification |
 | G09 | INS | All three core Sales coverage | T03,T04,T08 | Shopee, TikTok Shop, KiotViet live read orders/products/returns per capability | PARTIAL | 3 fixture E2E, no live verification |
-| G10 | INS | Business dashboards and export | T07,T08,T09,T15 | Range/compare, campaign/shop/product detail, coverage, export | PARTIAL | P0-004 date range & product activity reported |
+| G10 | INS | Business dashboards and export | T07,T08,T09,T15 | Range/compare, campaign/shop/product detail, coverage, export | PARTIAL | Existing dashboard and scoped Summary CSV export pass local checks. Campaign/shop/product and export acceptance still needs UAT. [P0-006](../evidence/P0-006.md) |
 | G11 | INS | Canonical revenue and contribution | T09,T10 | Owner policy, one actual reconciled revenue source, duplicate prevention | PARTIAL | CSV recognized, provider evidence only |
 | G12 | INS | Lazada + Vietnam CRM source | T03,T05,T08,T11 | Lazada live read/sync and one CRM/Pancake/Sapo path live | OPEN | Candidate, no implementation evidence |
 | G13 | INS | Deterministic marketing attribution | T11 | One live matched lead→order→payment, allocation balances, unknown bucket | OPEN | No verified path |

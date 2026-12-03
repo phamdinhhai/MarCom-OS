@@ -1,6 +1,9 @@
 """Application HTTP assertions against signed sessions and real RLS/RPC."""
 
+import csv
+from decimal import Decimal
 from http.cookiejar import CookieJar
+from io import StringIO
 import json
 from pathlib import Path
 from urllib.error import HTTPError
@@ -70,6 +73,18 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     range_page = send(client, f"/?tenant={tenant}&from=2026-12-01&day=2026-12-02")
     assert "471,000,000" in range_page and "80,000,000" not in range_page
     assert "Period totals require data for each selected day" in range_page
+    export = f"/?download=csv&view=profitability&tenant={tenant}&day=2026-12-02&compare=1"
+    reports = list(csv.DictReader(StringIO(send(client, export))))
+    assert [row["period"] for row in reports] == ["selected", "previous"]
+    assert reports[0]["contribution_profit"] == "" and reports[0]["mer"] == ""
+    assert reports[1]["provenance"] == "CSV fixture" and reports[1]["currency"] == "VND"
+    assert Decimal(reports[1]["spend"]) == 100_000_000
+    assert Decimal(reports[1]["net_revenue"]) == 470_000_000
+    assert Decimal(reports[1]["mer"]) == Decimal("4.70")
+    assert Decimal(reports[1]["contribution_profit"]) == 80_000_000
+    assert send(login(viewer), export) == send(client, export)
+    send(anonymous, export, status=403)
+    send(client, export.replace(tenant, other_tenant), status=403)
     send(client, f"/?tenant={tenant}&from=2026-12-02&day=2026-12-01", status=400)
     ads_range = send(client, f"/?tenant={tenant}&view=advertising&from=2026-12-01&day=2026-12-02")
     assert "2026-12-01" in ads_range and "2026-12-02" in ads_range
