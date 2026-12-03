@@ -135,6 +135,12 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     audit = json.loads(send(client, "/marketing-audit", audit_body))
     assert audit["provenance"] == "Provider fixture" and audit["coverage"] == 0.75
     assert audit["health_score"] is None and audit["wasted_spend"] is None
+    assert json.loads(send(client, "/marketing-audit", audit_body)) == audit
+    unsupported_body = urlencode(dict(tenant=tenant, connection=str(UUID(int=0x1003)),
+                                      account="1001", day="2026-12-01")).encode()
+    unsupported = json.loads(send(client, "/marketing-audit", unsupported_body))
+    assert unsupported["status"] == "unsupported_platform"
+    assert unsupported["health_score"] is None and unsupported["wasted_spend"] is None
     send(login(viewer), "/marketing-audit", audit_body, status=403)
     send(other, "/marketing-audit", audit_body, status=403)
     assert direct(client, str(UUID(int=0x1002)), "1234567890", "discover")["rows"][0]["id"] == "1234567890"

@@ -3,6 +3,12 @@
 ## Mục tiêu
 Cho doanh nghiệp xem chi phí marketing, doanh thu thật, hiệu quả và lợi nhuận đóng góp; quản trị nhiều tài khoản quảng cáo, gian hàng và CRM; sau đó tương tác ngược với nền tảng một cách có kiểm soát. Ưu tiên Việt Nam, mở rộng quốc tế. Người dùng: chủ doanh nghiệp, marketing manager, analyst, operator, admin.
 
+## Internal MVP
+
+Chọn Main Application từ ứng dụng upstream đã build và chạy. Giữ đăng nhập, navigation, workflow và nghiệp vụ sẵn có. Tích hợp Commerce, Analytics và audit dưới dạng subsystem độc lập khi phù hợp. Ưu tiên kết nối nền tảng, campaign, đơn hàng, catalog, đối soát doanh thu/lợi nhuận và marketing audit. Billing, public signup, SSO tổng quát và tối ưu SaaS thương mại được hoãn. [ADR-0009](../adr/0009-fork-first-internal-product.md)
+
+Internal North Star cần G01–G16 và năm hành trình UAT. Pilot bắt đầu từ một nguồn Ads và một nguồn Sales đã ủy quyền. INS mở rộng tới sáu nguồn core, Lazada và một CRM Việt Nam, attribution có bằng chứng, hai thao tác ghi đã duyệt và nghiệm thu vận hành nội bộ. ENS theo phạm vi owner xác nhận. [Blueprint](../north-star/02_PRODUCT_BLUEPRINT.md) · [Acceptance](../north-star/08_ACCEPTANCE_TESTS.md)
+
 ## Phạm vi và mốc
 | Mốc | Scope | Outcome |
 |---|---|---|
@@ -24,7 +30,7 @@ Cho doanh nghiệp xem chi phí marketing, doanh thu thật, hiệu quả và l�
 - FR-09: AI read-only phân tích data chuẩn; optional sau pilot.
 
 ## Non-goals MVP
-Không thay thế ERP/POS, kho vận/kế toán, social scheduler, full marketing automation, MMM, auto bidding, billing SaaS hoàn chỉnh hoặc reverse-engineered APIs. Không xây frontend đầy đủ nếu Metabase nội bộ đáp ứng pilot.
+Không thay thế ERP/POS, kho vận/kế toán, social scheduler, full marketing automation, MMM, auto bidding, billing SaaS hoàn chỉnh hoặc reverse-engineered APIs. Dùng giao diện của Main Application hoặc subsystem đã đáp ứng workflow.
 
 ## Acceptance cấp sản phẩm
 Dashboard đối soát được theo cùng account/date/currency/timezone/attribution window; revenue không double count; dữ liệu stale/missing được hiển thị; 1 live Ads + 1 live sales mới gọi là pilot live. CSV-only chỉ là demo. External release cần quyền/API review, license, security, vận hành được xác minh.

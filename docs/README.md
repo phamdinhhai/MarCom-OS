@@ -7,6 +7,7 @@ Workspace đã có migration Supabase, công cụ import CSV và kiểm thử b�
 ## Reading map
 | Cần làm gì | Đọc |
 |---|---|
+| Thực thi Internal North Star | [North Star](north-star/README.md), [goal register](north-star/GOAL_REGISTER.md), [checkpoint](north-star/RESUME.md) |
 | Hiểu sản phẩm và scope | [PRD](product/PRD.md), [BUSINESS_RULES](product/BUSINESS_RULES.md) |
 | Hiểu kiến trúc | [SYSTEM_DESIGN](architecture/SYSTEM_DESIGN.md), [DATA_MODEL](architecture/DATA_MODEL.md), [API_CONTRACTS](architecture/API_CONTRACTS.md) |
 | Chọn và tái sử dụng repo | [REPOSITORY_REGISTER](integrations/REPOSITORY_REGISTER.md), [SOURCE_AUDIT](integrations/SOURCE_AUDIT.md), [CAPABILITY_MATRIX](integrations/CAPABILITY_MATRIX.md), [CONNECTOR_PLAYBOOK](integrations/CONNECTOR_PLAYBOOK.md) |

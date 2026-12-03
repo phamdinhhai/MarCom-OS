@@ -13,6 +13,9 @@ def main():
     snapshot = payload["snapshot"]
     if snapshot is None:
         result["status"] = "insufficient_data"
+    elif snapshot["account"]["platform"] not in ("google", "meta"):
+        # The pinned Claude Ads registry evaluates Tier-1 controls for Google and Meta.
+        result["status"] = "unsupported_platform"
     elif not os.environ.get("MARCOM_CLAUDE_ADS_ROOT"):
         result["status"] = "diagnostics_unavailable"
     else:

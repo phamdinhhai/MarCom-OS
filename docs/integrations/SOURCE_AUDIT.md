@@ -65,3 +65,14 @@ Half-day per P0 candidate; prioritize usable paths. If blocked by review/credent
 | Get MCP Ads and official SDK/MCP | Prior Apache-2.0 community MCP read tools and provider-specific official candidates | Keep as fallback for capability gaps. Existing Adport and SDK methods cover this slice. |
 
 See [notices](../../third-party-notices/README.md) and [P0-005 evidence](../evidence/P0-005.md).
+
+## P0-006 fork-first runtime audit
+
+| Candidate and immutable pin | Runtime evidence | License / security | Decision |
+|---|---|---|---|
+| Adport Cloud `be2b4d0e37a814b817b02eb2f49314f86f6dc2e8` (`v0.19.1`) | `apps/cloud` booted against isolated Supabase. Local Playwright signed in and visited dashboard, connections, accounts, reports, approvals, audit, policies and organization. Build completed after a thin MarCom Analytics link was added in isolated branch `marcom-north-star`. | Apache-2.0. Original lock had critical `cross-spawn@7.0.6`; isolated branch pins `cross-spawn@7.1.0` and `pnpm audit --prod` reports zero known vulnerabilities. Full upstream tests still have four environment-dependent failures. | ADOPT primary shell candidate, pending owner review, clean upstream release/remediation and T18 bridge test. |
+| Nalarin `c500cc5a132142ff3de815bf6d15c50d490ea522` | Docker images built. Clean disposable Postgres deployment fails Alembic migration while dropping missing `ix_refresh_tokens_token`; frontend never starts. | MIT. | REFERENCE fallback until upstream migration is repaired. |
+| VentaSync `48cd26ca0981ffb974534a1a7274def5b45d84be` | Community container returned local sign-in page at `http://127.0.0.1:4182`. Authenticated marketplace workflow not exercised. | AGPL-3.0-or-later. | REFERENCE/conditional adoption pending owner and license review. |
+| Claude Ads `660b53340df3a0fb58347d3b4ea5bd4feff3145b` | Existing MarCom offline runner executes normalized snapshots. Unsupported platform and insufficient-data states remain explicit. | MIT. | ADOPT as read-only diagnostics on approved snapshots. |
+
+See [P0-006 runtime evidence](../evidence/P0-006.md). Screenshots are sanitized local test UI only. No live provider operation is verified.

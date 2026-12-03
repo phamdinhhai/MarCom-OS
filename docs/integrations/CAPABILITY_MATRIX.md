@@ -27,6 +27,10 @@ P0-005 adds Meta campaign/day Insights via Adport `MetaAdsProvider.insights` wit
 
 Status: NOT_IMPLEMENTED, IMPLEMENTED, FIXTURE_VERIFIED, BLOCKED_PERMISSION, LIVE_READ_VERIFIED, LIVE_WRITE_VERIFIED, DISABLED. Only enable a write after operation-specific verification in authorized test environment plus approval gate. Keep all unknown permission/review requirements explicitly unknown. OAuth token != asset permission != App Review. No claim that official MCP exempts commercial apps from platform review.
 
+## North Star application runtime status
+
+`FORK-01` verified Adport Cloud `v0.19.1` local sign-in and native navigation in an isolated Supabase environment. This is application `LOCAL_E2E` evidence, not provider authorization. `FORK-02` records Nalarin as blocked by its clean-database migration failure. VentaSync serves its Community sign-in page but its AGPL adoption and authenticated provider paths are pending. The MarCom Analytics link is opt-in via server-side `MARCOM_ANALYTICS_ORIGIN` and preserves separate sessions. [P0-006](../evidence/P0-006.md)
+
 ## Official documentation anchors (re-check)
 - [Meta Marketing API](https://developers.facebook.com/docs/marketing-apis/) and [Meta Ads MCP](https://developers.facebook.com/documentation/ads-commerce/ads-ai-connectors/ads-mcp-server/ads-mcp-server-overview)
 - [Google Ads API](https://developers.google.com/google-ads/api/docs/start)

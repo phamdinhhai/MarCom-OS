@@ -1,20 +1,16 @@
-# System design — fast-track
+# System design — internal product adoption
 
-## Quyết định baseline
-Adopt engine chạy độc lập trước; không fork monorepo upstream hoặc xây universal engine đầy đủ ngày đầu. Dùng TypeScript adapter mỏng, n8n orchestration nội bộ, Supabase Postgres và Metabase nội bộ; Next.js UI sau khi data flow đúng. Chọn framework backend hiện có thay vì thêm framework mới. Một runtime cho mỗi provider/resource, không sync trùng từ Adport và MCP khác.
+## Fork-first architecture
+Run complete pinned upstream applications in isolation. The selected Ads application owns operator navigation, login, connections, reports and approvals available at its pin. Commerce retains its own login, database and license checks. The existing MarCom SQL, CSV ingestion, scoped adapters, jobs and reconciliation remain the Analytics & Data Engine. Claude Ads runs offline on authorized snapshots. [ADR-0009](../adr/0009-fork-first-internal-product.md)
 
 ```mermaid
-flowchart TD
-  A[Official Ads API / MCP / SDK] --> C[Thin provider adapters]
-  B[Commerce / POS / CRM API or CSV] --> C
-  C --> J[n8n internal scheduler / job worker]
-  J --> R[Raw source records + job ledger]
-  R --> N[Canonical Postgres tables]
-  N --> V[SQL views / reconciliation]
-  V --> D[Internal Metabase / Next.js]
-  V --> I[Read-only AI analytics optional]
-  D --> P[Approval gateway default disabled]
-  P --> C
+flowchart LR
+  A[Ads Main Application] -->|Authorized reads| D[MarCom Analytics and Data Engine]
+  C[Commerce application] -->|Approved exports or API| D
+  F[CSV and authorized legacy adapters] --> D
+  D -->|Scoped snapshot| M[Claude Ads diagnostics]
+  A -->|Internal links| C
+  A -->|Internal links| D
 ```
 
 ## Boundaries
@@ -40,7 +36,7 @@ third-party-notices/
 ```
 
 ## Runtime options
-A (preferred): Adport locally via supported CLI/library/MCP; small wrapper; keep process bounded, credentials scoped per tenant. If no reliable path by D2, switch individual provider to Get MCP Ads or official SDK. B: direct SDK/REST, no AI required. C: CSV/authorized export demo only when access blocked. Avoid porting Rust/Java/PHP entire apps; sidecar only when measurably faster and deployable.
+Evaluate original Adport Cloud and Nalarin UI/backend stacks. Evaluate VentaSync Community separately. Integrate with existing APIs, CLI, MCP, n8n and navigation links. Start with separate sessions and stores. Select one ingestion route per provider resource to preserve deduplication. [P0-006 evidence](../evidence/P0-006.md)
 
 ## Scaling and failure
 Per-connection concurrency limit, database advisory lock/job lease, durable checkpoint, backoff with provider Retry-After, dead-letter/replay, webhook signature check, duplicate suppression, re-fetch mutable date windows. Use durable DB job ledger even if n8n schedules. Store raw only if license/privacy allow; redact PII, retention configurable. Avoid uncontrolled parallel requests and process-wide shared tokens.

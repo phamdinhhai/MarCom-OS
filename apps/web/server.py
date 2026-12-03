@@ -889,7 +889,7 @@ class Dashboard(BaseHTTPRequestHandler):
                 if runner and not Path(runner).is_absolute():
                     raise RuntimeError("Audit runner is not configured")
                 child_env = {key: value for key, value in os.environ.items()
-                             if not key.upper().startswith(("MARCOM_", "SUPABASE_", "PYTHON"))}
+                             if key.upper() in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR")}
                 if runner:
                     child_env["MARCOM_CLAUDE_ADS_ROOT"] = runner_root
                 result = subprocess.run([runner or sys.executable, "-I", "-B", str(ROOT / "scripts" / "marketing_audit.py")],

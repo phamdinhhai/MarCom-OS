@@ -50,3 +50,11 @@ Copy [SESSION_TEMPLATE](../templates/SESSION_TEMPLATE.md) below, append in chron
 - Owner Codex. Started from P0-004 `d7e90fc` and retained screenshot commit `fb762c8`. Adopted Chart.js, Meta campaign/day Insights and optional pinned Claude Ads diagnostics. Kept the existing Bootstrap stack, schema, RLS and worker. [ADR-0008](../adr/0008-product-reporting-and-audit.md)
 - Delivered Overview charts, campaign search/sort/pagination, commerce filters and details, P&L coverage, and provider connection cards. Prepared CRM/n8n reference envelope.
 - Ran connector, workflow contract, disposable SQL, PostgREST/Chromium and offline diagnostics checks. Captured the full fixture dashboard. No approvals or live provider evidence were supplied. [Evidence](../evidence/P0-005.md)
+
+## P0-006 / North Star L0 — 2026-12-03
+
+- Verified actual workspace state: root `main` remains at `013feac`, North Star docs were untracked, and the existing MarCom dashboard answered HTTP 200 at `http://127.0.0.1:4173`.
+- Cloned/ran Adport Cloud at `be2b4d0e37a814b817b02eb2f49314f86f6dc2e8` in isolated ForkLab with local Supabase. Playwright captured local sign-in and seven protected routes. Adport typecheck passed, focused navigation/OAuth/HTTP tests passed, and full build passed in an isolated branch.
+- Adport original production audit found `cross-spawn@7.0.6` critical. An isolated adoption branch pins `7.1.0`, passes `pnpm audit --prod`, adds a server-configured MarCom Analytics link, and passes 27 focused tests. This is pending upstream/owner acceptance and does not change the main MarCom runtime yet.
+- Nalarin Docker images built but clean migration failed on missing `ix_refresh_tokens_token`. VentaSync Community returned a local sign-in page on port 4182. No provider credentials, live reads, live writes or customer data were used.
+- Root regression: `npm.cmd test`, n8n contract tests, `npm.cmd audit --omit=dev`, `scripts/test-db.ps1` and `scripts/local_dashboard.py --test --browser` passed. Evidence: [P0-006](../evidence/P0-006.md).

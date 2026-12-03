@@ -1,4 +1,10 @@
-# Roadmap — adopt/adapt fast-track
+# Roadmap — Internal North Star
+
+Follow outcomes L0–L6 in the North Star roadmap. L0 evaluates entire upstream applications, L1 connects protected subsystems, L2 verifies the first authorized Ads and Sales pair, L3–L5 complete coverage, financial truth, attribution and approved operations, and L6 verifies private deployment and UAT. The legacy D1–D10 plan below records the fast-track baseline. ENS begins after INS acceptance and scope confirmation. [North Star roadmap](../north-star/09_LONG_PHASE_ROADMAP.md) · [Goal register](../north-star/GOAL_REGISTER.md)
+
+Adport Cloud v0.19.1 leads the local selection. Keep the existing Analytics and Data Engine and six fixture paths available during acceptance. VentaSync is a conditional commerce subsystem. [ADR-0009](../adr/0009-fork-first-internal-product.md) · [P0-006 evidence](../evidence/P0-006.md)
+
+## Legacy fast-track milestones
 
 The first implementation session verified the local D1 database tasks and the CSV-to-SQL reporting path. The private D5 dashboard and live provider milestones remain subject to the gates below. [Current state](CURRENT_STATE.md)
 

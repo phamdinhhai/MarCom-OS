@@ -16,6 +16,8 @@
 | RK-12 | Durable provider mapping mistaken for CSV compatibility | High | Validate provider-specific upsert grain and settlement policy before activating scheduler and admitting provider rows into reporting | TBD |
 | RK-13 | Provider source total mistaken for settled commerce revenue | High | Keep provider evidence separate, leave settled amount unknown and require owner settlement policy | Codex |
 | RK-14 | Provider worker replay changes checkpoint or duplicate source rows | High | Stable source identity, atomic finish, fenced attempt and disposable replay test | Codex |
+| RK-15 | Upstream application dependency or migration regression blocks adoption | High | Keep isolated worktree, pin immutable commit, run clean build and retain MarCom fallback. Do not patch upstream in the main runtime without review. | Codex |
+| RK-16 | Cross-subsystem link accidentally shares authentication or secrets | Critical | Use server-configured allowlisted HTTPS/loopback origin, separate sessions and browser boundary tests. No cookie sharing or token query parameters. | Codex |
 
 ## Open decisions (owner input)
 D-01: First real pilot tenant and accessible accounts. D-02: Revenue recognition/FX/timezone. D-03: Existing deployment, actual engineering capacity and preferred backend. D-04: Commercial license review and app-review owner. D-05: Approved first mutation use case and limits (deferred).
