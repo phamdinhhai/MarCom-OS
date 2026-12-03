@@ -1,0 +1,11 @@
+# ADR-0004 — Local CSV fallback and reporting contract
+
+Date 2026-12-03. Status accepted for development fixtures. Live revenue policy awaits the pilot owner.
+
+Use the Supabase/Postgres baseline as the first runnable slice. Adopt Python's standard `csv` parser for mapped exports and keep validation and persistence behind a small CLI and authenticated Supabase RPC. The source workspace has no existing app framework. Use the pinned dbt Ad Reporting account/daily grouping as reference for SQL aggregate semantics. [Source audit](../evidence/SRC-01.md)
+
+A tenant has one CSV connection. An administrator configures exactly one ledger source and store for eligible CSV sales. A composite foreign key protects the selection once there are orders. Ads files use one account-level daily snapshot per source/account/date. Use the same source and account identifiers for subsequent exports. The database upserts at these grains and identifies each persisted row as `csv`. A changed export is a replacement at the same grain, so import the authoritative snapshot when correcting historical rows.
+
+Gross sales uses the supplied eligible paid-order gross, with discounts, taxes and shipping already handled under the source export's declared policy. Refunds are cumulative against an order and adjust the original paid date. A blank refund or cost means unknown, and explicit zero represents a verified zero. Net COGS, fees and other variable costs are independent optional fields. Paid dates use the organization's reporting timezone. Daily Ads snapshot dates retain their source timezone. Advertising and revenue combine only for matching timezone and currency, with no FX conversion. Treat missing spend or net revenue as unknown and zero spend as undefined MER. Coverage describes the imported rows.
+
+Worker access uses a dedicated database login with explicit tenant, connection, resource and partition scopes. The database uses a lease and attempt number to reject obsolete completions. n8n remains the designated scheduler subject to instance and license approval. The fixture profile uses a five-attempt cap for replayable failures and bounded 30 to 3,600 second leases. [Database design](../architecture/DATA_MODEL.md)

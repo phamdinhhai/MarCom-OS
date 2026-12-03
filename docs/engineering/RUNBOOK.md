@@ -1,0 +1,62 @@
+# Operational runbook — initial checklist
+
+## Bootstrap
+Inventory existing repo/stack; establish env.example with placeholder names only, no live values. Provision approved Supabase project, internal n8n and private Metabase; create separate dev/test credentials. Install pinned dependency per audited README. Document exact commands here as implementation proceeds. Avoid provisioning or destructive migrations without owner approval.
+
+## Local implementation test
+
+Run from the workspace in PowerShell with Docker, Python 3.10 or later, and Node 22.13 or later.
+
+```powershell
+npm.cmd ci --ignore-scripts
+npm.cmd test
+& ./scripts/test-db.ps1
+python -B scripts/local_dashboard.py --test
+python scripts/csv_import.py ads tests/fixtures/csv/ads.csv --dry-run
+python scripts/csv_import.py sales tests/fixtures/csv/sales.csv --dry-run
+```
+
+`test-db.ps1` applies five migrations in a disposable Supabase Postgres container and verifies tenant, worker, import and reporting assertions. `local_dashboard.py --test` verifies signed-session reads and CSV commits through disposable PostgREST. The two dry-runs return exit 2 because the synthetic fixtures include bad rows. For the optional Chromium journey, install Playwright Python 1.49.1 and its Chromium browser and add `--browser` to the dashboard test command.
+
+## Launch the local CSV dashboard
+
+```powershell
+python -B scripts/local_dashboard.py
+```
+
+Open `http://127.0.0.1:4173` and select **Open fixture workspace**. Keep the launcher terminal open. The `--test` mode is different. It exits and removes the database and REST containers after assertions, so it is not the command for an interactive browser session. The launcher loads synthetic Ads and Sales CSV through the same RPC and removes the database and REST containers when the interactive process exits. Use synthetic files in the fixture workspace. The first overview opens the latest comparable fixture day. The date filter includes incomplete reporting days.
+
+For an authorized development Supabase project with migrations and a scoped connection already provisioned, set `SUPABASE_URL` and `SUPABASE_ANON_KEY`, run `python -B apps/web/server.py` and sign in with a short-lived user token. Keep the server on loopback. Project gateway and shared rollout require their own verification.
+
+## CSV exports in an approved development workspace
+
+An administrator provisions an active `provider = 'csv'` connection and configures its one authorized Sales source and store in `marcom_private.csv_sales_sources`. Use the tenant's confirmed timezone, currency and revenue policy. Use authorized exports with stable source, account, store and order IDs.
+
+- Ads requires `date,source,account,timezone,currency,spend`. Optional columns are `impressions,clicks,platform_conversions,platform_value`.
+- Sales requires `order_id,source,store,status,amount,currency,placed_at`. Optional columns are `paid_at,refund_amount,net_cogs,fees,other_variable_cost`. A paid order requires `paid_at`. Timestamps use an explicit UTC offset. Refunds use cumulative amount per order. Use explicit zero when the source verifies zero refunds.
+- Files are UTF-8 with a header and at most 1 MiB or 1,000 data rows. Exit 0 means all rows validated, exit 1 is an input or commit error, and exit 2 reports rejected lines. With `--commit`, valid rows can be saved even if the CLI exits 2.
+
+```powershell
+python scripts/csv_import.py sales <authorized-export.csv> --dry-run
+python scripts/csv_import.py sales <authorized-export.csv> --commit <csv-connection-id>
+```
+
+Set `SUPABASE_URL`, `SUPABASE_ANON_KEY` and the short-lived `MARCOM_ACCESS_TOKEN` for an authorized operator or admin in the process environment before commit. Identical replay leaves counts and ingestion timestamps stable. A corrected snapshot replaces the matching source grain. Review rows in `v_marketing_overview` under the signed tenant session.
+
+## Daily operation
+Review `sync_jobs` failures, `v_sync_health` freshness, token expirations, reconciliation deltas. Alert on stale expected sources, permission revoke, repeated 429, schema drift and abnormal reconciliation. Schedule only verified read jobs. Record ownership, SLA and alert channel during pilot.
+
+## Incident procedures
+| Incident | Response |
+|---|---|
+| Expired token | Stop affected jobs, refresh once under lock if supported; request reauth if invalid. |
+| Permission denied | Disable capability, record scope/asset blocker; do not retry with other user token. |
+| 429 / outage | Respect Retry-After, reduce concurrency, capped retry; preserve checkpoint. |
+| Schema drift | Quarantine affected records, stop mapping, preserve approved raw, fix fixture then replay. |
+| Reconciliation delta | Check currency/timezone/status/window/breakdown, source lag; do not invent correction. |
+| Tenant leak / secret exposure | Stop affected service/credential, revoke/rotate, contain, notify owner and follow incident policy. |
+| Ambiguous mutation | Disable writes for target, independently inspect remote state, reconcile audit, no blind retry. |
+| Deployment failure | Roll back app/version, preserve data; compatible forward migration or reviewed recovery. |
+
+## Handoff requirements
+Record deployment endpoints (nonsecret), environment names, operator contact, sync schedule, how to run a manual replay, how to revoke connection, backup restore procedure, known blocked capabilities and last test. Until filled, production operations are NOT READY.

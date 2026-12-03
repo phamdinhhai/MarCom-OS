@@ -1,0 +1,15 @@
+{
+  "name": "marcom-os",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "test": "node --test packages/connectors/test/*.test.js"
+  },
+  "dependencies": {
+    "adport": "0.19.0",
+    "@adport/provider-meta": "0.19.0",
+    "bootstrap": "5.3.8",
+    "@congminh1254/shopee-sdk": "2.15.0"
+  }
+}

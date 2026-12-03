@@ -1,0 +1,73 @@
+# Task board — single source of task status
+
+`READY` = eligible; `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`, `DEFERRED` have literal meanings. Promote TODO after dependencies satisfy acceptance. The CSV path is eligible for the demo gate. Record evidence and owner on each update. IDs stable; append tasks rather than renumbering.
+
+| ID | Pri | Task / adoption path | Dependencies | Acceptance / proof | Status |
+|---|---|---|---|---|---|
+| BOOT-01 | P0 | Inspect existing repo; select existing framework; minimal dev env, env.example and gitignore | — | actual inventory, install/test commands, no secrets | DONE |
+| SRC-01 | P0 | Timeboxed source audit R01–09, R12–14, R18–20, R30–32 | — | pinned candidates, license, actual commands, fallback decision, source audit evidence | DONE |
+| AUTH-01 | P0 | Inventory authorized provider assets/permissions; start required app review | — | connection refs, requested/granted scopes and blockers; no tokens in docs | REVIEW |
+| DB-01 | P0 | Minimal Supabase schema, RLS, memberships, connection/job tables | BOOT-01 | migrations apply dev; tenant negative tests; scoped worker design | DONE |
+| ADS-01 | P0 | Run Adport R01 read spike; fallback R02–08 per provider | BOOT-01,SRC-01,AUTH-01 | one authorized account discovery + bounded daily report or explicit blocked reason | REVIEW |
+| SALES-01 | P0 | Select one accessible POS/CRM/shop SDK; bounded read spike | BOOT-01,SRC-01,AUTH-01 | order/items/status from actual source, or blocked reason | REVIEW |
+| JOB-01 | P0 | Adopt internal n8n scheduler + Postgres job ledger; minimal worker only if needed | DB-01 | enqueue, lock, checkpoint, retry/replay test; no embedded tokens in workflow export | REVIEW |
+| ADS-02 | P0 | Thin wrapper for chosen ads runtime; canonical daily metrics and backfill | ADS-01,DB-01,JOB-01 | T03–05 pass; currency/context/freshness stored | TODO |
+| SALES-02 | P0 | Thin order/refund adapter and canonical order model | SALES-01,DB-01,JOB-01 | T03/04/06; order dedup/status/refunds correct | TODO |
+| CSV-01 | P0 | Validated import for ads and sales, dry-run and source label | DB-01 | T10; synthetic fixtures; import idempotent, clear CSV-only | DONE |
+| BI-01 | P0 | Adopt private Metabase or existing BI | DB-01 | private connection, scoped dashboard access, license decision | REVIEW |
+| DATA-01 | P0 | Adapt dbt reporting semantics into SQL views; net revenue/MER/coverage | DB-01 | T07 on fixtures, canonical metric definitions documented | DONE |
+| DEMO-01 | P0 | End-to-end D5 report | BI-01,DATA-01; ADS-02+SALES-02 OR CSV-01 | reconcile ads and revenue, declare actual source coverage; no fake live | REVIEW |
+| ADS-03 | P1 | Add Google/TikTok/Meta remaining providers, one at a time | ADS-02,SRC-01,AUTH-01 | separate T02–05 evidence per provider; no overlapping ingestion | TODO |
+| SALES-03 | P1 | Add Shopee/TikTok Shop or Vietnam POS not yet used; dedup order references | SALES-02,SRC-01,AUTH-01 | T06/07 per provider; unknown links quarantined | TODO |
+| QA-01 | P0 | Expiry, 429, replay, failed data, webhook signature where used | JOB-01,ADS-02,SALES-02 | T03/04/09; sanitized reports | TODO |
+| SEC-01 | P0 | Full tenant isolation, credential safety, revoke, BI scope | DB-01,BI-01,JOB-01 | T08/09 plus secret scan; zero critical findings | TODO |
+| QA-02 | P0 | Reconcile report, UAT, restore/rollback test | DEMO-01,ADS-02,SALES-02,SEC-01 | T05/06/07/14; explain all material variance | TODO |
+| OPS-01 | P0 | D10 pilot release/read-only handoff | QA-01,QA-02 | live Ads + Sales; release checklist, owner approval; otherwise no-go | TODO |
+| ATTR-01 | P1 | Capture referral/UTM/lead/order evidence; unknown bucket | SALES-02,ADS-02 | T11, no forced mapping, coverage metric | TODO |
+| PROFIT-01 | P1 | Fees/payout/COGS coverage and contribution | SALES-02,DATA-01 | known vs partial; BR-03/04 verified | TODO |
+| UI-01 | P1 | Minimal connection/status and customer-facing report UI | OPS-01,SEC-01 | tenant filters, no tokens client, no public BI link | TODO |
+| WRITE-01 | P1 gated | Implement one approved campaign mutation via chosen runtime | OPS-01,AUTH-01,SEC-01 | T12; exact approval + limits + verify, sandbox first | TODO |
+| CONV-01 | P1 gated | Trusted paid-event conversion upload (Meta first if allowed) | OPS-01,ATTR-01,AUTH-01 | T13, consent/dedup, no synthetic purchase | TODO |
+| AI-01 | P2 | Adopt Claude Ads Python engine, read-only snapshot analysis | DATA-01,OPS-01 | documented input/output, no mutations, reproducible diagnostic | DEFERRED |
+| EXP-01 | P2 | Lazada, Shopify, Sapo, Haravan, Amazon, etc. per demand | OPS-01 | separate provider audit and live gates | DEFERRED |
+| BOOT-02 | P0 | Initialize local Git and protect local artifacts | BOOT-01 | Git `main`, verified ignore rules, no remote | DONE |
+| AUTH-01A | P0 | Prepare pilot authorization inventory | SRC-01 | candidate, requested operation, credential reference and evidence requirements documented | DONE |
+| AUTH-01B | P0 | Obtain provider grants and app-review state | AUTH-01A | authorized tenant, approved assets, granted read scopes and vault references | BLOCKED |
+| ADS-01A | P0 | Adopt Adport Meta read adapter, account/campaign mapping and daily fixture contract | SRC-01 | installed module and read-scope tests pass | DONE |
+| ADS-01B | P0 | Meta authorized account, campaign and dated report | ADS-01A,AUTH-01B | bounded live read and sanitized provider evidence | BLOCKED |
+| SALES-01A | P0 | Adopt Shopee SDK, map order/items/refund and test incremental pages | SRC-01 | pinned SDK, source IDs, pagination and replay contract tested | DONE |
+| SALES-01B | P0 | Authorized Shopee orders and returns read | SALES-01A,AUTH-01B | bounded live read and settlement evidence | BLOCKED |
+| BI-01A | P0 | Deliver local SQL dashboard using licensed components | DB-01,DATA-01,CSV-01 | eight P0 screens and fixture/CSV labels verified under RLS | DONE |
+| BI-01B | P0 | Provision and verify private BI | BI-01A | approved instance/license and scoped data access tests | BLOCKED |
+| CSV-01A | P0 | Verify CSV HTTP import end-to-end | CSV-01,BI-01A | disposable PostgREST HTTP, preview/commit/replay and role/tenant denial | DONE |
+| DEMO-01A | P0 | Reconcile local dashboard and CSV path | BI-01A,CSV-01A,DATA-01 | browser and SQL fixture evidence | DONE |
+| DEMO-01B | P0 | Prepare authorized private demo | DEMO-01A,BI-01B | release scope, private authorization and approved provenance | BLOCKED |
+| JOB-01A | P0 | Test concurrent ledger, expiry, retry and checkpoint recovery | DB-01 | independent logins and durable output/checkpoint test | DONE |
+| JOB-01B | P0 | Adopt n8n internal scheduler | JOB-01A | workflow specification completed; configured execution awaits approval | BLOCKED |
+
+## Task update protocol
+Add entry below for every attempted task: date/session ID, task ID, owner, status transition, files changed, evidence (commands and sanitized outcome), blockers and next action. Mark BLOCKED_PERMISSION in capability ledger when appropriate; a blocked live read is not DONE. Use [task template](../templates/TASK_TEMPLATE.md) for detailed implementation notes. No fabricated checkmarks.
+
+### Initial task notes
+- 2026-12-03: Board seeded from planning; BOOT-01, SRC-01, AUTH-01 are READY. Owners and repository baseline TBD.
+
+### P0-001 · 2026-12-03 · Owner Codex
+
+- BOOT-01 → DONE. Inventoried the docs-only workspace and tools, added placeholder environment and ignore rules, and verified the first runnable local commands. [Inventory](../evidence/BOOT-01.md)
+- SRC-01 → DONE. Pinned the candidate repositories, checked licenses and smoke-tested the published Adport CLI. Authenticated provider reads remain separate spikes. [Source evidence](../evidence/SRC-01.md)
+- AUTH-01 → BLOCKED. No pilot tenant, approved assets or read scopes supplied. Record the first approved Ads and commerce connections and app-review state. [Access evidence](../evidence/AUTH-01.md)
+- DB-01 → DONE. Applied migrations in disposable Supabase Postgres, verified RLS and composite tenant keys and implemented scoped worker access. [SQL evidence](../evidence/P0-001-db-csv-reporting.md)
+- ADS-01 / SALES-01 → BLOCKED. Local Adport CLI passed the smoke test. Both bounded provider reads require AUTH-01. [Capability matrix](../integrations/CAPABILITY_MATRIX.md)
+- JOB-01 → REVIEW. Postgres ledger functionality verified. End-to-end scheduling awaits an approved internal n8n instance, license decision and credential references for scoped access. [Ledger evidence](../evidence/P0-001-db-csv-reporting.md)
+- CSV-01 → DONE. Python dry-run, rejected row reporting, fixture-to-RPC import and repeat import with zero changes passed. [Import evidence](../evidence/P0-001-db-csv-reporting.md)
+- DATA-01 → DONE. Adapted the account/day aggregation into tenant-scoped SQL views. Reconciled eligible CSV revenue and tested missing or unaligned data. [Reporting evidence](../evidence/P0-001-db-csv-reporting.md)
+- BI-01 → BLOCKED. Private instance and license decision pending. Verify tenant access and dashboard scope before connecting any pilot data. [Source audit](../evidence/SRC-01.md)
+- DEMO-01 → BLOCKED. Synthetic Ads and Sales reconciled as a SQL preview. The private dashboard and BI acceptance depend on BI-01. [Reconciliation](../evidence/P0-001-db-csv-reporting.md)
+
+### P0-002 · 2026-12-03 · Owner Codex
+
+- Decomposed AUTH-01, ADS-01, SALES-01, BI-01, DEMO-01 and JOB-01. Local implementation parts were eligible without credentials and reached DONE where their fixture and HTTP contracts passed. Live and shared gates stay on their own rows.
+- BOOT-02, BI-01A, CSV-01A and DEMO-01A completed the local product slice. The dashboard serves SQL results and the existing CSV contract through authenticated Supabase REST. Browser, cross-tenant and recap tests passed. [Evidence](../evidence/P0-002.md)
+- ADS-01A and SALES-01A completed the read adapter portions. The remaining steps are provider authorization, bounded live reads, and durable provider-specific writes after the source policy is confirmed. [Source audit](../integrations/SOURCE_AUDIT.md)
+- JOB-01A passed concurrent database execution. JOB-01B has a workflow specification and awaits an approved internal n8n instance, license and deployment credential references. [Workflow specification](../../workflows/n8n/README.md)
+- AUTH-01B, ADS-01B, SALES-01B, BI-01B and DEMO-01B await the recorded external dependencies. ADS-02 and SALES-02 retain their gates. [Current state](CURRENT_STATE.md)

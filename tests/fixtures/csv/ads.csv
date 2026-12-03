@@ -1,0 +1,6 @@
+date,source,account,timezone,currency,spend,impressions,clicks,platform_conversions,platform_value
+2026-12-01,synthetic-meta,act_001,Asia/Ho_Chi_Minh,VND,100000000,1000,80,3,1234567890
+2026-12-02,synthetic-meta,act_001,Asia/Ho_Chi_Minh,VND,0,100,8,,
+2026-12-01,synthetic-meta,act_002,Asia/Ho_Chi_Minh,US,not-money,100,2,0,0
+2026-12-01,synthetic-meta,act_001,Asia/Ho_Chi_Minh,VND,100000000,1000,80,3,1234567890
+2026-12-03,synthetic-meta,act_001,UTC,USD,100,100,8,,

@@ -1,0 +1,11 @@
+## <session ID> — <date>
+- Agent / owner:
+- Task IDs and status transitions:
+- Scope and decisions (ADR if needed):
+- Files changed:
+- Reused source / commit / license:
+- Commands and sanitized test outcome:
+- Actual live evidence vs fixture/demo:
+- Blockers and remaining risks:
+- Next eligible task and exact next action:
+- Updated TASKS, CURRENT_STATE, capability/source audit as applicable:

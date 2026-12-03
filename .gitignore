@@ -1,0 +1,26 @@
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+env.local
+
+# Dependencies and generated output
+node_modules/
+.venv/
+dist/
+coverage/
+.pytest_cache/
+__pycache__/
+
+# Local Supabase/Postgres state
+.supabase/
+supabase/.branches/
+supabase/.temp/
+*.dump
+*.backup
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

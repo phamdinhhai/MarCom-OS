@@ -1,0 +1,7 @@
+order_id,source,store,status,amount,currency,placed_at,paid_at,refund_amount,net_cogs,fees,other_variable_cost
+order-001,synthetic-pos,store-1,partially_refunded,500000000,VND,2026-11-30T18:00:00+00:00,2026-11-30T18:01:00+00:00,30000000,200000000,50000000,40000000
+order-002,synthetic-pos,store-1,cancelled,200000,VND,2026-12-01T11:00:00+07:00,,,,,
+order-003,synthetic-pos,store-1,paid,missing,VND,2026-12-01T12:00:00+07:00,,,,,
+order-004,synthetic-pos,store-1,paid,1000000,VND,2026-12-02T10:00:00+07:00,2026-12-02T10:05:00+07:00,0,,0,0
+order-005,synthetic-pos,store-1,paid,1000000,VND,2026-12-04T10:00:00+07:00,2026-12-04T10:05:00+07:00,,,0,0
+order-006,synthetic-pos,store-1,paid,10,USD,2026-12-03T10:00:00+07:00,2026-12-03T10:05:00+07:00,0,0,0,0

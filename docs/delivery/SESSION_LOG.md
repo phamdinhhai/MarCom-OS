@@ -1,0 +1,31 @@
+# Session log — append only
+
+## INIT-001 — 2026-12-03
+- Scope: prepared repository-ready documentation from prior research and fast-track implementation plan.
+- Decisions: adopt/adapt existing engines; one provider runtime per resource; internal BI; read-only pilot; live evidence required.
+- Artifacts: AGENTS.md, docs tree, task board, ADRs and templates.
+- Code/test: none; no runtime, app review or API permission verified.
+- Next: BOOT-01, SRC-01, AUTH-01.
+
+## New session template
+Copy [SESSION_TEMPLATE](../templates/SESSION_TEMPLATE.md) below, append in chronological order. Do not delete prior entries. Never include secrets, full customer records or raw token responses.
+
+## P0-001 — 2026-12-03
+
+- Owner Codex. Inventory found docs only and no Git metadata. BOOT-01, SRC-01, DB-01, CSV-01 and DATA-01 reached DONE. JOB-01 is in REVIEW. AUTH-01, ADS-01, SALES-01, BI-01 and DEMO-01 are BLOCKED. [Task board](TASKS.md)
+- Adopted Supabase, the Python standard CSV parser and the dbt account/day grouping pattern. Adport was smoke-tested in a temporary directory. Added four migrations, a CSV CLI, a test harness and fixture tests. [Source audit](../evidence/SRC-01.md) · [ADR-0004](../adr/0004-csv-fallback-contract.md)
+- `& ./scripts/test-db.ps1` passed on Supabase Postgres 17.12. Both CLI dry-runs returned exit 2 for rejected fixture rows. SQL assertions covered replay, reporting, scoped database worker access and tenant isolation. [Test evidence](../evidence/P0-001-db-csv-reporting.md)
+- The results use synthetic fixtures. The live provider, internal scheduler and private BI gates remain open. [Current state](CURRENT_STATE.md)
+- Next, identify the approved read connections, n8n instance and private BI instance. Run bounded read spikes, scheduler integration and a private CSV demo when their dependencies clear.
+
+## P0-002 — 2026-12-03
+
+- Owner Codex. Initialized Git `main` locally with no remote. Split implementation, mapping and contract proof from authorization and live verification. Previous DONE rows are retained. [Task board](TASKS.md)
+- Delivered loopback dashboard with eight screens and signed tenant access to Supabase SQL, CSV preview and commit. Completed BI-01A, CSV-01A and DEMO-01A. [ADR-0005](../adr/0005-local-dashboard-and-pilot-defaults.md)
+- Adopted Adport Meta 0.19.0 and Shopee SDK 2.15.0 in thin read adapters. Local fixture contracts verified discovery, report, order/refund mapping and pagination. Completed the implementation portions ADS-01A and SALES-01A. [Source audit](../integrations/SOURCE_AUDIT.md)
+- JOB-01A verified concurrent workers, lease expiry, retries and checkpoint recovery in database. JOB-01B awaits approved n8n workflow execution. [n8n specification](../../workflows/n8n/README.md)
+- `npm.cmd test`, `& ./scripts/test-db.ps1` and `python -B scripts/local_dashboard.py --test --browser` passed. Provider, hosted gateway and private BI verification remain open. No production or remote Git changes. [Evidence](../evidence/P0-002.md)
+
+## Local dashboard startup — 2026-12-03
+
+- Started the interactive fixture stack with `python -B scripts/local_dashboard.py --port 4173` after a connection-refused report. Verified HTTP 200, fixture sign-in, and the reconciled Overview on port 4173. Documented the interactive terminal lifecycle. [Runbook](../engineering/RUNBOOK.md)

@@ -1,0 +1,27 @@
+# Capability and permission matrix
+
+Provider capabilities remain **NOT_VERIFIED**. AUTH-01 records **BLOCKED_PERMISSION** for the first Ads and Sales read spikes because no authorized connections or granted scopes were supplied. Read/write capability is tracked per tenant connection and operation.
+
+| Platform | Intended read | Intended write | Auth / permission investigation | Candidate | State |
+|---|---|---|---|---|---|
+| Meta Ads | accounts, campaigns, insights | pause/resume, budget; conversion separate | Developer App/OAuth or official MCP; ads_read, ads_management, ads_mcp_management if MCP; asset role, App Review/Advanced Access as applicable | R01/R02/R05 | FIXTURE_VERIFIED |
+| Google Ads | customers, GAQL reports | mutate campaign/budget; offline conversion | OAuth, customer permissions, API project/access rules; check current requirements | R01/R03/R06/R07/R09 | NOT_VERIFIED |
+| TikTok Ads | advertisers, campaigns, integrated reports | update status/budget; events | Business API app/scopes or official MCP OAuth; verify custom client terms and write scope | R01/R04/R08 | NOT_VERIFIED |
+| Shopee | shops, orders, items, refunds, settlement if available | product/stock/price later | partner app, shop authorization, signing, region/approved permissions | R12/R13 | FIXTURE_VERIFIED |
+| TikTok Shop | shops, orders, refunds, finance | product/stock later | Partner Center app, seller authorization, market/scopes/signing | R14 | NOT_VERIFIED |
+| Lazada | sellers, orders, finance | stock/price later | Open Platform app, OAuth/signature, country | R15/R16 | NOT_VERIFIED |
+| KiotViet | invoices/orders/customers | optional | public API credentials, retailer access | R18 | NOT_VERIFIED |
+| Sapo | orders/refunds/customers | optional | Private App/partner authorization; multi-tenant review | R19 | NOT_VERIFIED |
+| Pancake | conversations/lead/order | optional | official POS/API account access and scopes | R20 | NOT_VERIFIED |
+| CSV | mapped ads metrics/orders | none | authorized exports; upload validation | Python standard library and Supabase RPC | FIXTURE_VERIFIED |
+
+## Runtime evidence fields
+`provider, connection_ref, operation, transport, endpoint_or_tool, api_version, required_scopes, granted_scopes, account_role, app_review_status, source_commit, status, checked_at, evidence_ref, disabled_reason`.
+
+Status: NOT_IMPLEMENTED, IMPLEMENTED, FIXTURE_VERIFIED, BLOCKED_PERMISSION, LIVE_READ_VERIFIED, LIVE_WRITE_VERIFIED, DISABLED. Only enable a write after operation-specific verification in authorized test environment plus approval gate. Keep all unknown permission/review requirements explicitly unknown. OAuth token != asset permission != App Review. No claim that official MCP exempts commercial apps from platform review.
+
+## Official documentation anchors (re-check)
+- [Meta Marketing API](https://developers.facebook.com/docs/marketing-apis/) and [Meta Ads MCP](https://developers.facebook.com/documentation/ads-commerce/ads-ai-connectors/ads-mcp-server/ads-mcp-server-overview)
+- [Google Ads API](https://developers.google.com/google-ads/api/docs/start)
+- [TikTok Business API](https://business-api.tiktok.com/portal/docs) and [TikTok Shop Partner Center](https://partner.tiktokshop.com/)
+- [Shopee Open Platform](https://open.shopee.com/), [Lazada Open Platform](https://open.lazada.com/)

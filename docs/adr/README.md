@@ -1,0 +1,13 @@
+# Architecture decision records
+
+Baseline decisions are **proposed**, not proof of implemented infrastructure. Accept/reject with owner after inspecting target repo. Supersede old ADR rather than rewriting its history.
+
+| ADR | Decision | State |
+|---|---|---|
+| [0001](0001-reuse-first.md) | Adopt/adapt thin wrappers; choose one runtime | Proposed |
+| [0002](0002-data-platform.md) | Supabase + internal n8n + internal BI | Proposed |
+| [0003](0003-read-only-and-attribution.md) | Read-only default, evidence-based revenue | Proposed; safety rules mandatory |
+| [0004](0004-csv-fallback-contract.md) | CSV fallback, reporting grain and worker scope | Accepted for development fixtures |
+| [0005](0005-local-dashboard-and-pilot-defaults.md) | Loopback SQL dashboard and provisional VND/Ho Chi Minh City defaults | Accepted for local slice; pilot policy provisional |
+
+Use [ADR template](../templates/ADR_TEMPLATE.md) for new decisions.
