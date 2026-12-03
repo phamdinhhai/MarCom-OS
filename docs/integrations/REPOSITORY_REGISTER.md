@@ -46,6 +46,9 @@ Inventory based on previous research, not a live build audit. Every version/comm
 | R40 | [PyMC Marketing](https://github.com/pymc-labs/pymc-marketing) | DEFER | P2 | CLV/MMM. |
 | R41 | [dlt](https://github.com/dlt-hub/dlt) | OPTIONAL | P2 | Python data ingestion, only if necessary. |
 | R42 | [Bootstrap](https://github.com/twbs/bootstrap) | ADOPT | P0 | Pin 5.3.8 (MIT) for local dashboard CSS. See [P0-002 evidence](../evidence/P0-002.md). |
+| R43 | [TikTok Shop npm SDK](https://www.npmjs.com/package/tiktok-shop-api) | ADOPT | P0 | Pin 0.1.1, MIT, generated Orders and Returns client. |
+| R44 | [KiotViet npm SDK](https://www.npmjs.com/package/kiotviet-client-sdk) | ADOPT | P0/P1 | Pin 0.5.0, MIT, invoice and return reads scoped by branch. |
+| R45 | [node-postgres](https://github.com/brianc/node-postgres) | ADOPT | P0 | Pin pg 8.23.1, MIT, parameterized scoped worker calls. |
 
 ## Decision tree
 1. Can existing runtime read authorized data with a bounded test, in <= half-day spike? Adopt, pin and wrap.

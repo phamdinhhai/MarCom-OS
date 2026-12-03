@@ -50,8 +50,11 @@ function resultData(result) {
 async function call(request) {
   try {
     return resultData(await request());
-  } catch {
-    throw new Error('Shopee read failed');
+  } catch (error) {
+    const failure = new Error('Shopee read failed');
+    if (error?.status === 429 || error?.error === 'error_rate_limit') failure.category = 'rate_limit';
+    if ([401, 403].includes(error?.status)) failure.code = '42501';
+    throw failure;
   }
 }
 

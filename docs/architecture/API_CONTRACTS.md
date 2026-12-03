@@ -4,6 +4,10 @@ The proposed `/v1` routes below describe the future service. The current CSV sli
 
 The loopback dashboard renders tenant-scoped reads through the signed user session. `POST /csv/preview` validates raw CSV with the CLI parser. `POST /csv/commit` revalidates it and sends valid rows to the same RPC. Both validate the same-origin request and active admin/operator membership. They return valid row count, rejected line details and database rows changed.
 
+The provider worker uses `enqueue_sync_job`, `claim_provider_job`, `provider_job_asset` and `finish_provider_sync` with bound PostgreSQL parameters. The database derives provider, asset and provenance from the leased attempt. The batch contains daily Ads and typed evidence records plus a checkpoint. A dedicated worker login can complete a provider job successfully only through the atomic writer.
+
+`POST /provider-fixture/sync` is a same-origin loopback form action. It verifies the signed operator session and exact disposable fixture connection. The future authenticated n8n endpoint contract is recorded in the inactive workflow export.
+
 | Method / path | Purpose | Access |
 |---|---|---|
 | GET /v1/connections | List scoped connections/status | viewer |

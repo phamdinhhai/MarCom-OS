@@ -55,14 +55,19 @@ test('Adport SDK discovers approved accounts, lists campaigns and reads exact da
 
 test('Adport rejects mismatched daily currency and leaves omitted measurements unknown', async () => {
   const row = { account_id: '123', account_currency: 'USD', date_start: '2026-12-01', date_stop: '2026-12-01' };
+  let status = 200;
   const reader = await createAdportMetaReader({
     ...scope, accounts: [{ id: '123', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh' }],
-  }, 'synthetic', async () => Response.json({ data: [row] }));
+  }, 'synthetic', async () => Response.json({ data: [row] }, { status }));
   await assert.rejects(reader.readDaily('123', row.date_start), /does not match/);
   row.account_currency = 'VND';
   const [mapped] = await reader.readDaily('123', row.date_start);
   assert.equal(mapped.spend, null);
   assert.equal(mapped.platformValue, null);
+  status = 403;
+  await assert.rejects(reader.readDaily('123', row.date_start), { code: '42501' });
+  status = 429;
+  await assert.rejects(reader.readDaily('123', row.date_start), { category: 'rate_limit' });
 });
 
 test('Shopee uses update windows, resumes a cursor and retains unknown payment status', async () => {

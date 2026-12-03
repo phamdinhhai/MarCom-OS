@@ -18,6 +18,8 @@ P0-002 added direct package provenance and fixture contract evidence in [P0-002]
 
 SRC-01 records candidate pins and original smoke results. P0-002 records the more recent package choices and tests.
 
+P0-003 adopts Adport Google and TikTok modules at `0.19.0` (Apache-2.0), `tiktok-shop-api@0.1.1` (MIT), `kiotviet-client-sdk@0.5.0` (MIT), and `pg@8.23.1` (MIT). The Adport raw read surfaces preserve unknown metrics. Published package commits, transport fixtures and persistence tests are recorded in [P0-003 evidence](../evidence/P0-003.md).
+
 ## Mandatory audit record (one per dependency)
 Copy [source audit template](../templates/SOURCE_AUDIT_TEMPLATE.md) here or link a dedicated evidence file. Include repo URL, immutable commit/tag, date, license path/NOTICE, upstream file paths/functions, exact build/smoke test command, sanitized result, API version/scopes, read/write classification, host dependency, secret storage, tenant boundary, known limitations, decision ADOPT/ADAPT/REJECT/REFERENCE and owner. No live secrets or account identifiers.
 

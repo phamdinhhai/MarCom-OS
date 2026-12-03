@@ -1,0 +1,114 @@
+const { scopedAccounts, timezone, selectedAccount, calendarDay, metric, readTransport, readFailure } = require('./read-contract');
+
+function accountId(value) {
+  if (typeof value === 'number' && !Number.isSafeInteger(value)) throw new TypeError('TikTok advertiser IDs must be exact');
+  const id = String(value ?? '').trim();
+  if (!/^\d{1,32}$/.test(id)) throw new TypeError('Invalid TikTok advertiser ID');
+  return id;
+}
+
+function mapRaw(row, scope, account, sourceDate) {
+  if (accountId(row.dimensions?.advertiser_id) !== account.id) throw new TypeError('TikTok row outside authorized advertiser');
+  const metrics = row.metrics ?? {};
+  return {
+    ...scope, provider: 'tiktok', sourceName: 'tiktok', accountId: account.id, sourceDate,
+    sourceTimezone: account.timezone, currency: account.currency,
+    spend: metric(metrics.spend), impressions: metric(metrics.impressions, true), clicks: metric(metrics.clicks, true),
+    platformConversions: metric(metrics.conversion), platformValue: null,
+  };
+}
+
+async function createTikTokReader(scope, credentials, fetchImpl = fetch) {
+  const accounts = scopedAccounts(scope, accountId);
+  if (!['appId', 'secret', 'accessToken'].every(key => typeof credentials?.[key] === 'string' && credentials[key])) {
+    throw new TypeError('TikTok requires a scoped app grant');
+  }
+  const { TikTokClient, TIKTOK_API_VERSION } = await import('@adport/provider-tiktok');
+  const auth = { appId: credentials.appId, secret: credentials.secret, accessToken: credentials.accessToken,
+    sandbox: credentials.sandbox === true };
+  const origin = auth.sandbox ? 'https://sandbox-ads.tiktok.com' : 'https://business-api.tiktok.com';
+  const allowed = new Set(['oauth2/advertiser/get', 'advertiser/info', 'campaign/get', 'report/integrated/get']
+    .map(path => '/open_api/' + TIKTOK_API_VERSION + '/' + path + '/'));
+  const client = new TikTokClient(auth, async (input, opts = {}) => {
+    const url = new URL(input);
+    const path = url.pathname;
+    if (url.origin !== origin || !allowed.has(path) ||
+        (opts.method ?? 'GET') !== 'GET' || url.username || url.password || url.hash) throw new Error('TikTok request outside read scope');
+    return readTransport(fetchImpl, input, opts);
+  });
+  const trusted = { tenantId: scope.tenantId, connectionId: scope.connectionId };
+  const read = async (operation) => { try { return await operation(); } catch (error) {
+    throw readFailure('TikTok', error);
+  } };
+
+  async function accountDetails(ids) {
+    const response = await read(() => client.get('advertiser/info', {
+      advertiser_ids: ids, fields: ['name', 'currency', 'status', 'timezone'],
+    }));
+    if (!Array.isArray(response.list)) throw new TypeError('Missing TikTok advertiser details');
+    const details = response.list.map((row) => {
+      const id = accountId(row.advertiser_id);
+      const account = selectedAccount(accounts, id);
+      if (!ids.includes(id) || row.currency !== account.currency || timezone(row.timezone) !== timezone(account.timezone)) {
+        throw new TypeError('TikTok advertiser metadata does not match the authorized account');
+      }
+      return { ...account, name: row.name ?? id, status: row.status ?? null };
+    });
+    if (new Set(details.map(account => account.id)).size !== details.length) {
+      throw new TypeError('Duplicate TikTok advertiser metadata');
+    }
+    return details;
+  }
+
+  async function paged(path, params, size, maxPages) {
+    const rows = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const data = await read(() => client.get(path, { ...params, page, page_size: size }));
+      if (!Array.isArray(data.list) || data.list.length > size) throw new TypeError('Invalid TikTok report page');
+      rows.push(...data.list);
+      const info = data.page_info;
+      if (info == null && data.list.length < size) return rows;
+      if (info && info.page === page && Number.isSafeInteger(info.total_page) &&
+          info.total_page === 0 && data.list.length === 0 && page === 1) return rows;
+      if (!info || info.page !== page || !Number.isSafeInteger(info.total_page) ||
+          info.total_page < page || (info.page_size != null && info.page_size !== size)) {
+        throw new TypeError('Invalid TikTok page metadata');
+      }
+      if (page === info.total_page) return rows;
+    }
+    throw new TypeError('TikTok read exceeded its page budget');
+  }
+
+  return Object.freeze({
+    async listAccounts() {
+      const authorized = await read(() => client.get('oauth2/advertiser/get', { app_id: auth.appId, secret: auth.secret }));
+      if (!Array.isArray(authorized.list)) throw new TypeError('Missing TikTok advertiser grants');
+      const ids = [...new Set(authorized.list.map((row) => accountId(row.advertiser_id)).filter(id => accounts.has(id)))];
+      if (ids.length > 100) throw new TypeError('TikTok advertiser discovery exceeded 100 scoped accounts');
+      return ids.length ? accountDetails(ids) : [];
+    },
+    async listCampaigns(value) {
+      const account = selectedAccount(accounts, accountId(value));
+      const rows = await paged('campaign/get', { advertiser_id: account.id }, 100, 5);
+      return rows.map((row) => {
+        if (accountId(row.advertiser_id ?? account.id) !== account.id) throw new TypeError('Unexpected TikTok campaign row');
+        return { id: accountId(row.campaign_id), accountId: account.id, name: row.campaign_name ?? null, status: row.operation_status ?? null };
+      });
+    },
+    async readDaily(value, sourceDate) {
+      const account = selectedAccount(accounts, accountId(value));
+      calendarDay(sourceDate);
+      const details = await accountDetails([account.id]);
+      if (details.length !== 1) throw new TypeError('TikTok advertiser metadata unavailable');
+      const rows = await paged('report/integrated/get', {
+        advertiser_id: account.id, report_type: 'BASIC', data_level: 'AUCTION_ADVERTISER',
+        dimensions: ['advertiser_id'], metrics: ['spend', 'impressions', 'clicks', 'conversion'],
+        start_date: sourceDate, end_date: sourceDate,
+      }, 100, 2);
+      if (rows.length > 1) throw new TypeError('TikTok returned more than one account/day row');
+      return rows.map((row) => mapRaw(row, trusted, account, sourceDate));
+    },
+  });
+}
+
+module.exports = { createTikTokReader };

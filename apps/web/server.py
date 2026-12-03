@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 import sys
+import subprocess
 import time
 from datetime import date
 from decimal import Decimal
@@ -22,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from csv_import import MAX_BYTES, parse_csv, supabase_request
+from provider_fixtures import FIXTURES, run_fixture
 
 PAGES = {
     "overview": "Overview", "advertising": "Advertising performance",
@@ -33,6 +35,11 @@ ASSETS = {
     "/styles.css": (HERE / "styles.css", "text/css"),
     "/app.js": (HERE / "app.js", "text/javascript"),
     "/bootstrap.css": (ROOT / "node_modules/bootstrap/dist/css/bootstrap.min.css", "text/css"),
+}
+SOURCE_LABELS = {"provider_fixture": "Provider fixture", "live": "Verified live"}
+PROVIDER_NAMES = {
+    "meta": "Meta Ads", "google": "Google Ads", "tiktok": "TikTok Ads",
+    "shopee": "Shopee", "tiktok_shop": "TikTok Shop", "kiotviet": "KiotViet", "csv": "CSV",
 }
 
 
@@ -66,6 +73,67 @@ def context(token, tenant=None):
 def connections(token, scope):
     return query(token, "platform_connections", "id,provider,status,scopes,csv_is_fixture,expires_at,revoked_at",
                  tenant_id=scope, order="provider,id", limit=100)
+
+
+def provider_state(token, scope):
+    origins = query(token, "v_provider_connection_origins",
+                    "connection_id,provider,source_type,verified_at", tenant_id=scope, limit=100)
+    syncs = query(token, "v_provider_sync",
+                  "connection_id,resource,status,error_category,last_success_at",
+                  tenant_id=scope, limit=100)
+    return origins, syncs
+
+
+def fixture_sync_available(org_id, connection, role):
+    return (role in ("operator", "admin") and org_id == os.environ.get("MARCOM_PROVIDER_FIXTURE_TENANT")
+            and connection["id"] in FIXTURES and connection["status"] == "active"
+            and not connection["revoked_at"])
+
+
+def provider_table(rows, columns):
+    display = [{**row, "source_type": SOURCE_LABELS[row["source_type"]],
+                "provider": PROVIDER_NAMES.get(row["provider"], row["provider"])} for row in rows]
+    return table(display, columns)
+
+
+def integration_panel(token, tenant, scope, cfg, role):
+    origins, syncs = provider_state(token, scope)
+    rows, actions = [], []
+    for connection in cfg:
+        current = [item for item in origins if item["connection_id"] == connection["id"]]
+        history = [item for item in syncs if item["connection_id"] == connection["id"]]
+        provider = connection["provider"]
+        if provider == "csv":
+            source = "Synthetic CSV fixture" if connection["csv_is_fixture"] else "Imported CSV"
+            authorization = connection["status"]
+            capability = "CSV import"
+        else:
+            source = ", ".join(dict.fromkeys(SOURCE_LABELS[item["source_type"]] for item in current)) or "—"
+            verified = any(item["source_type"] == "live" and item["verified_at"] for item in current)
+            authorization = ("Verified read" if verified else "Provider approval pending") if connection["status"] == "active" else connection["status"]
+            capability = "Read adapter"
+        rows.append(dict(
+            provider=PROVIDER_NAMES.get(provider, provider), state=capability, status=authorization,
+            source=source, scopes=", ".join(connection["scopes"]) or "—",
+            last_success=max((item["last_success_at"] for item in history if item["last_success_at"]), default=None),
+            error=", ".join(item["resource"] + ": " + item["error_category"] for item in history if item["error_category"]) or "—",
+            revoke="Revoked" if connection["revoked_at"] or connection["status"] == "revoked" else
+                   ("Owner-managed" if provider != "csv" else "Local import"),
+        ))
+        if fixture_sync_available(tenant, connection, role):
+            actions.append(f'<form action="/provider-fixture/sync" method="post">'
+                           f'<input type="hidden" name="tenant" value="{tenant}">'
+                           f'<input type="hidden" name="connection" value="{escape(connection["id"])}">'
+                           f'<button class="btn btn-sm btn-outline-success">Sync {escape(PROVIDER_NAMES[provider])} fixture</button></form>')
+    configured = {connection["provider"] for connection in cfg}
+    rows.extend(dict(provider=name, state="Read adapter", status="Not connected", revoke="—")
+                for provider, name in PROVIDER_NAMES.items() if provider not in configured and provider != "csv")
+    body = table(rows, [("provider", "Provider"), ("state", "Implementation"), ("status", "Authorization"),
+                        ("source", "Data origin"), ("scopes", "Granted scopes"), ("last_success", "Last successful sync"),
+                        ("error", "Sync error"), ("revoke", "Disconnect / revoke")])
+    if actions:
+        body += '<h2 class="section-heading">Manual fixture sync</h2><div class="d-flex flex-wrap gap-2">' + "".join(actions) + "</div>"
+    return body
 
 
 def amount(value):
@@ -126,27 +194,49 @@ def dashboard_page(token, tenant, view, selected_date):
             [("label", "Measure"), ("value", "Value")]))
         if view == "profitability":
             body += '<p class="hint">Contribution profit subtracts ad spend and known variable costs from net revenue. Net accounting profit is outside this report.</p>'
+        if view == "overview":
+            provider_rows = query(token, "v_provider_ads_summary",
+                "provider,source_type,currency,source_timezone,spend,accounts,accounts_with_spend",
+                tenant_id=scope, report_date="eq." + day, order="provider,source_type,currency,source_timezone", limit=100)
+            body += '<h2 class="section-heading">Provider advertising</h2>' + provider_table(provider_rows, [
+                ("provider", "Provider"), ("source_type", "Provenance"), ("currency", "Currency"),
+                ("source_timezone", "Source timezone"), ("spend", "Spend"),
+                ("accounts", "Accounts"), ("accounts_with_spend", "With spend")])
     elif view == "advertising":
         fields = [("source_name", "Source"), ("account_id", "Account"), ("source_timezone", "Source timezone"),
                   ("spend", "Spend"), ("impressions", "Impressions"), ("clicks", "Clicks"),
                   ("platform_conversions", "Platform conversions"), ("platform_value", "Platform value")]
         rows = query(token, "ad_performance_daily", ",".join(key for key, _ in fields), tenant_id=scope,
-                     source_date="eq." + day, currency="eq." + currency, order="source_name,account_id", limit=100)
+                     source_date="eq." + day, currency="eq." + currency, source_type="eq.csv",
+                     order="source_name,account_id", limit=100)
         body = '<p class="hint">Platform-attributed conversion value stays separate from first-party revenue.</p>' + table(rows, fields)
+        native_fields = [("provider", "Provider"), ("source_type", "Provenance"), ("account_id", "Account"),
+                         ("currency", "Currency"), ("source_timezone", "Source timezone"), *fields[3:]]
+        native_rows = query(token, "v_provider_ads_daily", ",".join(key for key, _ in native_fields),
+                            tenant_id=scope, report_date="eq." + day, order="provider,account_id", limit=100)
+        body += '<h2 class="section-heading">Provider daily metrics</h2>' + provider_table(native_rows, native_fields)
+        campaign_fields = [("provider", "Provider"), ("source_type", "Provenance"), ("asset_id", "Account"),
+                           ("external_id", "Campaign ID"), ("source_label", "Campaign"), ("source_status", "Status")]
+        campaigns = query(token, "provider_evidence", ",".join(key for key, _ in campaign_fields),
+                          tenant_id=scope, kind="eq.campaign", order="provider,external_id", limit=100)
+        body += '<h2 class="section-heading">Provider campaigns</h2>' + provider_table(campaigns, campaign_fields)
     elif view == "commerce":
         fields = [("external_order_id", "Order"), ("source_name", "Source"), ("store_id", "Store"),
                   ("status", "Status"), ("gross", "Gross"), ("refund_amount", "Refund"), ("net_revenue", "Net revenue")]
         rows = query(token, "v_dashboard_orders", ",".join(key for key, _ in fields),
                      **day_filter, order="external_order_id", limit=100)
         body = table(rows, fields)
+        evidence_fields = [("provider", "Provider"), ("source_type", "Provenance"), ("kind", "Record"),
+                           ("external_id", "ID"), ("external_order_id", "Linked order"), ("source_status", "Status"),
+                           ("currency", "Currency"), ("source_total", "Reported amount"), ("settled_total", "Settled amount"),
+                           ("item_rows", "Item rows")]
+        evidence = query(token, "v_provider_commerce", ",".join(key for key, _ in evidence_fields),
+                         tenant_id=scope, report_date="eq." + day, order="provider,kind,external_id", limit=100)
+        body += ('<h2 class="section-heading">Provider order and return evidence</h2>'
+                 '<p class="hint">Reported amounts await settlement reconciliation.</p>'
+                 + provider_table(evidence, evidence_fields))
     elif view == "integrations":
-        rows = [{
-            "provider": row["provider"], "status": row["status"],
-            "source": ("CSV fixture" if row["csv_is_fixture"] else "Imported CSV") if row["provider"] == "csv" else "Live verification pending",
-            "scopes": ", ".join(row["scopes"]),
-        } for row in cfg]
-        body = table(rows, [("provider", "Provider"), ("status", "Connection status"), ("source", "Data origin"), ("scopes", "Granted scopes")])
-        body += '<p class="hint">Provider write-back is disabled.</p>'
+        body = integration_panel(token, tenant, scope, cfg, role)
     elif view == "import":
         can_import = role in ("operator", "admin") and csv_connection and csv_connection["status"] == "active"
         if can_import:
@@ -323,6 +413,23 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.send(303, Location="/", Set_Cookie=f"marcom_session={session}; Path=/; HttpOnly; SameSite=Strict")
             except (AccessDenied, ValueError, URLError, TimeoutError):
                 return self.send(401, login_page("Session unavailable."))
+        if path.path == "/provider-fixture/sync":
+            try:
+                token = self.token()
+                form = parse_qs(self.read_body(2048).decode())
+                tenant = str(UUID(form["tenant"][0]))
+                connection_id = str(UUID(form["connection"][0]))
+                org, role = context(token, tenant)
+                connection = next((row for row in connections(token, "eq." + org["id"])
+                                   if row["id"] == connection_id), None)
+                if connection is None or not fixture_sync_available(tenant, connection, role):
+                    raise AccessDenied()
+                run_fixture(os.environ, tenant, connection_id, "manual:" + secrets.token_hex(12))
+                return self.send(303, Location="/?" + urlencode(dict(view="integrations", tenant=tenant)))
+            except (AccessDenied, KeyError, ValueError):
+                return self.send(403, "Provider fixture sync unavailable")
+            except (HTTPError, URLError, OSError, RuntimeError, subprocess.TimeoutExpired):
+                return self.send(502, "Provider fixture sync failed. See Sync history.")
         if path.path not in ("/csv/preview", "/csv/commit"):
             return self.json(404, {"error": "Page unavailable"})
         try:

@@ -1,6 +1,14 @@
 # Data model — MVP logical contract
 
-The logical contract below describes the target MVP. Five Supabase migrations implement organizations, memberships, scoped connections, jobs and checkpoints, the CSV Ads and Sales slice, and its reporting views. The dashboard migration adds a fixture flag to CSV connection metadata and a security-invoker order view for the reporting day. New organizations use provisional VND and Asia/Ho_Chi_Minh defaults. Source identifiers are text, monetary values are numeric, and tenancy is enforced through composite foreign keys and read policies.
+Six Supabase migrations implement the CSV slice, scoped provider writing and reporting. New organizations use provisional VND and Asia/Ho_Chi_Minh defaults. Source identifiers are text, monetary values are numeric, and tenancy is enforced through composite foreign keys and read policies.
+
+## Provider persistence
+
+- `marcom_private.provider_assets` binds a provider asset to its tenant, connection, currency, IANA timezone and origin. The provider job partition is the authorized asset ID. Fixture and live assets have independent provenance scopes.
+- `ad_performance_daily` reuses the account/day grain. Native rows carry the provider asset and `provider_fixture` or `live`. CSV rows retain `csv` and require spend. Missing native metrics remain NULL.
+- `provider_evidence` keeps campaigns, orders, minimized items and refund requests by stable source ID. Native order totals and refunds have no settled amount until settlement is reconciled. This table feeds provider evidence views. The CSV canonical `orders` table still supplies recognized revenue.
+- `v_provider_ads_daily`, `v_provider_ads_summary`, `v_provider_commerce` and `v_provider_sync` are security-invoker views. Provider Ads summary groups by provider, provenance, currency and timezone. A missing spend in a group leaves the group total unknown.
+- A bounded complete provider window commits observation rows, job success and checkpoint through one fenced database call. CSV retains its existing authenticated import RPC. [ADR-0006](../adr/0006-provider-evidence-and-optional-bi.md)
 
 ## Implemented CSV slice
 

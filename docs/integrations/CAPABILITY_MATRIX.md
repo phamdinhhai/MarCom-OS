@@ -5,17 +5,20 @@ Provider capabilities remain **NOT_VERIFIED**. AUTH-01 records **BLOCKED_PERMISS
 | Platform | Intended read | Intended write | Auth / permission investigation | Candidate | State |
 |---|---|---|---|---|---|
 | Meta Ads | accounts, campaigns, insights | pause/resume, budget; conversion separate | Developer App/OAuth or official MCP; ads_read, ads_management, ads_mcp_management if MCP; asset role, App Review/Advanced Access as applicable | R01/R02/R05 | FIXTURE_VERIFIED |
-| Google Ads | customers, GAQL reports | mutate campaign/budget; offline conversion | OAuth, customer permissions, API project/access rules; check current requirements | R01/R03/R06/R07/R09 | NOT_VERIFIED |
-| TikTok Ads | advertisers, campaigns, integrated reports | update status/budget; events | Business API app/scopes or official MCP OAuth; verify custom client terms and write scope | R01/R04/R08 | NOT_VERIFIED |
+| Google Ads | customers, GAQL reports | mutate campaign/budget; offline conversion | OAuth, customer permissions, API project/developer token rules | R01/R03/R06/R07/R09 | FIXTURE_VERIFIED |
+| TikTok Ads | advertisers, campaigns, integrated reports | update status/budget; events | Business API app/scopes or official MCP OAuth; verify custom client terms and write scope | R01/R04/R08 | FIXTURE_VERIFIED |
 | Shopee | shops, orders, items, refunds, settlement if available | product/stock/price later | partner app, shop authorization, signing, region/approved permissions | R12/R13 | FIXTURE_VERIFIED |
-| TikTok Shop | shops, orders, refunds, finance | product/stock later | Partner Center app, seller authorization, market/scopes/signing | R14 | NOT_VERIFIED |
+| TikTok Shop | shops, orders, refunds, finance | product/stock later | Partner Center app, seller authorization, market/scopes/signing | R14/R43 | FIXTURE_VERIFIED |
 | Lazada | sellers, orders, finance | stock/price later | Open Platform app, OAuth/signature, country | R15/R16 | NOT_VERIFIED |
-| KiotViet | invoices/orders/customers | optional | public API credentials, retailer access | R18 | NOT_VERIFIED |
+| KiotViet | invoices and returns | optional | public API credentials, retailer and branch access | R18/R44 | FIXTURE_VERIFIED |
 | Sapo | orders/refunds/customers | optional | Private App/partner authorization; multi-tenant review | R19 | NOT_VERIFIED |
 | Pancake | conversations/lead/order | optional | official POS/API account access and scopes | R20 | NOT_VERIFIED |
 | CSV | mapped ads metrics/orders | none | authorized exports; upload validation | Python standard library and Supabase RPC | FIXTURE_VERIFIED |
 
 ## Runtime evidence fields
+
+P0-003 fixture coverage includes Meta/Google/TikTok Ads accounts, campaigns and metrics, plus Shopee/TikTok Shop orders and returns and KiotViet invoices and returns. Shop discovery, settlement, financial reporting and all provider writes remain unverified. Live grants and approved assets remain pending. [Evidence](../evidence/P0-003.md)
+
 `provider, connection_ref, operation, transport, endpoint_or_tool, api_version, required_scopes, granted_scopes, account_role, app_review_status, source_commit, status, checked_at, evidence_ref, disabled_reason`.
 
 Status: NOT_IMPLEMENTED, IMPLEMENTED, FIXTURE_VERIFIED, BLOCKED_PERMISSION, LIVE_READ_VERIFIED, LIVE_WRITE_VERIFIED, DISABLED. Only enable a write after operation-specific verification in authorized test environment plus approval gate. Keep all unknown permission/review requirements explicitly unknown. OAuth token != asset permission != App Review. No claim that official MCP exempts commercial apps from platform review.

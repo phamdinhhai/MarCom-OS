@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
+from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,6 +35,9 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     page = send(client, "/?day=2026-12-01&tenant=" + tenant)
     for value in ("CSV fixture", "100,000,000", "470,000,000", "4.70×", "80,000,000"):
         assert value in page, value
+    assert "Provider advertising" in page and "Provider fixture" in page
+    for value in ("321000.25", "202500.125001", "125000"):
+        assert value in page, value
     for view, marker in {
         "advertising": "Platform conversions", "commerce": "order-001",
         "profitability": "Contribution profit", "integrations": "Granted scopes",
@@ -42,6 +46,13 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
         page = send(client, f"/?view={view}&tenant={tenant}&day=2026-12-01")
         assert marker in page, (view, marker)
         assert "private.fixture" not in page
+        if view == "advertising":
+            assert "Fixture Meta campaign" in page and "Google Ads" in page and "TikTok Ads" in page
+        elif view == "commerce":
+            for value in ("Shopee", "TikTok Shop", "KiotViet", "876543", "54321", "93000.125", "268000", "Settled amount"):
+                assert value in page, value
+        elif view == "integrations":
+            assert "Provider approval pending" in page and "Sync Meta Ads fixture" in page
     unknown = send(client, "/?day=2026-12-04&tenant=" + tenant)
     assert "470,000,000" not in unknown and "—" in unknown
     send(client, "/?tenant=" + other_tenant, status=403)
@@ -63,7 +74,20 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     other = login(other_user)
     page = send(other, "/?tenant=" + other_tenant)
     assert "Imported CSV" in page and "470,000,000" not in page
+    assert "321000.25" not in page and "876543" not in page
     send(other, "/?tenant=" + tenant, status=403)
+
+    fixture_form = urlencode({"tenant": tenant, "connection": str(UUID(int=0x1001))}).encode()
+    sync_path = "/provider-fixture/sync"
+    send(login(viewer), sync_path, fixture_form, status=403)
+    send(other, sync_path, fixture_form, status=403)
+    send(client, sync_path, fixture_form, status=403, origin="http://example.invalid")
+    assert "Last successful sync" in send(client, sync_path, fixture_form)
+
+    request = Request(rest + "/v_provider_ads_daily?tenant_id=eq." + tenant,
+                      headers={"Authorization": "Bearer " + other_user})
+    with urlopen(request, timeout=5) as response:
+        assert json.load(response) == []
 
     payload = json.dumps(dict(p_connection_id=other_connection, p_kind="ads", p_rows=[{}])).encode()
     request = Request(rest + "/rpc/import_csv_rows", data=payload, headers={
@@ -78,4 +102,4 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
 
     send(client, "/logout", b"")
     assert "Use an authorized" in send(client, "/")
-    print("PASS: 8 dashboard screens, SQL reconciliation, import preview/commit/replay, signed-role and tenant isolation")
+    print("PASS: 8 dashboard screens, six provider fixture displays, manual sync gates, CSV reconciliation and tenant isolation")

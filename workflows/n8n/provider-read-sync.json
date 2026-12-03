@@ -1,0 +1,63 @@
+{
+  "name": "MarCom OS - scoped provider read sync",
+  "active": false,
+  "nodes": [
+    {
+      "id": "612d4e8d-48e3-4e3b-aaf3-4a6a9f2f0789",
+      "name": "Completed window",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 12,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "8290e5e1-1be5-41f6-9862-c8564326eb8f",
+      "name": "Run scoped read job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [280, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.MARCOM_WORKER_ORIGIN + '/internal/provider-jobs/run' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ connectionId: $env.MARCOM_SYNC_CONNECTION_ID, resource: $env.MARCOM_SYNC_RESOURCE, partitionKey: $env.MARCOM_SYNC_PARTITION_KEY, windowStart: $now.toUTC().minus({ days: 1 }).toISODate(), windowEnd: $now.toUTC().minus({ days: 1 }).toISODate(), idempotencyKey: ['n8n', $env.MARCOM_SYNC_CONNECTION_ID, $env.MARCOM_SYNC_RESOURCE, $env.MARCOM_SYNC_PARTITION_KEY, $now.toUTC().minus({ days: 1 }).toISODate()].join(':') }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 120000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Completed window": {
+      "main": [[{ "node": "Run scoped read job", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": false
+  }
+}

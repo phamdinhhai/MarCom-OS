@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
+from provider_fixtures import fixture_environment, provision, seed
 
 ROOT = Path(__file__).resolve().parents[1]
 DB_IMAGE = "public.ecr.aws/supabase/postgres@sha256:8630950b489ecc70563300180287a98c192a4a48f5ae00b4febdaeea1abe85de"
@@ -75,8 +76,6 @@ insert into public.memberships (tenant_id,user_id,role) values
 insert into public.platform_connections(id,tenant_id,provider,status,csv_is_fixture) values
  ('{CONNECTION}','{TENANT}','csv','active',true),
  ('{OTHER_CONNECTION}','{OTHER_TENANT}','csv','active',false);
-insert into public.platform_connections(tenant_id,provider,status) values
- ('{TENANT}','meta','blocked'), ('{TENANT}','shopee','blocked');
 insert into marcom_private.csv_sales_sources values
  ('{TENANT}','{CONNECTION}','synthetic-pos','store-1'),
  ('{OTHER_TENANT}','{OTHER_CONNECTION}','synthetic-pos','store-1');
@@ -109,7 +108,7 @@ def main():
     web = None
     try:
         docker("network", "create", network)
-        docker("run", "--detach", "--rm", "--name", db, "--network", network,
+        docker("run", "--detach", "--rm", "--name", db, "--network", network, "-p", "127.0.0.1::5432",
                "-e", "POSTGRES_PASSWORD=" + db_password, DB_IMAGE)
         for _ in range(60):
             if docker("exec", db, "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres",
@@ -121,6 +120,9 @@ def main():
         for migration in sorted((ROOT / "supabase" / "migrations").glob("*.sql")):
             psql(db, migration.read_text(encoding="utf-8"))
         seed_workspace(db)
+        worker_password = secrets.token_hex(24)
+        psql(db, provision(TENANT, worker_password))
+        worker_port = docker("port", db, "5432/tcp").stdout.strip().rsplit(":", 1)[-1]
         psql(db, f"create role marcom_local_api login noinherit password '{password}'; grant anon, authenticated to marcom_local_api;")
         docker("run", "--detach", "--rm", "--name", rest, "--network", network, "-p", "127.0.0.1::3000",
                "-e", f"PGRST_DB_URI=postgresql://marcom_local_api:{password}@{db}:5432/postgres",
@@ -128,12 +130,14 @@ def main():
                "-e", "PGRST_JWT_SECRET=" + signing, REST_IMAGE)
         rest_url = "http://" + docker("port", rest, "3000/tcp").stdout.strip()
         wait_http(rest_url + "/")
-        env = dict(os.environ, MARCOM_LOCAL_REST_URL=rest_url, MARCOM_ACCESS_TOKEN=jwt(signing, OPERATOR))
+        env = fixture_environment(TENANT, worker_port, worker_password)
+        env.update(MARCOM_LOCAL_REST_URL=rest_url, MARCOM_ACCESS_TOKEN=jwt(signing, OPERATOR))
         env["MARCOM_FIXTURE_SESSION"] = env["MARCOM_ACCESS_TOKEN"]
         for kind, initial in (("ads", 3), ("sales", 5)):
             assert cli_import(env, kind)["changed_rows"] == initial
             assert cli_import(env, kind)["changed_rows"] == 0
         print("PASS: CSV CLI HTTP commit on disposable Supabase Postgres/PostgREST and zero-change replay", flush=True)
+        seed(env, TENANT, args.test)
         web_port = 0 if args.test else args.port
         web = subprocess.Popen([sys.executable, "-B", str(ROOT / "apps" / "web" / "server.py"), "--port", str(web_port)],
                                env=env, stdout=subprocess.PIPE, text=True)

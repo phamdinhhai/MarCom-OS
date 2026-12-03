@@ -10,13 +10,14 @@ Run from the workspace in PowerShell with Docker, Python 3.10 or later, and Node
 ```powershell
 npm.cmd ci --ignore-scripts
 npm.cmd test
+node --test workflows/n8n/provider-read-sync.test.js
 & ./scripts/test-db.ps1
 python -B scripts/local_dashboard.py --test
 python scripts/csv_import.py ads tests/fixtures/csv/ads.csv --dry-run
 python scripts/csv_import.py sales tests/fixtures/csv/sales.csv --dry-run
 ```
 
-`test-db.ps1` applies five migrations in a disposable Supabase Postgres container and verifies tenant, worker, import and reporting assertions. `local_dashboard.py --test` verifies signed-session reads and CSV commits through disposable PostgREST. The two dry-runs return exit 2 because the synthetic fixtures include bad rows. For the optional Chromium journey, install Playwright Python 1.49.1 and its Chromium browser and add `--browser` to the dashboard test command.
+`test-db.ps1` applies six migrations in disposable Supabase Postgres. Tests cover tenant isolation, worker leases, atomic provider writes, CSV and reporting. `local_dashboard.py --test` runs six provider fixtures through the scoped worker, then verifies the dashboard and CSV commits over PostgREST. CSV dry-runs return exit 2 for deliberately rejected rows. Add `--browser` for Chromium using Playwright Python 1.49.1 and its installed Chromium browser.
 
 ## Launch the local CSV dashboard
 
@@ -27,6 +28,10 @@ python -B scripts/local_dashboard.py
 Open `http://127.0.0.1:4173` and select **Open fixture workspace**. Keep the launcher terminal open. The `--test` mode is different. It exits and removes the database and REST containers after assertions, so it is not the command for an interactive browser session. The launcher loads synthetic Ads and Sales CSV through the same RPC and removes the database and REST containers when the interactive process exits. Use synthetic files in the fixture workspace. The first overview opens the latest comparable fixture day. The date filter includes incomplete reporting days.
 
 For an authorized development Supabase project with migrations and a scoped connection already provisioned, set `SUPABASE_URL` and `SUPABASE_ANON_KEY`, run `python -B apps/web/server.py` and sign in with a short-lived user token. Keep the server on loopback. Project gateway and shared rollout require their own verification.
+
+In the disposable launcher, Integration Center offers manual **Sync … fixture** for the signed operator or admin. It resolves the known fixture job from server configuration and uses the scoped worker. Native provider evidence remains separate from CSV revenue. Use `--port 4174` to start the current fixture build alongside a prior disposable session on 4173.
+
+The [inactive n8n export](../../workflows/n8n/README.md) targets the internal worker envelope. Deployment and runtime validation require an approved private instance. See the [authorization inventory](../evidence/AUTH-01.md) for provider grants, approved assets, token lifecycle and bounded checks.
 
 ## CSV exports in an approved development workspace
 

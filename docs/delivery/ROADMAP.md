@@ -4,6 +4,8 @@ The first implementation session verified the local D1 database tasks and the CS
 
 P0-002 delivered the local D5 CSV path through PostgREST and a tenant-authorized browser dashboard. Fixture-backed Ads and Sales adapters and concurrent worker tests can proceed independently of permissions. Complete bounded provider live reads, private BI and n8n execution when approved environments are available. [Sprint evidence](../evidence/P0-002.md)
 
+P0-003 extends the local dashboard to six fixture providers through an atomic worker and writer. Continue with explicit provider grants, bounded live-read comparison, settlement policy and approved scheduler deployment. Metabase is optional. [P0-003 evidence](../evidence/P0-003.md)
+
 D1–D10 are working days from actual kickoff, not promised dates. Assumes 2–3 engineers, existing infrastructure and authorized credentials. Permission approvals may take longer; no wait on blocked connector. W3–4 are expansion targets. Keep TASKS as authoritative status.
 
 | Day | Stream A — integration | Stream B — data and product | Gate |
@@ -11,7 +13,7 @@ D1–D10 are working days from actual kickoff, not promised dates. Assumes 2–3
 | D1 | SRC-01, AUTH-01; identify live Ads source | BOOT-01, DB-01, SALES-01; choose actual revenue source | Candidate access + schema selected |
 | D2 | ADS-01 spike, fallback per provider | SALES-01 spike; JOB-01, BI-01 bootstrap | One ads and one sales route or CSV fallback |
 | D3–4 | ADS-02 initial read sync | SALES-02 order sync; DATA-01 views; CSV-01 fallback | End-to-end raw → canonical → BI |
-| D5 | Backfill, reconcile Ads | Reconcile revenue, MER, demo | Demo (explicit live vs CSV) |
+| D5 | Backfill, reconcile Ads | Reconcile revenue, MER and dashboard demo | Authorized report with explicit provenance |
 | D6–7 | ADS-03 add other available providers | SALES-03 add second source, order dedup | More coverage if permissions available |
 | D8 | QA-01 retry/refresh/replay | ATTR-01 basic evidence tracking, coverage | Reliable sync and data quality |
 | D9 | SEC-01 tenant and token tests | QA-02 reconciliation, UAT, restore | Release candidate |

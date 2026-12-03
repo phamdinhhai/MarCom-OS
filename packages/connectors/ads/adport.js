@@ -1,3 +1,5 @@
+const { readTransport, readFailure } = require('./read-contract');
+
 const METRICS = ['account_id', 'account_currency', 'date_start', 'date_stop', 'spend', 'impressions', 'clicks',
   'actions', 'action_values'];
 
@@ -79,7 +81,7 @@ async function createAdportMetaReader(scope, accessToken, fetchImpl = fetch) {
           (options.method ?? 'GET') !== 'GET' || ++requests > 10) {
         throw new Error('Meta request outside read scope or request budget');
       }
-      return fetchImpl(input, { ...options, redirect: 'error', signal: AbortSignal.timeout(15_000) });
+      return readTransport(fetchImpl, input, options);
     });
     return new MetaAdsProvider(client);
   }
@@ -93,8 +95,8 @@ async function createAdportMetaReader(scope, accessToken, fetchImpl = fetch) {
   async function read(operation) {
     try {
       return await operation();
-    } catch {
-      throw new Error('Adport Meta read failed');
+    } catch (error) {
+      throw readFailure('Meta', error);
     }
   }
 

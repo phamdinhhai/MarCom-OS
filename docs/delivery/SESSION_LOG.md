@@ -29,3 +29,10 @@ Copy [SESSION_TEMPLATE](../templates/SESSION_TEMPLATE.md) below, append in chron
 ## Local dashboard startup — 2026-12-03
 
 - Started the interactive fixture stack with `python -B scripts/local_dashboard.py --port 4173` after a connection-refused report. Verified HTTP 200, fixture sign-in, and the reconciled Overview on port 4173. Documented the interactive terminal lifecycle. [Runbook](../engineering/RUNBOOK.md)
+
+## P0-003 — 2026-12-03
+
+- Baseline commit `0cdad76` created after regression, ignore-rule and high-signal secret checks. No remote was configured.
+- Added six-provider persistence contract. Meta, Google, TikTok, Shopee, TikTok Shop and KiotViet fixtures run through scoped adapters, a leased worker and an atomic provider writer. Source provenance and unsettled commerce evidence remain separate from CSV revenue. [ADR-0006](../adr/0006-provider-evidence-and-optional-bi.md)
+- The local dashboard now shows native provider Ads and commerce evidence, last successful sync, errors, authorization status and an operator-only fixture sync action. Metabase is optional.
+- `npm.cmd test`, `& ./scripts/test-db.ps1`, `python -B scripts/local_dashboard.py --test --browser`, `node --test workflows/n8n/provider-read-sync.test.js` and `npm.cmd audit --omit=dev` were executed. No live API or production write was attempted. [Evidence](../evidence/P0-003.md)

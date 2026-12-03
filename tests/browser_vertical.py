@@ -19,7 +19,7 @@ def verify(base, operator):
 
         page.get_by_role("link", name="Advertising").click()
         expect(page.get_by_role("heading", name="Advertising performance")).to_be_visible()
-        expect(page.get_by_text("Platform conversions")).to_be_visible()
+        expect(page.get_by_text("Platform conversions").first).to_be_visible()
 
         page.get_by_role("link", name="CSV data import").click()
         page.get_by_label("CSV file").set_input_files({
