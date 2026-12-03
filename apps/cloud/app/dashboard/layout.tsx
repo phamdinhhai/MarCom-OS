@@ -35,7 +35,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       role: tenant.role, organizationRole: tenant.organizationRole,
       projectSwitcher: <ProjectSwitcher projects={tenant.projects} currentProjectId={tenant.organizationId} />,
       planUsage: <SidebarPlanUsage plan={entitlement.plan} usage={usage} /> }} pendingApprovals={pendingApprovals}
-      analyticsUrl={marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, requestHeaders.get('host'))}>
+      analyticsUrl={marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host'))}>
       {children}
       <ProductAnalytics key={`${tenant.userId}:${tenant.organizationId}`} />
     </Shell>
