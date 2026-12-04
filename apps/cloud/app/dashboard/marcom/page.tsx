@@ -2,24 +2,62 @@ import { headers } from 'next/headers';
 import { DashboardLink as Link } from '@/components/dashboard-navigation';
 import { PageHeader } from '@/components/ui';
 import { requireDashboardTenant } from '@/lib/cloud/dashboard';
-import { getMarcomAnalyticsStatus, marcomAnalyticsUrl } from '@/lib/marcom-analytics';
+import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
 
 export const metadata = { title: 'MarCom Analytics' };
 
-export default async function MarcomAnalyticsPage() {
+export default async function MarcomAnalyticsPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const tenant = await requireDashboardTenant();
   const requestHeaders = await headers();
   const origin = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN,
     requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host'));
   const status = await getMarcomAnalyticsStatus(origin);
+  const params = await searchParams ?? {};
+  const today = new Date().toISOString().slice(0, 10);
+  const from = typeof params.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(params.from) ? params.from : today;
+  const to = typeof params.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(params.to) ? params.to : from;
+  const compare = params.compare === '1';
+  const mappedTenantId = marcomTenantIdForOrganization(tenant.organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
+  const report = status.state === 'ready' ? await getMarcomAnalyticsReport(origin, process.env.MARCOM_REPORTING_TOKEN,
+    mappedTenantId, from, to, compare) : null;
+  const money = (value: number | null | undefined) => value == null ? 'Unknown' : new Intl.NumberFormat('vi-VN', { style: 'currency', currency: report?.currency ?? 'VND', maximumFractionDigits: 0 }).format(value);
+  const metric = (key: string) => report?.period.current[key] ?? null;
   return <main className="page">
     <PageHeader title="MarCom Analytics" description="Marketing and revenue reporting for this workspace." showDescription />
+    <section className="card" aria-label="MarCom reporting">
+      <div className="card-head"><h2>Business Overview</h2><span className="card-note">{report?.provenance ?? 'No report loaded'}</span></div>
+      <div className="card-body stack">
+        <form className="performance-toolbar" method="get">
+          <label>From <input className="control-input" type="date" name="from" defaultValue={from} /></label>
+          <label>To <input className="control-input" type="date" name="to" defaultValue={to} /></label>
+          <label><input type="checkbox" name="compare" value="1" defaultChecked={compare} /> Previous period</label>
+          <button className="button small" type="submit">Apply</button>
+        </form>
+        {status.state === 'ready' && !report ? <div className="error-callout" role="alert">Reporting data is unavailable for this server-side workspace mapping.</div> : null}
+        {report ? <>
+          <div className="metrics" aria-label="Business metrics">
+            <div className="metric"><div className="metric-label">Ad spend</div><div className="metric-value">{money(metric('spend'))}</div></div>
+            <div className="metric"><div className="metric-label">Net revenue</div><div className="metric-value">{money(metric('net_revenue'))}</div></div>
+            <div className="metric"><div className="metric-label">MER</div><div className="metric-value">{metric('mer') == null ? 'Unknown' : `${metric('mer')!.toFixed(2)}×`}</div></div>
+            <div className="metric"><div className="metric-label">Contribution profit</div><div className="metric-value">{money(metric('contribution_profit'))}</div></div>
+          </div>
+          <p className="hint">{report.period.from} → {report.period.to} · {report.currency} · {report.timezone} · {report.completeness.complete ? 'Complete period' : 'Partial or unknown inputs'}</p>
+          <div className="dashboard-grid">
+            <section className="card"><div className="card-head"><h3>Revenue and spend trend</h3></div><div className="card-body"><div className="stack">{report.trends.map(point => <div key={point.date} className="connection-top"><span>{point.date}</span><span>{money(point.revenue)} · {money(point.spend)}</span></div>)}</div></div></section>
+            <section className="card"><div className="card-head"><h3>Advertising spend</h3></div><div className="card-body"><div className="stack">{report.spend_breakdown.map(item => <div key={item.channel} className="connection-top"><span>{item.channel}</span><strong>{money(item.value)}</strong></div>)}</div></div></section>
+            <section className="card"><div className="card-head"><h3>Revenue by sales channel</h3></div><div className="card-body"><div className="stack">{report.revenue_breakdown.map(item => <div key={item.channel} className="connection-top"><span>{item.channel}</span><strong>{money(item.value)}</strong></div>)}</div></div></section>
+          </div>
+          {compare && report.period.previous ? <section className="card"><div className="card-head"><h3>Previous period</h3></div><div className="card-body"><p>{report.period.previous_from} → {report.period.previous_to}</p><p>Revenue {money(report.period.previous.net_revenue)} · MER {report.period.previous.mer == null ? 'Unknown' : `${report.period.previous.mer.toFixed(2)}×`} · Contribution {money(report.period.previous.contribution_profit)}</p></div></section> : null}
+        </> : null}
+      </div>
+    </section>
     <section className="card" aria-label="MarCom Analytics connection">
       <div className="card-head"><h2>Analytics bridge</h2><span className={`status ${status.state === 'ready' ? '' : status.state === 'unavailable' ? 'critical' : 'warn'}`}>{status.state.replace('_', ' ')}</span></div>
       <div className="card-body stack">
         <p>{status.detail}</p>
         <dl className="detail-list">
           <dt>Workspace</dt><dd>{tenant.organizationName}</dd>
+          <dt>MarCom tenant mapping</dt><dd>{mappedTenantId ? 'Configured server-side' : 'Not configured'}</dd>
           <dt>Authentication</dt><dd>Separate MarCom session</dd>
           <dt>Credentials</dt><dd>Never sent through this bridge</dd>
           <dt>Data contract</dt><dd>Reporting v1, provenance-aware</dd>

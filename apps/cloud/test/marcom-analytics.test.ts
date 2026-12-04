@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getMarcomAnalyticsStatus, marcomAnalyticsUrl } from '@/lib/marcom-analytics';
+import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
 
 describe('MarCom Analytics navigation', () => {
   it.each(['http://127.0.0.1:4173', 'https://analytics.example.com'])('accepts the configured origin %s', (origin) => {
@@ -39,11 +39,32 @@ describe('MarCom Analytics navigation', () => {
     }
   });
 
+  it('resolves only an explicit server-side organization mapping', () => {
+    expect(marcomTenantIdForOrganization('org-a', JSON.stringify({ 'org-a': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }))).toBe('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    expect(marcomTenantIdForOrganization('org-b', JSON.stringify({ 'org-a': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }))).toBeNull();
+    expect(marcomTenantIdForOrganization('org-a', '{invalid')).toBeNull();
+  });
+
   it('reports unavailable and not-configured states', async () => {
     expect(await getMarcomAnalyticsStatus(null)).toMatchObject({ state: 'not_configured' });
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async () => new Response('offline', { status: 503 })) as typeof fetch;
     try { expect(await getMarcomAnalyticsStatus('http://127.0.0.1:4173')).toMatchObject({ state: 'unavailable' }); }
     finally { globalThis.fetch = originalFetch; }
+  });
+
+  it('requests reports server-side with the mapped tenant and bearer token', async () => {
+    const originalFetch = globalThis.fetch;
+    let request: Request | undefined;
+    globalThis.fetch = (async (input, init) => {
+      request = new Request(input, init);
+      return new Response(JSON.stringify({ currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', provenance: 'CSV fixture', completeness: { ads_rows: 1, report_days: 1, expected_days: 1, complete: true }, period: { from: '2026-12-01', to: '2026-12-01', current: { spend: 100, net_revenue: 470, mer: 4.7, contribution_profit: 80 }, previous: null, previous_from: null, previous_to: null }, trends: [], spend_breakdown: [], revenue_breakdown: [] }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const report = await getMarcomAnalyticsReport('http://127.0.0.1:4173', 'server-token', 'tenant-a', '2026-12-01', '2026-12-01', false);
+      expect(report?.period.current.mer).toBe(4.7);
+      expect(request?.headers.get('authorization')).toBe('Bearer server-token');
+      expect(request?.url).toContain('tenant=tenant-a');
+    } finally { globalThis.fetch = originalFetch; }
   });
 });

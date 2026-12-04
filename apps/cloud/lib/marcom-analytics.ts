@@ -19,6 +19,17 @@ export type MarcomAnalyticsStatus = {
   detail: string;
 };
 
+export function marcomTenantIdForOrganization(organizationId: string, mapping: string | undefined): string | null {
+  if (!mapping) return null;
+  try {
+    const parsed = JSON.parse(mapping) as Record<string, unknown>;
+    const tenant = parsed[organizationId];
+    return typeof tenant === 'string' && /^[0-9a-f-]{36}$/i.test(tenant) ? tenant : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getMarcomAnalyticsStatus(origin: string | null): Promise<MarcomAnalyticsStatus> {
   if (!origin) return { state: 'not_configured', origin: null, detail: 'The analytics origin is not configured.' };
   const controller = new AbortController();
@@ -36,4 +47,29 @@ export async function getMarcomAnalyticsStatus(origin: string | null): Promise<M
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export type MarcomAnalyticsReport = {
+  currency: string;
+  timezone: string;
+  provenance: string;
+  completeness: { ads_rows: number; report_days: number; expected_days: number; complete: boolean };
+  period: {
+    from: string; to: string; current: Record<string, number | null>;
+    previous: Record<string, number | null> | null; previous_from: string | null; previous_to: string | null;
+  };
+  trends: Array<{ date: string; spend: number | null; revenue: number | null }>;
+  spend_breakdown: Array<{ channel: string; value: number | null }>;
+  revenue_breakdown: Array<{ channel: string; value: number | null }>;
+};
+
+export async function getMarcomAnalyticsReport(origin: string | null, token: string | undefined,
+  tenantId: string | null | undefined, from: string, to: string, compare: boolean): Promise<MarcomAnalyticsReport | null> {
+  if (!origin || !token || !tenantId) return null;
+  const query = new URLSearchParams({ tenant: tenantId, from, to, ...(compare ? { compare: '1' } : {}) });
+  const response = await fetch(`${origin}/reporting/summary?${query}`, {
+    cache: 'no-store', headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) return null;
+  return await response.json() as MarcomAnalyticsReport;
 }
