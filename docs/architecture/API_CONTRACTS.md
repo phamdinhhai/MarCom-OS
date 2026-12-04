@@ -47,6 +47,8 @@ interface WriteAdapter {
 
 The response includes `provenance`, `checkedAt`, `rows`, optional `more`, and `health` for a test operation. Provider order rows label `reportedOrderValue` and `paymentRecordedAt`. `paidRevenue`, `netSales` and `settledRevenue` remain unknown when source evidence is incomplete.
 
+The Commerce reporting view additionally exposes the normalized `items` evidence array for provider order detail. Item identifiers and quantities remain source evidence and do not promote an order into paid or settled revenue.
+
 `POST /rest/v1/rpc/set_integration_connection` is an authenticated, exact-tenant admin operation. Connect requires a pending connection, non-empty server-side `auth_ref`, a live asset and an unexpired connection. Disconnect is a local revoke and fences future worker leases. The RPC never receives raw credentials.
 Use runtime validation (e.g. existing Zod/schema library) for provider payloads and canonical mapping. Credentials resolved from server vault via connection context, never passed in arbitrary MCP tool arguments. Separate adapters for Ads, Commerce, CRM, Tracking; optional capabilities instead of pretending everything supports CRUD.
 

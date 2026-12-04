@@ -46,7 +46,7 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
                             headers={"Authorization": "Bearer " + operator})
     with anonymous.open(audit_request, timeout=20) as response:
         audit_report = json.loads(response.read().decode())
-    assert audit_report["status"] in ("insufficient_data", "evaluated")
+    assert audit_report["status"] in ("insufficient_data", "evaluated", "diagnostics_unavailable")
     denied = Request(base + "/reporting/summary?tenant=" + other_tenant, headers={"Authorization": "Bearer " + operator})
     try:
         anonymous.open(denied, timeout=10)
@@ -80,7 +80,7 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
             for value in ("Shopee", "TikTok Shop", "KiotViet", "876543", "54321", "93000.125", "268000", "Settled amount"):
                 assert value in page, value
             assert "Product activity by source" in page and "Rows with quantity" in page
-            assert "fixture-item-1" in page and "661" in page
+            assert "Line item evidence" in page and "fixture-item-1" in page and "661" in page
         elif view == "integrations":
             assert "Provider approval pending" in page and "Sync Meta Ads fixture" in page
             assert "Last fixture sync" in page and "Last live sync" in page

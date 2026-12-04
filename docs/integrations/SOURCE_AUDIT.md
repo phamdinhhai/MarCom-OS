@@ -53,6 +53,10 @@ Short hashes above identify the audited public source trees. Re-resolve to full 
 
 ## Timebox
 Half-day per P0 candidate; prioritize usable paths. If blocked by review/credentials record BLOCKED and continue independent tasks; if build/quality fails choose fallback. Keep actual evidence separate from hypotheses. Re-audit on upstream update.
+
+## P0-007 Commerce product adoption
+
+The existing Shopee SDK `2.15.0`, TikTok Shop SDK `0.1.1` and KiotViet SDK `0.5.0` adapters remain the adopted source readers. The product reuses their normalized order/refund/item contracts and the existing provider writer. A thin reporting projection adds persisted `items` to `v_provider_commerce_detail` for browser order detail. No upstream source was copied, no new dependency was added, and no settlement value was inferred. Fixture evidence is recorded in [P0-007](../evidence/P0-007.md).
 ## P0-005 adoption
 
 | Module and pin | Adopted interface | Product integration and verification |

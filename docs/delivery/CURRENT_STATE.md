@@ -26,4 +26,13 @@ Last updated 2026-12-04, session P0-006 / North Star. [Task board](TASKS.md) · 
 
 VND and Asia/Ho_Chi_Minh remain provisional defaults. [Decision](../adr/0006-provider-evidence-and-optional-bi.md) · [Evidence](../evidence/P0-003.md)
 
+## 2026-12-04 P0-007 checkpoint
+
+- Commerce fixture workflow is browser-verified for provider orders, line-item evidence, returns/refunds, product activity, source provenance and unknown settled values. The new migration only adds `items` to the existing RLS-protected detail view.
+- `docs/OWNER_ACTIONS.md` consolidates owner configuration and bounded live-read actions for all six core providers without secrets.
+- Tests passed: `npm.cmd test` (11), n8n contract tests (3), and `python -u -B scripts/local_dashboard.py --test --browser` including PostgREST, worker, Chromium, role and tenant isolation.
+- G09 and live portions of G04 remain blocked or partial because no authorized provider assets, scopes or vault references are available. Release remains NO-GO.
+
+Next executable action: implement the minimum source-scoped attribution event contract from ATTR-01A, then run its duplicate/unmatched evidence tests. If owner credentials arrive, run the bounded Meta and Shopee live-read workflow from `docs/OWNER_ACTIONS.md` immediately.
+
 Direct provider reads and historical sync use separate entry points. Provider order value, payment timestamp, net sales and settled revenue are presented separately. [Decision](../adr/0007-direct-provider-operations.md) · [Evidence](../evidence/P0-004.md)

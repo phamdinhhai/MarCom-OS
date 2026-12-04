@@ -64,6 +64,7 @@
 | QA-02A | P0 | Rehearse disposable backup and restore (G16) | DB-01, DEMO-01A | Restored CSV metrics reconcile and cross-tenant access remains denied | DONE |
 | UI-01E | P0 | Export Overview and Profitability period summaries (G10) | UI-01C | CSV matches reported period, preserves unknown and origin, passes tenant denial and Chromium download | DONE |
 | UI-01F | P0 | Native Analytics workspace status in Adport shell (G03/G04) | FORK-03 | Server-side reporting health contract, workspace label, separate auth and unavailable state | REVIEW |
+| UI-01G | P0 | Complete Commerce provider evidence detail in product page | UI-01C,DATA-02 | Browser and HTTP fixture workflow shows orders, line items, returns, products, provenance and unsettled values | DONE |
 
 ## Task update protocol
 Add entry below for every attempted task: date/session ID, task ID, owner, status transition, files changed, evidence (commands and sanitized outcome), blockers and next action. Mark BLOCKED_PERMISSION in capability ledger when appropriate; a blocked live read is not DONE. Use [task template](../templates/TASK_TEMPLATE.md) for detailed implementation notes. No fabricated checkmarks.
@@ -121,4 +122,5 @@ Add entry below for every attempted task: date/session ID, task ID, owner, statu
 - AI-01B is REVIEW pending browser evidence. Native `/dashboard/marcom` exposes Marketing Audit using the existing Claude Ads runner through `/reporting/audit`, with insufficient-data and recommendation states preserved. No live audit is claimed. [P0-006 evidence](../evidence/P0-006.md)
 - QA-02A is DONE for the disposable backup/restore slice. Postgres retained CSV reporting and tenant isolation after restoring the synthetic database. QA-02 and G16 retain their release and UAT requirements. [Evidence](../evidence/P0-006.md)
 - `UI-01E` is DONE for local acceptance. Added scoped Overview/Profitability Summary CSV export with previous-period rows and unknown preservation. HTTP, viewer, cross-tenant and Chromium download assertions passed. [P0-006 evidence](../evidence/P0-006.md)
+- `UI-01G` is DONE for local acceptance. The Commerce page exposes provider line-item evidence through a backward-compatible reporting view projection. Chromium and HTTP fixture checks cover Shopee `order-001`, TikTok Shop and KiotViet order evidence, returns, product activity, source provenance and unknown settled amount. [P0-007 evidence](../evidence/P0-007.md)
 - G01 and G14 passed local acceptance. AI-01A now labels unsupported platforms explicitly. The pinned Claude Ads scorer produced a deterministic result on its healthy Meta fixture. [Goal archive](../north-star/GOAL_ARCHIVE.md)

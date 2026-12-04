@@ -36,3 +36,4 @@ Status: NOT_IMPLEMENTED, IMPLEMENTED, FIXTURE_VERIFIED, BLOCKED_PERMISSION, LIVE
 - [Google Ads API](https://developers.google.com/google-ads/api/docs/start)
 - [TikTok Business API](https://business-api.tiktok.com/portal/docs) and [TikTok Shop Partner Center](https://partner.tiktokshop.com/)
 - [Shopee Open Platform](https://open.shopee.com/), [Lazada Open Platform](https://open.lazada.com/)
+P0-007 Commerce UI evidence: provider order line items, returns/refunds and product activity are fixture-verified for Shopee, TikTok Shop and KiotViet through the existing scoped persistence views. This does not change provider authorization state. No provider is `LIVE_READ_VERIFIED`.

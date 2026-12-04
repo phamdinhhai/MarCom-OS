@@ -16,6 +16,8 @@ P0-004 adds scoped direct reads and a pilot profile contract to Integration Cent
 
 P0-005 adds Overview charts, campaign and commerce exploration, P&L coverage, connection cards and optional offline diagnostics. First live pilot remains a bounded Meta Ads and Shopee read after approved profiles are provisioned. [P0-005 evidence](../evidence/P0-005.md)
 
+P0-007 completes the runnable Commerce fixture slice. The existing page now exposes provider order line-item evidence, returns and product activity for Shopee, TikTok Shop and KiotViet, while preserving unsettled values as unknown. Owner setup and live-read prerequisites are consolidated in [OWNER_ACTIONS](../OWNER_ACTIONS.md). [P0-007 evidence](../evidence/P0-007.md)
+
 D1–D10 are working days from actual kickoff, not promised dates. Assumes 2–3 engineers, existing infrastructure and authorized credentials. Permission approvals may take longer; no wait on blocked connector. W3–4 are expansion targets. Keep TASKS as authoritative status.
 
 | Day | Stream A — integration | Stream B — data and product | Gate |

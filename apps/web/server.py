@@ -54,7 +54,11 @@ class AccessDenied(Exception):
 
 def field(row, key):
     value = row.get(key)
-    return "—" if value is None else str(value)
+    if value is None:
+        return "—"
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+    return str(value)
 
 
 def query(token, table, columns, **filters):
@@ -633,14 +637,15 @@ def dashboard_page(token, tenant, view, selected_date, from_date=None, compare=F
         native_scope = ({"provider": "eq." + provider} if provider else {}) | ({"asset_id": "eq." + store} if store else {})
         evidence_scope = native_scope | {"or": f'(external_id.ilike."*{search}*",external_order_id.ilike."*{search}*")'} if search else native_scope
         columns = ("report_date,provider,asset_id,source_type,external_id,external_order_id,source_status,currency,"
-                   "source_total,paid_at,settled_total,item_rows")
+                   "source_total,paid_at,settled_total,item_rows,items")
         orders = query(token, "v_provider_commerce_detail", columns, tenant_id=scope, kind="eq.order",
                        order="report_date.desc,provider,asset_id,external_id,connection_id", limit=26,
                        offset=(page_number - 1) * 25, **evidence_scope, **period_filter("report_date", start, day))
         for order in orders:
             order["paid_at"] = local_time(order["paid_at"], org["reporting_timezone"])
         body += '<h2 class="section-heading">Provider orders</h2>' + provider_table(
-            orders[:25], evidence_fields, detail_columns=(("item_rows", "Line items"), ("external_id", "Source order reference")))
+            orders[:25], evidence_fields, detail_columns=(("item_rows", "Line items"), ("items", "Line item evidence"),
+                                                          ("external_id", "Source order reference")))
         body += pager(shared | {key: value for key, _, value in filter_fields}, page_number, len(rows) > 25 or len(orders) > 25)
         returns = query(token, "v_provider_commerce_detail", columns, tenant_id=scope, kind="eq.refund",
                         order="report_date.desc,provider,asset_id,external_id,connection_id", limit=100, **evidence_scope,

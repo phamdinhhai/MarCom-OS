@@ -13,6 +13,7 @@ Workspace đã có migration Supabase, công cụ import CSV và kiểm thử b�
 | Chọn và tái sử dụng repo | [REPOSITORY_REGISTER](integrations/REPOSITORY_REGISTER.md), [SOURCE_AUDIT](integrations/SOURCE_AUDIT.md), [CAPABILITY_MATRIX](integrations/CAPABILITY_MATRIX.md), [CONNECTOR_PLAYBOOK](integrations/CONNECTOR_PLAYBOOK.md) |
 | Triển khai theo thứ tự | [ROADMAP](delivery/ROADMAP.md), [TASKS](delivery/TASKS.md), [CURRENT_STATE](delivery/CURRENT_STATE.md) |
 | Bảo mật và test | [SECURITY](engineering/SECURITY.md), [TEST_PLAN](engineering/TEST_PLAN.md), [RUNBOOK](engineering/RUNBOOK.md), [CONTRIBUTING](engineering/CONTRIBUTING.md) |
+| Cấu hình kết nối pilot | [OWNER_ACTIONS](OWNER_ACTIONS.md) |
 | Handoff và quyết định | [SESSION_LOG](delivery/SESSION_LOG.md), [RISKS](delivery/RISKS.md), [ADR index](adr/README.md), [templates](templates/README.md) |
 
 ## Thứ tự ưu tiên tài liệu
