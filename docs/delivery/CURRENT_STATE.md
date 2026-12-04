@@ -30,7 +30,7 @@ VND and Asia/Ho_Chi_Minh remain provisional defaults. [Decision](../adr/0006-pro
 
 - Commerce fixture workflow is browser-verified for provider orders, line-item evidence, returns/refunds, product activity, source provenance and unknown settled values. The new migration only adds `items` to the existing RLS-protected detail view.
 - `docs/OWNER_ACTIONS.md` consolidates owner configuration and bounded live-read actions for all six core providers without secrets.
-- Tests passed: `npm.cmd test` (11), n8n contract tests (3), and `python -u -B scripts/local_dashboard.py --test --browser` including PostgREST, worker, Chromium, role and tenant isolation.
+- Tests passed: `npm.cmd test` (14, including attribution contracts), n8n contract tests (3), and `python -u -B scripts/local_dashboard.py --test --browser` including PostgREST, worker, Chromium, role and tenant isolation.
 - G09 and live portions of G04 remain blocked or partial because no authorized provider assets, scopes or vault references are available. Release remains NO-GO.
 
 Next executable action: connect the validated attribution contract to an approved CRM/n8n event source when owner authorization is available, or run the bounded Meta and Shopee live-read workflow from `docs/OWNER_ACTIONS.md` immediately when provider credentials arrive.
