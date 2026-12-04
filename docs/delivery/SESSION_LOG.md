@@ -69,4 +69,4 @@ Copy [SESSION_TEMPLATE](../templates/SESSION_TEMPLATE.md) below, append in chron
 ## North Star G03/G04 — 2026-12-04
 
 - Adport fork `b03672dd` added native `/dashboard/marcom`. It checks the public MarCom `reporting-v1` health contract from the Adport server, renders workspace and separate-session facts, and exposes explicit not-configured/unavailable/ready states. Chromium passed the ready path with no browser credential forwarding. Direct tenant/asset reporting remains pending.
-- Extended the native route to server-side reporting reads through `/reporting/summary`. A fixture tenant mapping displayed KPI, comparison, trend, advertising breakdown, revenue breakdown and provenance in Chromium. No browser token or cookie was forwarded. Live organization mapping remains owner-controlled.
+- Extended the native route to server-side reporting reads through `/reporting/summary`. Fork `582acb39` and root `76b787c` delivered the slice. A fixture tenant mapping displayed KPI, comparison, trend, advertising breakdown, revenue breakdown and provenance in Chromium. No browser token or cookie was forwarded. Live organization mapping remains owner-controlled.
