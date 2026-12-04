@@ -33,6 +33,8 @@ VND and Asia/Ho_Chi_Minh remain provisional defaults. [Decision](../adr/0006-pro
 - Tests passed: `npm.cmd test` (11), n8n contract tests (3), and `python -u -B scripts/local_dashboard.py --test --browser` including PostgREST, worker, Chromium, role and tenant isolation.
 - G09 and live portions of G04 remain blocked or partial because no authorized provider assets, scopes or vault references are available. Release remains NO-GO.
 
-Next executable action: implement the minimum source-scoped attribution event contract from ATTR-01A, then run its duplicate/unmatched evidence tests. If owner credentials arrive, run the bounded Meta and Shopee live-read workflow from `docs/OWNER_ACTIONS.md` immediately.
+Next executable action: connect the validated attribution contract to an approved CRM/n8n event source when owner authorization is available, or run the bounded Meta and Shopee live-read workflow from `docs/OWNER_ACTIONS.md` immediately when provider credentials arrive.
+
+Attribution contract slice completed in P0-008. Event validation, replay deduplication, exact source-order matching and unattributed revenue are covered by 14 passing Node tests. The contract is not an active CRM/n8n ingestion route and does not satisfy the live G13 gate.
 
 Direct provider reads and historical sync use separate entry points. Provider order value, payment timestamp, net sales and settled revenue are presented separately. [Decision](../adr/0007-direct-provider-operations.md) · [Evidence](../evidence/P0-004.md)
