@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { marcomAnalyticsUrl } from '@/lib/marcom-analytics';
+import { getMarcomAnalyticsStatus, marcomAnalyticsUrl } from '@/lib/marcom-analytics';
 
 describe('MarCom Analytics navigation', () => {
   it.each(['http://127.0.0.1:4173', 'https://analytics.example.com'])('accepts the configured origin %s', (origin) => {
@@ -21,5 +21,29 @@ describe('MarCom Analytics navigation', () => {
   it('omits the link when host-only sessions would share a hostname', () => {
     expect(marcomAnalyticsUrl('http://127.0.0.1:4173', '127.0.0.1:3100')).toBeNull();
     expect(marcomAnalyticsUrl('https://analytics.example.com', null)).toBeNull();
+  });
+
+  it('accepts the reporting health contract without forwarding credentials', async () => {
+    const originalFetch = globalThis.fetch;
+    let request: Request | undefined;
+    globalThis.fetch = (async (input, init) => {
+      request = new Request(input, init);
+      return new Response(JSON.stringify({ service: 'marcom-analytics', status: 'ok', contract: 'reporting-v1' }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      expect(await getMarcomAnalyticsStatus('http://127.0.0.1:4173')).toMatchObject({ state: 'ready' });
+      expect(request?.url).toBe('http://127.0.0.1:4173/healthz');
+      expect(request?.headers.get('authorization')).toBeNull();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('reports unavailable and not-configured states', async () => {
+    expect(await getMarcomAnalyticsStatus(null)).toMatchObject({ state: 'not_configured' });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response('offline', { status: 503 })) as typeof fetch;
+    try { expect(await getMarcomAnalyticsStatus('http://127.0.0.1:4173')).toMatchObject({ state: 'unavailable' }); }
+    finally { globalThis.fetch = originalFetch; }
   });
 });
