@@ -1,6 +1,6 @@
 # Data model — MVP logical contract
 
-Seven Supabase migrations implement CSV ingestion, scoped provider writing, connection actions and reporting. New organizations use provisional VND and Asia/Ho_Chi_Minh defaults. Source identifiers are text, monetary values are numeric, and tenancy is enforced through composite foreign keys and read policies.
+Eight Supabase migrations implement CSV ingestion, scoped provider writing, connection actions, reporting and provider line-item detail. New organizations use provisional VND and Asia/Ho_Chi_Minh defaults. Source identifiers are text, monetary values are numeric, and tenancy is enforced through composite foreign keys and read policies.
 
 ## Provider persistence
 
@@ -53,4 +53,4 @@ Seven Supabase migrations implement CSV ingestion, scoped provider writing, conn
 Preserve raw identifiers as strings, avoid JS unsafe integer conversion; no implicit exchange rates; derive local day using explicit reporting timezone; never rewrite historical source date without versioned mapping. Distinguish null (unknown), zero, and not applicable. Store metric definitions and breakdown/attribution contexts. On schema change, add migration + backward-compatible mapping, replay test and ADR if semantic changes.
 ## P0-004 additions
 
-`v_integration_assets` exposes the provisioned connection, account/shop, currency, timezone and provenance to an active tenant. A live asset may remain pending until a trusted bounded read records `live_read_verified_at`. `v_provider_product_activity` summarizes item/model IDs and quantities from provider order evidence by date and source. `v_provider_commerce_detail` adds payment timestamp to the source-evidence view. It does not promote reported order values into canonical sales.
+`v_integration_assets` exposes the provisioned connection, account/shop, currency, timezone and provenance to an active tenant. A live asset may remain pending until a trusted bounded read records `live_read_verified_at`. `v_provider_product_activity` summarizes item/model IDs and quantities from provider order evidence by date and source. `v_provider_commerce_detail` adds payment timestamp and the normalized `items` evidence array to the source-evidence view. It does not promote reported order values into canonical sales.
