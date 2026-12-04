@@ -124,6 +124,16 @@ def json_script(value):
     return json.dumps(value, ensure_ascii=True, separators=(",", ":")).replace("</", "<\\/")
 
 
+def json_safe(value):
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, dict):
+        return {key: json_safe(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [json_safe(item) for item in value]
+    return value
+
+
 def chart_rows(token, scope, currency, start, end):
     rows = query(token, "v_marketing_overview",
                  "report_date,spend,net_revenue,source_type", tenant_id=scope,
@@ -156,6 +166,53 @@ def breakdown_rows(token, scope, currency, start, end):
         else:
             item["net"] += Decimal(row["net_revenue"])
     return [{"channel": row["channel"], "value": float(row["net"]) if row["known"] else None} for row in revenue.values()]
+
+
+def reporting_summary(token, tenant, start, end, compare):
+    org, _ = context(token, tenant)
+    currency = org["base_currency"]
+    period_end = date.fromisoformat(end)
+    days = (period_end - date.fromisoformat(start)).days + 1
+    if not 1 <= days <= 31:
+        raise ValueError("Invalid reporting range")
+    scope = "eq." + org["id"]
+    columns = ("spend,gross_sales,net_revenue,mer,contribution_profit,paid_orders,orders_with_known_refunds,"
+               "orders_with_known_costs,ads_rows_unaligned,oldest_ads_ingested_at,oldest_sales_ingested_at")
+    rows = query(token, "v_marketing_overview", columns, tenant_id=scope, currency="eq." + currency,
+                 **period_filter("report_date", start, end))
+    current = period_totals(rows, days)
+    previous = None
+    previous_start = previous_end = None
+    if compare:
+        previous_start = (period_end - timedelta(days=2 * days - 1)).isoformat()
+        previous_end = (period_end - timedelta(days=days)).isoformat()
+        previous_rows = query(token, "v_marketing_overview", columns, tenant_id=scope, currency="eq." + currency,
+                              **period_filter("report_date", previous_start, previous_end))
+        previous = period_totals(previous_rows, days)
+    ads = query(token, "v_provider_ads_summary", "provider,source_type,spend", tenant_id=scope,
+                currency="eq." + currency, source_timezone="eq." + org["reporting_timezone"],
+                **period_filter("report_date", start, end)) or []
+    spend = {}
+    for row in ads:
+        key = (PROVIDER_NAMES.get(row["provider"], row["provider"]), SOURCE_LABELS.get(row["source_type"], row["source_type"]))
+        spend[key] = spend.get(key, Decimal("0")) + Decimal(str(row["spend"])) if row["spend"] is not None else None
+    spend_breakdown = [{"channel": f"{key[0]} · {key[1]}", "value": float(value) if value is not None else None}
+                       for key, value in spend.items()]
+    connection_rows = connections(token, scope)
+    csv_connections = [row for row in connection_rows if row["provider"] == "csv"]
+    provenance = ("CSV fixture" if any(row["csv_is_fixture"] for row in csv_connections)
+                  else "Imported CSV" if csv_connections else "Provider evidence")
+    return {
+        "currency": currency, "timezone": org["reporting_timezone"],
+        "period": {"from": start, "to": end, "current": current,
+                    "previous": previous, "previous_from": previous_start, "previous_to": previous_end},
+        "trends": chart_rows(token, scope, currency, start, end),
+        "spend_breakdown": spend_breakdown,
+        "revenue_breakdown": breakdown_rows(token, scope, currency, start, end),
+        "provenance": provenance,
+        "completeness": {"ads_rows": len(ads), "report_days": len(rows), "expected_days": days,
+                          "complete": len(rows) == days and all(row.get("net_revenue") is not None for row in rows)},
+    }
 
 
 def overview_charts(token, scope, currency, start, end, reporting_zone):
@@ -748,6 +805,21 @@ class Dashboard(BaseHTTPRequestHandler):
         path = urlsplit(self.path)
         if path.path == "/healthz":
             return self.json(200, {"service": "marcom-analytics", "status": "ok", "contract": "reporting-v1"})
+        if path.path == "/reporting/summary":
+            expected_token = os.environ.get("MARCOM_REPORTING_TOKEN")
+            read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
+            expected_tenant = os.environ.get("MARCOM_REPORTING_TENANT")
+            supplied = self.headers.get("Authorization", "")
+            params = parse_qs(path.query)
+            if not expected_token or supplied != "Bearer " + expected_token or params.get("tenant", [""])[0] != expected_tenant:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            try:
+                start = date.fromisoformat(params.get("from", [DAY])[0]).isoformat()
+                end = date.fromisoformat(params.get("to", [start])[0]).isoformat()
+                result = reporting_summary(read_token, expected_tenant, start, end, params.get("compare", [""])[0] == "1")
+                return self.json(200, json_safe(result))
+            except (ValueError, AccessDenied, HTTPError):
+                return self.json(400, {"error": "Invalid reporting request"})
         if path.path in ASSETS:
             file, mime = ASSETS[path.path]
             return self.send(200, file.read_bytes(), mime) if file.is_file() else self.send(404, "Asset unavailable")

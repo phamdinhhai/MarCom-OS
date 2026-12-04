@@ -117,7 +117,8 @@ def main():
         parser.error("--browser requires --test")
     suffix = secrets.token_hex(6)
     db, rest, network = (f"marcom-{resource}-{suffix}" for resource in ("db", "rest", "net"))
-    password, db_password, signing = (secrets.token_hex(24) for _ in range(3))
+    password, db_password = (secrets.token_hex(24) for _ in range(2))
+    signing = os.environ.get("MARCOM_FIXTURE_JWT_SECRET") or secrets.token_hex(24)
     web = None
     try:
         docker("network", "create", network)
@@ -145,6 +146,9 @@ def main():
         wait_http(rest_url + "/")
         env = fixture_environment(TENANT, worker_port, worker_password)
         env.update(MARCOM_LOCAL_REST_URL=rest_url, MARCOM_ACCESS_TOKEN=jwt(signing, OPERATOR))
+        env.update(MARCOM_REPORTING_TOKEN=os.environ.get("MARCOM_REPORTING_TOKEN", env["MARCOM_ACCESS_TOKEN"]),
+                   MARCOM_REPORTING_READ_TOKEN=os.environ.get("MARCOM_REPORTING_READ_TOKEN", env["MARCOM_ACCESS_TOKEN"]),
+                   MARCOM_REPORTING_TENANT=os.environ.get("MARCOM_REPORTING_TENANT", TENANT))
         env.pop("MARCOM_PILOT_WORKER_DB", None)
         env["MARCOM_PILOT_PROFILES"] = json.dumps([dict(
             tenant_id=OTHER_TENANT, connection_id=PENDING_META, asset_id="999", provider="meta",

@@ -34,6 +34,20 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     anonymous = build_opener()
     health = send(anonymous, "/healthz")
     assert json.loads(health) == {"service": "marcom-analytics", "status": "ok", "contract": "reporting-v1"}
+    reporting_request = Request(base + "/reporting/summary?tenant=" + tenant + "&from=2026-12-01&to=2026-12-01&compare=1",
+                                headers={"Authorization": "Bearer " + operator})
+    with anonymous.open(reporting_request, timeout=10) as response:
+        report = json.loads(response.read().decode())
+    assert report["period"]["current"]["net_revenue"] == 470000000
+    assert report["period"]["current"]["mer"] == 4.7
+    assert report["period"]["previous"] is not None
+    assert report["provenance"] == "CSV fixture"
+    denied = Request(base + "/reporting/summary?tenant=" + other_tenant, headers={"Authorization": "Bearer " + operator})
+    try:
+        anonymous.open(denied, timeout=10)
+        raise AssertionError("reporting scope crossed tenant")
+    except HTTPError as exc:
+        assert exc.code == 403
     assert "Use an authorized" in send(anonymous, "/")
     assert "470,000,000" not in send(anonymous, "/?tenant=" + tenant)
     client = login(operator)
