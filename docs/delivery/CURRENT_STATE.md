@@ -12,7 +12,7 @@ Last updated 2026-12-04, session P0-006 / North Star. [Task board](TASKS.md) · 
 | Scheduler | Scoped Node runner exercises claim, idempotent writes and checkpoint. Inactive n8n export prepared. Runtime scheduling and production endpoint await approval. |
 | Product dashboard | Bootstrap and Chart.js Overview, scoped campaign explorer, filtered commerce orders/returns, P&L cost coverage and provider cards. Overview and Profitability export the scoped period Summary CSV. Meta campaign/day direct metrics verified locally. Metabase is optional. |
 | Fork-first candidates | Adport Cloud `v0.19.1` boots and supports local authenticated navigation at `http://127.0.0.1:3000` in isolated ForkLab. Nalarin clean Docker migration fails before frontend startup. VentaSync Community sign-in serves at `http://127.0.0.1:4182`. |
-| Bridge | Isolated Adport branch `490cd94a` adds a server-configured link to MarCom Analytics. Browser verified anonymous hiding, authenticated link, separate MarCom sign-in and no cookie sharing. Asset mapping and API bridge remain open. |
+| Bridge | Adport fork `b03672dd` adds native `/dashboard/marcom` workspace status. It checks MarCom `reporting-v1` server-side, shows availability and workspace mapping, then opens separate sign-in. Asset mapping and direct reporting API remain open. |
 | Marketing audit | Optional pinned Claude Ads offline diagnostics ran on a scoped account snapshot. Missing evidence leaves score and wasted spend unknown. CRM/n8n reference contract prepared. |
 | Release | NO-GO. G02 remains REVIEW with full-suite findings, private runtime verification and parts of T18 open. Live provider access, settlement, approved operations and owner UAT remain open. |
 

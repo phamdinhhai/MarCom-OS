@@ -32,6 +32,8 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
         return client
 
     anonymous = build_opener()
+    health = send(anonymous, "/healthz")
+    assert json.loads(health) == {"service": "marcom-analytics", "status": "ok", "contract": "reporting-v1"}
     assert "Use an authorized" in send(anonymous, "/")
     assert "470,000,000" not in send(anonymous, "/?tenant=" + tenant)
     client = login(operator)

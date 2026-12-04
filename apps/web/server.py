@@ -746,6 +746,8 @@ class Dashboard(BaseHTTPRequestHandler):
         if not self.valid_host():
             return self.send(403, "Invalid host")
         path = urlsplit(self.path)
+        if path.path == "/healthz":
+            return self.json(200, {"service": "marcom-analytics", "status": "ok", "contract": "reporting-v1"})
         if path.path in ASSETS:
             file, mime = ASSETS[path.path]
             return self.send(200, file.read_bytes(), mime) if file.is_file() else self.send(404, "Asset unavailable")
