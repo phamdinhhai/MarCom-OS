@@ -4,7 +4,7 @@ Last updated 2026-12-04, session P0-006 / North Star. [Task board](TASKS.md) · 
 
 | Area | State |
 |---|---|
-| Workspace | Local implementation checkpoint `1d7bef0` on `main`, preserving P0-004/P0-005 history. |
+| Workspace | Local implementation checkpoint `22368aa` on `main`, preserving P0-004/P0-005 history. |
 | Database | Seven Supabase migrations. Scoped provider assets, local activation/revoke, atomic writer, provenance-aware reports, worker fences and disposable `pg_dump`/`pg_restore` rehearsal tested on Postgres 17.12. |
 | CSV fallback | HTTP preview/commit/replay through PostgREST. The original CSV report still reconciles 100m spend, 470m net revenue, 4.70× MER and 80m contribution. |
 | Ads | Meta, Google Ads and TikTok Ads complete disposable fixture reads and durable persistence. Account and campaign discovery and daily Ads metrics display by origin. |
