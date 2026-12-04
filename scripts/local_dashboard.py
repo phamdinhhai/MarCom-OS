@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from uuid import UUID
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 from provider_fixtures import fixture_environment, provision, seed
@@ -148,7 +149,9 @@ def main():
         env.update(MARCOM_LOCAL_REST_URL=rest_url, MARCOM_ACCESS_TOKEN=jwt(signing, OPERATOR))
         env.update(MARCOM_REPORTING_TOKEN=os.environ.get("MARCOM_REPORTING_TOKEN", env["MARCOM_ACCESS_TOKEN"]),
                    MARCOM_REPORTING_READ_TOKEN=os.environ.get("MARCOM_REPORTING_READ_TOKEN", env["MARCOM_ACCESS_TOKEN"]),
-                   MARCOM_REPORTING_TENANT=os.environ.get("MARCOM_REPORTING_TENANT", TENANT))
+                   MARCOM_REPORTING_TENANT=os.environ.get("MARCOM_REPORTING_TENANT", TENANT),
+                   MARCOM_AUDIT_CONNECTION_ID=os.environ.get("MARCOM_AUDIT_CONNECTION_ID", str(UUID(int=0x1001))),
+                   MARCOM_AUDIT_ACCOUNT_ID=os.environ.get("MARCOM_AUDIT_ACCOUNT_ID", "123"))
         env.pop("MARCOM_PILOT_WORKER_DB", None)
         env["MARCOM_PILOT_PROFILES"] = json.dumps([dict(
             tenant_id=OTHER_TENANT, connection_id=PENDING_META, asset_id="999", provider="meta",

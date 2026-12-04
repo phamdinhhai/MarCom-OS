@@ -215,6 +215,22 @@ def reporting_summary(token, tenant, start, end, compare):
     }
 
 
+def audit_result(token, tenant, connection_id, account, day):
+    snapshot = audit_snapshot(token, "eq." + tenant, connection_id, account, day, day)
+    runner_root = os.environ.get("MARCOM_CLAUDE_ADS_ROOT")
+    runner = os.environ.get("MARCOM_CLAUDE_ADS_PYTHON") if runner_root else None
+    child_env = {key: value for key, value in os.environ.items()
+                 if key.upper() in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR")}
+    if runner:
+        child_env["MARCOM_CLAUDE_ADS_ROOT"] = runner_root
+    result = subprocess.run([runner or sys.executable, "-I", "-B", str(ROOT / "scripts" / "marketing_audit.py")],
+                            input=json.dumps(snapshot), text=True, encoding="utf-8", env=child_env,
+                            capture_output=True, timeout=20)
+    if result.returncode:
+        raise RuntimeError("Marketing audit failed")
+    return json.loads(result.stdout)
+
+
 def overview_charts(token, scope, currency, start, end, reporting_zone):
     rows = query_batch(token, "v_provider_ads_summary", "provider,source_type,source_timezone,spend",
                        "report_date,provider,source_type,source_timezone", tenant_id=scope,
@@ -820,6 +836,23 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(200, json_safe(result))
             except (ValueError, AccessDenied, HTTPError):
                 return self.json(400, {"error": "Invalid reporting request"})
+        if path.path == "/reporting/audit":
+            expected_token = os.environ.get("MARCOM_REPORTING_TOKEN")
+            read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
+            expected_tenant = os.environ.get("MARCOM_REPORTING_TENANT")
+            supplied = self.headers.get("Authorization", "")
+            params = parse_qs(path.query)
+            if not expected_token or supplied != "Bearer " + expected_token or params.get("tenant", [""])[0] != expected_tenant:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            try:
+                connection_id = str(UUID(params["connection"][0]))
+                account = params["account"][0]
+                day = date.fromisoformat(params.get("day", [DAY])[0]).isoformat()
+                return self.json(200, json_safe(audit_result(read_token, expected_tenant, connection_id, account, day)))
+            except (KeyError, ValueError, AccessDenied, HTTPError):
+                return self.json(400, {"error": "Invalid audit request"})
+            except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                return self.json(502, {"error": "Marketing audit unavailable"})
         if path.path in ASSETS:
             file, mime = ASSETS[path.path]
             return self.send(200, file.read_bytes(), mime) if file.is_file() else self.send(404, "Asset unavailable")

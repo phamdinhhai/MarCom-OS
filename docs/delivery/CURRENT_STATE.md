@@ -13,7 +13,7 @@ Last updated 2026-12-04, session P0-006 / North Star. [Task board](TASKS.md) · 
 | Product dashboard | Bootstrap and Chart.js Overview, scoped campaign explorer, filtered commerce orders/returns, P&L cost coverage and provider cards. Overview and Profitability export the scoped period Summary CSV. Meta campaign/day direct metrics verified locally. Metabase is optional. |
 | Fork-first candidates | Adport Cloud `v0.19.1` boots and supports local authenticated navigation at `http://127.0.0.1:3000` in isolated ForkLab. Nalarin clean Docker migration fails before frontend startup. VentaSync Community sign-in serves at `http://127.0.0.1:4182`. |
 | Bridge | Adport fork `b03672dd` adds native `/dashboard/marcom` reporting. Fixture mapping displays KPI, comparison, trend, channel breakdown and provenance. Health and bridge diagnostics remain secondary. Live tenant mapping and direct live reporting remain open. |
-| Marketing audit | Optional pinned Claude Ads offline diagnostics ran on a scoped account snapshot. Missing evidence leaves score and wasted spend unknown. CRM/n8n reference contract prepared. |
+| Marketing audit | Native MarCom page exposes server-side Claude Ads audit execution and keeps insufficient-data states explicit. Live provider audit and score remain unverified. |
 | Release | NO-GO. G02 remains REVIEW with full-suite findings, private runtime verification and parts of T18 open. Live provider access, settlement, approved operations and owner UAT remain open. |
 
 ## Next actions

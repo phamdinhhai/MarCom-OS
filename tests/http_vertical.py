@@ -42,6 +42,11 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     assert report["period"]["current"]["mer"] == 4.7
     assert report["period"]["previous"] is not None
     assert report["provenance"] == "CSV fixture"
+    audit_request = Request(base + "/reporting/audit?tenant=" + tenant + "&connection=" + str(UUID(int=0x1001)) + "&account=123&day=2026-12-01",
+                            headers={"Authorization": "Bearer " + operator})
+    with anonymous.open(audit_request, timeout=20) as response:
+        audit_report = json.loads(response.read().decode())
+    assert audit_report["status"] in ("insufficient_data", "evaluated")
     denied = Request(base + "/reporting/summary?tenant=" + other_tenant, headers={"Authorization": "Bearer " + operator})
     try:
         anonymous.open(denied, timeout=10)
