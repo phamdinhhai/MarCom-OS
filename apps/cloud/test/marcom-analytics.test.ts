@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
 
 describe('MarCom Analytics navigation', () => {
   it.each(['http://127.0.0.1:4173', 'https://analytics.example.com'])('accepts the configured origin %s', (origin) => {
@@ -65,6 +65,18 @@ describe('MarCom Analytics navigation', () => {
       expect(report?.period.current.mer).toBe(4.7);
       expect(request?.headers.get('authorization')).toBe('Bearer server-token');
       expect(request?.url).toContain('tenant=tenant-a');
+    } finally { globalThis.fetch = originalFetch; }
+  });
+
+  it('requests the read-only audit through the server-side bridge', async () => {
+    const originalFetch = globalThis.fetch;
+    let request: Request | undefined;
+    globalThis.fetch = (async (input, init) => { request = new Request(input, init); return new Response(JSON.stringify({ status: 'insufficient_data', coverage: 0.75, provenance: 'Provider fixture', health_score: null, wasted_spend: null, anomalies: [], recommendations: [] }), { status: 200 }); }) as typeof fetch;
+    try {
+      const audit = await getMarcomAudit('http://127.0.0.1:4173', 'server-token', 'tenant-a', 'connection-a', '123', '2026-12-01');
+      expect(audit?.status).toBe('insufficient_data');
+      expect(request?.headers.get('authorization')).toBe('Bearer server-token');
+      expect(request?.url).toContain('connection=connection-a');
     } finally { globalThis.fetch = originalFetch; }
   });
 });

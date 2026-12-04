@@ -73,3 +73,24 @@ export async function getMarcomAnalyticsReport(origin: string | null, token: str
   if (!response.ok) return null;
   return await response.json() as MarcomAnalyticsReport;
 }
+
+export type MarcomAuditResult = {
+  status: string;
+  coverage: number;
+  provenance: string;
+  health_score: number | null;
+  wasted_spend: number | null;
+  anomalies: string[];
+  recommendations: string[];
+};
+
+export async function getMarcomAudit(origin: string | null, token: string | undefined, tenantId: string | null | undefined,
+  connectionId: string | undefined, accountId: string | undefined, day: string): Promise<MarcomAuditResult | null> {
+  if (!origin || !token || !tenantId || !connectionId || !accountId) return null;
+  const query = new URLSearchParams({ tenant: tenantId, connection: connectionId, account: accountId, day });
+  const response = await fetch(`${origin}/reporting/audit?${query}`, {
+    cache: 'no-store', headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) return null;
+  return await response.json() as MarcomAuditResult;
+}

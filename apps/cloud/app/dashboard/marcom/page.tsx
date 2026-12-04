@@ -2,7 +2,7 @@ import { headers } from 'next/headers';
 import { DashboardLink as Link } from '@/components/dashboard-navigation';
 import { PageHeader } from '@/components/ui';
 import { requireDashboardTenant } from '@/lib/cloud/dashboard';
-import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
 
 export const metadata = { title: 'MarCom Analytics' };
 
@@ -20,6 +20,8 @@ export default async function MarcomAnalyticsPage({ searchParams }: { searchPara
   const mappedTenantId = marcomTenantIdForOrganization(tenant.organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
   const report = status.state === 'ready' ? await getMarcomAnalyticsReport(origin, process.env.MARCOM_REPORTING_TOKEN,
     mappedTenantId, from, to, compare) : null;
+  const audit = params.audit === '1' && status.state === 'ready' ? await getMarcomAudit(origin, process.env.MARCOM_REPORTING_TOKEN,
+    mappedTenantId, process.env.MARCOM_AUDIT_CONNECTION_ID, process.env.MARCOM_AUDIT_ACCOUNT_ID, from) : null;
   const money = (value: number | null | undefined) => value == null ? 'Unknown' : new Intl.NumberFormat('vi-VN', { style: 'currency', currency: report?.currency ?? 'VND', maximumFractionDigits: 0 }).format(value);
   const metric = (key: string) => report?.period.current[key] ?? null;
   return <main className="page">
@@ -48,6 +50,14 @@ export default async function MarcomAnalyticsPage({ searchParams }: { searchPara
             <section className="card"><div className="card-head"><h3>Revenue by sales channel</h3></div><div className="card-body"><div className="stack">{report.revenue_breakdown.map(item => <div key={item.channel} className="connection-top"><span>{item.channel}</span><strong>{money(item.value)}</strong></div>)}</div></div></section>
           </div>
           {compare && report.period.previous ? <section className="card"><div className="card-head"><h3>Previous period</h3></div><div className="card-body"><p>{report.period.previous_from} → {report.period.previous_to}</p><p>Revenue {money(report.period.previous.net_revenue)} · MER {report.period.previous.mer == null ? 'Unknown' : `${report.period.previous.mer.toFixed(2)}×`} · Contribution {money(report.period.previous.contribution_profit)}</p></div></section> : null}
+          <section className="card"><div className="card-head"><h3>Marketing Audit</h3><span className="card-note">Read-only Claude Ads diagnostics</span></div><div className="card-body stack">
+            {!audit ? <Link className="button secondary small" href={`?from=${from}&to=${to}&${compare ? 'compare=1&' : ''}audit=1`}>Run audit</Link> : <>
+              <p>{audit.provenance} · Coverage {Math.round(audit.coverage * 100)}% · {audit.status.replace('_', ' ')}</p>
+              <p>Health score: {audit.health_score == null ? 'Insufficient data' : audit.health_score}</p>
+              {audit.anomalies.length ? <ul>{audit.anomalies.map(item => <li key={item}>{item}</li>)}</ul> : null}
+              {audit.recommendations.length ? <ul>{audit.recommendations.map(item => <li key={item}>{item}</li>)}</ul> : null}
+            </>}
+          </div></section>
         </> : null}
       </div>
     </section>
