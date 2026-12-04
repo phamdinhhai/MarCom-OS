@@ -65,3 +65,7 @@ Copy [SESSION_TEMPLATE](../templates/SESSION_TEMPLATE.md) below, append in chron
 
 - UI-01E delivered the Summary CSV in Overview and Profitability. It reuses the current SQL period reporting path and server session, preserves null metrics, and carries the selected and optional previous period. Chromium downloaded both views. HTTP tests verified viewer and operator export, anonymous and tenant denial, and exact reconciliation. [Evidence](../evidence/P0-006.md)
 - During cleanup, an earlier interactive fixture container pair was removed and the local dashboard was restarted on port 4173. The fixture database was disposable, and the restarted fixture passed sign-in and Summary CSV verification. No project or upstream database was removed.
+
+## North Star G03/G04 — 2026-12-04
+
+- Adport fork `b03672dd` added native `/dashboard/marcom`. It checks the public MarCom `reporting-v1` health contract from the Adport server, renders workspace and separate-session facts, and exposes explicit not-configured/unavailable/ready states. Chromium passed the ready path with no browser credential forwarding. Direct tenant/asset reporting remains pending.
