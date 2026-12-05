@@ -35,7 +35,7 @@ VND and Asia/Ho_Chi_Minh remain provisional defaults. [Decision](../adr/0006-pro
 
 Adport fork `3c5bcbba` now includes the native Commerce route and sidebar link. The bridge is build/typecheck/contract verified, but Docker was unavailable for the required cross-application fixture browser verification. Keep FORK-04 REVIEW until that test is rerun.
 
-Attribution runtime persistence is implemented in migration `20261205000100_attribution_events.sql` with scoped ingestion and summary reporting. ATTR-01C remains REVIEW because Docker was unavailable to execute the new SQL assertions.
+Attribution runtime persistence is implemented in migration `20261205000100_attribution_events.sql` with scoped ingestion and summary reporting. `scripts/test-db.ps1` passed the new insert/replay/conflict assertions and all existing SQL/worker regressions. Live CRM/n8n matching and browser UAT remain open.
 
 Next executable action: connect the validated attribution contract to an approved CRM/n8n event source when owner authorization is available, or run the bounded Meta and Shopee live-read workflow from `docs/OWNER_ACTIONS.md` immediately when provider credentials arrive.
 
