@@ -1,0 +1,104 @@
+From 0041e85db414b3b7977e67980e83d28e399f9fff Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Ph=E1=BA=A1m=20=C4=90=C3=ACnh=20H=E1=BA=A3i?=
+ <phamdinhhai1672003@gmail.com>
+Date: Sat, 5 Dec 2026 21:47:23 +0700
+Subject: [PATCH] Expose core platform readiness and commerce profiles
+
+---
+ .../connections/commerce-provider-catalog.tsx | 20 +++++++++++++++++++
+ apps/cloud/app/dashboard/connections/page.tsx |  2 ++
+ .../connections/provider-connections.tsx      | 13 ++++++++++--
+ 3 files changed, 33 insertions(+), 2 deletions(-)
+ create mode 100644 apps/cloud/app/dashboard/connections/commerce-provider-catalog.tsx
+
+diff --git a/apps/cloud/app/dashboard/connections/commerce-provider-catalog.tsx b/apps/cloud/app/dashboard/connections/commerce-provider-catalog.tsx
+new file mode 100644
+index 00000000..e2c6ab61
+--- /dev/null
++++ b/apps/cloud/app/dashboard/connections/commerce-provider-catalog.tsx
+@@ -0,0 +1,20 @@
++const providers = [
++  { name: 'Shopee', fields: 'partner_id, partner_key, shop_id, access_token, refresh_token', feature: 'Shop discovery, orders, products and returns' },
++  { name: 'TikTok Shop', fields: 'app_key, app_secret, access_token, shop_cipher, shop_id', feature: 'Shop discovery, orders, products and returns' },
++  { name: 'KiotViet', fields: 'client_id, client_secret, retailer, branch_id', feature: 'Branch discovery, invoices, products and returns' },
++];
++
++export function CommerceProviderCatalog() {
++  return <section className="card" aria-label="Commerce connections">
++    <div className="card-head"><h2>Commerce platforms</h2><span className="card-note">Owner-managed server profiles</span></div>
++    <div className="card-body stack">
++      <p className="hint">Commerce providers use the existing MarCom SDK adapters and server-side pilot profiles. Secrets never pass through the browser.</p>
++      <div className="dashboard-grid">
++        {providers.map(provider => <article className="card" key={provider.name} aria-label={`${provider.name} commerce connection`}>
++          <div className="card-head"><h3>{provider.name}</h3><span className="status warn">Configuration required</span></div>
++          <div className="card-body stack"><p><strong>Connection method</strong><br />Server-side SDK profile</p><p><strong>Required profile fields</strong><br /><code>{provider.fields}</code></p><p><strong>Available after authorization</strong><br />{provider.feature}</p><p className="hint">Configure in the server-side vault referenced by <code>MARCOM_PILOT_PROFILES</code>. Run a bounded fixture or live read after asset authorization.</p></div>
++        </article>)}
++      </div>
++    </div>
++  </section>;
++}
+diff --git a/apps/cloud/app/dashboard/connections/page.tsx b/apps/cloud/app/dashboard/connections/page.tsx
+index 3fa4e12c..94a453bd 100644
+--- a/apps/cloud/app/dashboard/connections/page.tsx
++++ b/apps/cloud/app/dashboard/connections/page.tsx
+@@ -7,6 +7,7 @@ import { ProviderConnections } from './provider-connections';
+ import { connectionView, platformOptions } from './connection-view';
+ import { isSyntheticReviewer } from '@/lib/cloud/synthetic-reviewer';
+ import { SyntheticReviewer } from '@/components/synthetic-reviewer';
++import { CommerceProviderCatalog } from './commerce-provider-catalog';
+ 
+ export const metadata = { title: 'Platforms' };
+ 
+@@ -31,6 +32,7 @@ export default async function ConnectionsPage({ searchParams }: { searchParams:
+         connections={connections.filter(connection => usesAdAccountSlot(connection.provider)).map(connectionView)}
+         oauthProviders={platformOptions(tenant.organizationId, 'advertising')}
+       />
++      <CommerceProviderCatalog />
+     </main>
+   );
+ }
+diff --git a/apps/cloud/app/dashboard/connections/provider-connections.tsx b/apps/cloud/app/dashboard/connections/provider-connections.tsx
+index fbfc9163..b318065e 100644
+--- a/apps/cloud/app/dashboard/connections/provider-connections.tsx
++++ b/apps/cloud/app/dashboard/connections/provider-connections.tsx
+@@ -58,7 +58,7 @@ export function ProviderConnections({ organizationId, projectName, canManage, co
+   const byProvider = new Map(connections.map(connection => [connection.provider, connection]));
+   const needsAttention = (connection?: ConnectionView) => Boolean(connection && (connection.status !== 'connected' || connection.accountSelectionId));
+   const sourcesOnly = oauthProviders.every(provider => !usesAdAccountSlot(provider.id));
+-  const visibleProviders = oauthProviders.filter(provider => provider.available || find(provider.id))
++  const visibleProviders = oauthProviders.filter(provider => provider.available || find(provider.id) || (settings && ['google', 'meta', 'tiktok'].includes(provider.id)))
+     .sort((a, b) => Number(!usesAdAccountSlot(a.id)) - Number(!usesAdAccountSlot(b.id)) || connectionRank(a.id) - connectionRank(b.id));
+ 
+   function find(provider: string): ConnectionView | undefined {
+@@ -131,7 +131,7 @@ export function ProviderConnections({ organizationId, projectName, canManage, co
+           <li className="connection-row" data-connected={Boolean(connection)} id={'platform-' + provider.id} key={provider.id} aria-label={providerLabel(provider.id)}>
+             <Provider name={provider.id} />
+             <div className="connection-status">
+-              <span className={`status ${healthy ? '' : connection?.status === 'error' ? 'critical' : connection ? 'warn' : 'neutral'}`}>{healthy ? 'Connected' : resumeHref ? 'Selection pending' : connection?.accountSelectionUnavailable && connection.status === 'connected' ? 'Selection expired or unavailable' : connection ? 'Reconnect needed' : 'Not connected'}</span>
++              <span className={`status ${healthy ? '' : connection?.status === 'error' ? 'critical' : connection ? 'warn' : 'neutral'}`}>{healthy ? 'Connected' : resumeHref ? 'Selection pending' : connection?.accountSelectionUnavailable && connection.status === 'connected' ? 'Selection expired or unavailable' : connection ? 'Reconnect needed' : !provider.available ? 'Configuration required' : 'Not connected'}</span>
+               {connection && settings ? <InfoTooltip label={'Connection details for ' + platform}>Last verified {formatDate(connection.lastVerifiedAt ?? connection.connectedAt)}.</InfoTooltip> : null}
+             </div>
+             <div className="connection-accounts">
+@@ -152,6 +152,7 @@ export function ProviderConnections({ organizationId, projectName, canManage, co
+               </>}
+             </ActionPopover> : null}
+             </div>
++            {!provider.available && !connection ? <Notice tone="info" className="connection-feedback">{configurationHint(provider.id)}</Notice> : null}
+             {connection?.status === 'error' && !chooser ? <Notice tone="error" className="connection-feedback">{connection.lastError ?? 'Verification failed. Reconnect to retry.'}</Notice> : null}
+             {connection?.accountSelectionUnavailable && !provider.available ? <Notice tone="error" className="connection-feedback">This platform connection needs to be restarted, but new authorization is currently unavailable. Contact support.</Notice> : null}
+           </li></Fragment>
+@@ -172,3 +173,11 @@ function accountSummary(provider: string, label: string | null): string {
+ function shortLabel(provider: string): string {
+   return { gravity: 'Gravity', matomo: 'Matomo', ga4: 'Google Analytics 4', gsc: 'Google Search Console', gtm: 'Google Tag Manager', google: 'Google Ads', meta: 'Meta', tiktok: 'TikTok', microsoft: 'Microsoft', reddit: 'Reddit', apple: 'Apple Ads', snapchat: 'Snapchat', spotify: 'Spotify', pinterest: 'Pinterest', linkedin: 'LinkedIn', x: 'X Ads' }[provider] ?? provider;
+ }
++
++function configurationHint(provider: string): string {
++  return {
++    google: 'Set GOOGLE_ADS_CLIENT_ID and GOOGLE_ADS_CLIENT_SECRET on the Adport server, then complete Google Ads app approval.',
++    meta: 'Set META_APP_ID, META_APP_SECRET and META_LOGIN_CONFIG_ID on the Adport server, then complete Meta app approval.',
++    tiktok: 'Set TIKTOK_APP_ID and TIKTOK_APP_SECRET on the Adport server, then complete TikTok Business app approval.',
++  }[provider] ?? 'The provider application is not configured for this deployment.';
++}
+-- 
+2.48.1.windows.1
+

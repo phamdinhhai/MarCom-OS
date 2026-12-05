@@ -87,6 +87,11 @@ Add entry below for every attempted task: date/session ID, task ID, owner, statu
 - FORK-07 / FORK-03 / FORK-04 / FORK-05 → runtime recovery. Identified invalid sub-32-character PostgREST JWT secret and missing Windows sharp libvips DLLs. Adopted the existing upstream standalone preparation path and added the minimum native asset copy. Fork `177ef872` build passed and browser integrity passed with no console or failed asset responses. [Evidence](../evidence/P0-015.md)
 - Reports no-account behavior renders the native empty/configuration state. Positive mapped Analytics, Commerce and Attribution now pass in one kept fixture process with matching reporting token and organization mapping. Connected-account reports and provider-error variants remain open.
 
+### P0-016 · 2026-12-05 · Owner Codex
+
+- G04 / FORK-03 → Connection Center catalog completed by adopting native `ProviderConnections` and adding a thin readiness presentation. Google Ads, Meta Ads and TikTok Ads are visible with configuration-required states. Commerce cards expose existing SDK-backed Shopee, TikTok Shop and KiotViet server-profile paths. [Evidence](../evidence/P0-016.md)
+- Typecheck and production build passed. Live OAuth and commerce reads remain owner-gated.
+
 ### Initial task notes
 - 2026-12-03: Board seeded from planning; BOOT-01, SRC-01, AUTH-01 are READY. Owners and repository baseline TBD.
 

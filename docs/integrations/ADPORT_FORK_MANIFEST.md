@@ -8,7 +8,7 @@ This manifest keeps the customized main application reproducible without publish
 | Upstream pin | `be2b4d0e37a814b817b02eb2f49314f86f6dc2e8` (`v0.19.1`, Apache-2.0) |
 | Fork checkout | `D:/AI-for-Enterprise/MarCom-OS-ForkLab/adport-marcom` |
 | Fork branch | `marcom-north-star` |
-| Latest fork commit | `177ef872` |
+| Latest fork commit | `0041e85d` |
 | Custom scope | MarCom Analytics, Commerce and Attribution routes, server-side bridge and sidebar entries |
 | Required owner decision | Authorize a dedicated repository and choose private visibility before publishing the fork |
 
@@ -26,7 +26,7 @@ corepack.cmd pnpm --filter @adport/cloud typecheck
 corepack.cmd pnpm --filter @adport/cloud build
 ```
 
-The patch series is pinned under [adport-marcom-patches](adport-marcom-patches/). The upstream lockfile and license remain authoritative. Do not copy `.env.local`, Supabase state or credentials into the fork repository. Patch `0009-standalone-static-and-sharp-runtime.patch` keeps Windows standalone native image assets reproducible.
+The patch series is pinned under [adport-marcom-patches](adport-marcom-patches/). The upstream lockfile and license remain authoritative. Do not copy `.env.local`, Supabase state or credentials into the fork repository. Patch `0009-standalone-static-and-sharp-runtime.patch` keeps Windows standalone native image assets reproducible. Patch `0010-connection-catalog.patch` exposes native OAuth readiness and the existing server-profile Commerce paths.
 
 ## Runtime configuration
 

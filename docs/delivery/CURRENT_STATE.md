@@ -16,6 +16,13 @@
 - The no-account Reports workflow now renders Adport's native `No connected ad platforms` state instead of an Internal Server Error. A single kept fixture process also verified positive Analytics, Commerce and Attribution values with styled screens and zero browser errors.
 - Evidence: [P0-015](../evidence/P0-015.md), login and authenticated screenshots under `../evidence/P0-015-*.png`. Release remains NO-GO.
 
+## 2026-12-05 P0-016 Connection Center catalog
+
+- Fork `0041e85d` reuses native Adport connection management and surfaces Google Ads, Meta Ads and TikTok Ads when their OAuth applications are not configured. Each shows `Configuration required` and exact server-side field names without exposing values.
+- Added Commerce catalog cards for Shopee, TikTok Shop and KiotViet using the existing MarCom SDK-backed server profile path. Cards show required profile fields, supported reads and vault guidance.
+- Typecheck, production build and authenticated styled browser verification passed. Evidence: [P0-016](../evidence/P0-016.md) and `../evidence/P0-016-connections.png`.
+- Live provider authorization remains blocked on owner credentials, app approval, scopes and asset grants. Release remains NO-GO.
+
 Last updated 2026-12-04, session P0-006 / North Star. [Task board](TASKS.md) · [Session log](SESSION_LOG.md)
 
 | Area | State |
