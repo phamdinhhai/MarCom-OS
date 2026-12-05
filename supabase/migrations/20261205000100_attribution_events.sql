@@ -75,22 +75,21 @@ begin
   if exists (
     select 1 from jsonb_to_recordset(p_events) as r(schemaVersion text, eventId text, eventType text, occurredAt text, referenceId text)
     where r.schemaVersion <> '1.0.0' or r.eventId is null or r.eventType not in ('lead','conversation','touchpoint','order','payment')
-      or r.occurredAt is null or r.referenceId is null
+      or r.occurredAt is null or r.referenceId is null or r.payload is null
   ) then raise exception 'Invalid attribution event envelope' using errcode = '22023'; end if;
+  if exists (
+    select 1 from jsonb_to_recordset(p_events) as r(eventId text, payload jsonb)
+    join public.attribution_events e on (e.tenant_id, e.connection_id, e.event_id) = (connection_tenant, p_connection_id, r.eventId)
+    where e.payload is distinct from r.payload
+  ) then raise exception 'Conflicting attribution event replay' using errcode = '22023'; end if;
   insert into public.attribution_events (tenant_id, connection_id, event_id, schema_version, event_type, occurred_at,
     reference_id, source, order_reference, payment_status, currency, amount, payload)
   select connection_tenant, p_connection_id, r.eventId, r.schemaVersion, r.eventType, r.occurredAt::timestamptz,
     r.referenceId, r.source, r.orderReference, r.paymentStatus, r.currency, r.amount::numeric, r.payload
   from jsonb_to_recordset(p_events) as r(schemaVersion text, eventId text, eventType text, occurredAt text,
     referenceId text, source text, orderReference text, paymentStatus text, currency text, amount text, payload jsonb)
-  on conflict (tenant_id, connection_id, event_id) do update set payload = excluded.payload
-    where public.attribution_events.payload = excluded.payload;
+  on conflict (tenant_id, connection_id, event_id) do nothing;
   get diagnostics changed = row_count;
-  if exists (
-    select 1 from jsonb_to_recordset(p_events) as r(eventId text, payload jsonb)
-    join public.attribution_events e on (e.tenant_id, e.connection_id, e.event_id) = (connection_tenant, p_connection_id, r.eventId)
-    where e.payload is distinct from r.payload
-  ) then raise exception 'Conflicting attribution event replay' using errcode = '22023'; end if;
   return changed;
 end
 $$;
