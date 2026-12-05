@@ -219,6 +219,42 @@ def reporting_summary(token, tenant, start, end, compare):
     }
 
 
+def commerce_report(token, tenant, start, end):
+    org, _ = context(token, tenant)
+    days = (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+    if not 1 <= days <= 31:
+        raise ValueError("Invalid reporting range")
+    scope = "eq." + org["id"]
+    order_columns = ("report_date,provider,asset_id,source_type,external_id,external_order_id,source_status,"
+                     "currency,source_total,paid_at,settled_total,item_rows,items")
+    orders = query(token, "v_provider_commerce_detail", order_columns, tenant_id=scope, kind="eq.order",
+                   order="report_date.desc,provider,asset_id,external_id,connection_id", limit=500,
+                   **period_filter("report_date", start, end)) or []
+    returns = query(token, "v_provider_commerce_detail", order_columns, tenant_id=scope, kind="eq.refund",
+                    order="report_date.desc,provider,asset_id,external_id,connection_id", limit=500,
+                    **period_filter("report_date", start, end)) or []
+    products = query(token, "v_provider_product_activity",
+                     "report_date,provider,asset_id,source_type,item_id,model_id,order_rows,reported_units,item_rows",
+                     tenant_id=scope, order="report_date.desc,provider,asset_id,item_id,model_id", limit=500,
+                     **period_filter("report_date", start, end)) or []
+    csv_orders = query_batch(token, "v_dashboard_orders", "report_date,external_order_id,source_name,store_id,status,gross,refund_amount,net_revenue",
+                            "report_date,source_name,store_id,external_order_id", tenant_id=scope,
+                            currency="eq." + org["base_currency"], status="in.(paid,fulfilled,partially_refunded,refunded)",
+                            **period_filter("report_date", start, end)) or []
+    totals = {"reported_order_value": None, "paid_revenue": None, "net_sales": None, "settled_revenue": None}
+    if csv_orders and all(row.get("gross") is not None for row in csv_orders):
+        totals["reported_order_value"] = sum(Decimal(str(row["gross"])) for row in csv_orders)
+    if csv_orders and all(row.get("gross") is not None and row.get("refund_amount") is not None for row in csv_orders):
+        totals["paid_revenue"] = sum(Decimal(str(row["gross"])) for row in csv_orders)
+        totals["net_sales"] = sum(Decimal(str(row["net_revenue"])) for row in csv_orders) if all(row.get("net_revenue") is not None for row in csv_orders) else None
+    return {"currency": org["base_currency"], "timezone": org["reporting_timezone"],
+            "period": {"from": start, "to": end}, "totals": totals,
+            "orders": orders, "returns": returns, "products": products,
+            "provenance": "Provider evidence and canonical CSV" if orders else "Canonical CSV" if csv_orders else "No commerce data",
+            "completeness": {"provider_orders": len(orders), "provider_returns": len(returns),
+                             "products": len(products), "canonical_orders": len(csv_orders)}}
+
+
 def audit_result(token, tenant, connection_id, account, day):
     snapshot = audit_snapshot(token, "eq." + tenant, connection_id, account, day, day)
     runner_root = os.environ.get("MARCOM_CLAUDE_ADS_ROOT")
@@ -841,6 +877,20 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(200, json_safe(result))
             except (ValueError, AccessDenied, HTTPError):
                 return self.json(400, {"error": "Invalid reporting request"})
+        if path.path == "/reporting/commerce":
+            expected_token = os.environ.get("MARCOM_REPORTING_TOKEN")
+            read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
+            expected_tenant = os.environ.get("MARCOM_REPORTING_TENANT")
+            supplied = self.headers.get("Authorization", "")
+            params = parse_qs(path.query)
+            if not expected_token or supplied != "Bearer " + expected_token or params.get("tenant", [""])[0] != expected_tenant:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            try:
+                start = date.fromisoformat(params.get("from", [DAY])[0]).isoformat()
+                end = date.fromisoformat(params.get("to", [start])[0]).isoformat()
+                return self.json(200, json_safe(commerce_report(read_token, expected_tenant, start, end)))
+            except (ValueError, AccessDenied, HTTPError):
+                return self.json(400, {"error": "Invalid commerce request"})
         if path.path == "/reporting/audit":
             expected_token = os.environ.get("MARCOM_REPORTING_TOKEN")
             read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token

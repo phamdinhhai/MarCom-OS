@@ -42,6 +42,20 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     assert report["period"]["current"]["mer"] == 4.7
     assert report["period"]["previous"] is not None
     assert report["provenance"] == "CSV fixture"
+    commerce_request = Request(base + "/reporting/commerce?tenant=" + tenant + "&from=2026-12-01&to=2026-12-01",
+                               headers={"Authorization": "Bearer " + operator})
+    with anonymous.open(commerce_request, timeout=10) as response:
+        commerce = json.loads(response.read().decode())
+    assert len(commerce["orders"]) == 4 and len(commerce["returns"]) == 4
+    assert any(row["external_id"] == "order-001" and row["items"][0]["itemId"] == "661" for row in commerce["orders"])
+    assert commerce["totals"]["settled_revenue"] is None
+    denied_commerce = Request(base + "/reporting/commerce?tenant=" + other_tenant,
+                              headers={"Authorization": "Bearer " + operator})
+    try:
+        anonymous.open(denied_commerce, timeout=10)
+        raise AssertionError("commerce reporting scope crossed tenant")
+    except HTTPError as exc:
+        assert exc.code == 403
     audit_request = Request(base + "/reporting/audit?tenant=" + tenant + "&connection=" + str(UUID(int=0x1001)) + "&account=123&day=2026-12-01",
                             headers={"Authorization": "Bearer " + operator})
     with anonymous.open(audit_request, timeout=20) as response:
