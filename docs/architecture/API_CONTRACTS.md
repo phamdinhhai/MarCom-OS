@@ -20,6 +20,7 @@ The provider worker uses `enqueue_sync_job`, `claim_provider_job`, `provider_job
 | GET /v1/sync/jobs/{id} | Status, progress, safe error | viewer |
 | POST /v1/imports | Validated CSV source, dry-run then commit | operator |
 | GET /v1/reports/{overview|ads|revenue|profit|attribution|health} | Filtered canonical aggregates | viewer |
+| GET /reporting/commerce | Scoped provider order, return, product and revenue-stage evidence for the Adport shell | server-side reporting token + mapped tenant |
 | POST /v1/actions/preview | Validate proposed action; canonical payload/hash | operator (gated) |
 | POST /v1/actions/{id}/approve | Approval of exact diff; TTL, actor scope | approver (gated) |
 | POST /v1/actions/{id}/execute | Execute approved action only once | scoped worker (gated) |
