@@ -37,3 +37,5 @@ Status: NOT_IMPLEMENTED, IMPLEMENTED, FIXTURE_VERIFIED, BLOCKED_PERMISSION, LIVE
 - [TikTok Business API](https://business-api.tiktok.com/portal/docs) and [TikTok Shop Partner Center](https://partner.tiktokshop.com/)
 - [Shopee Open Platform](https://open.shopee.com/), [Lazada Open Platform](https://open.lazada.com/)
 P0-007 Commerce UI evidence: provider order line items, returns/refunds and product activity are fixture-verified for Shopee, TikTok Shop and KiotViet through the existing scoped persistence views. This does not change provider authorization state. No provider is `LIVE_READ_VERIFIED`.
+
+P0-009/P0-011 expose Commerce and Attribution summaries through the Adport server-side MarCom bridge. The fork build, typecheck and focused bridge tests pass. Native cross-application browser UAT remains REVIEW. P0-010 durable attribution event ingestion and replay SQL passed locally. No live provider or CRM capability is enabled.
