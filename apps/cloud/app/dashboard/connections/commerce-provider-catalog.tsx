@@ -12,7 +12,7 @@ export function CommerceProviderCatalog() {
       <div className="dashboard-grid">
         {providers.map(provider => <article className="card" key={provider.name} aria-label={`${provider.name} commerce connection`}>
           <div className="card-head"><h3>{provider.name}</h3><span className="status warn">Configuration required</span></div>
-          <div className="card-body stack"><p><strong>Connection method</strong><br />Server-side SDK profile</p><p><strong>Required profile fields</strong><br /><code>{provider.fields}</code></p><p><strong>Available after authorization</strong><br />{provider.feature}</p><p className="hint">Configure in the server-side vault referenced by <code>MARCOM_PILOT_PROFILES</code>. Run a bounded fixture or live read after asset authorization.</p></div>
+          <div className="card-body stack"><p><strong>Connection method</strong><br />Server-side SDK profile</p><p><strong>Required profile fields</strong><br /><code>{provider.fields}</code></p><p><strong>Available after authorization</strong><br />{provider.feature}</p><p className="hint">Configure in the server-side vault referenced by <code>MARCOM_PILOT_PROFILES</code>. Run a bounded fixture or live read after asset authorization.</p><p><a className="button secondary small" href="/dashboard/marcom/commerce">Open Commerce operations</a></p></div>
         </article>)}
       </div>
     </div>
