@@ -1,6 +1,6 @@
 # Data model — MVP logical contract
 
-Eight Supabase migrations implement CSV ingestion, scoped provider writing, connection actions, reporting and provider line-item detail. New organizations use provisional VND and Asia/Ho_Chi_Minh defaults. Source identifiers are text, monetary values are numeric, and tenancy is enforced through composite foreign keys and read policies.
+Nine Supabase migrations implement CSV ingestion, scoped provider writing, connection actions, reporting, provider line-item detail and attribution event persistence. New organizations use provisional VND and Asia/Ho_Chi_Minh defaults. Source identifiers are text, monetary values are numeric, and tenancy is enforced through composite foreign keys and read policies.
 
 ## Provider persistence
 
@@ -9,6 +9,7 @@ Eight Supabase migrations implement CSV ingestion, scoped provider writing, conn
 - `provider_evidence` keeps campaigns, orders, minimized items and refund requests by stable source ID. Native order totals and refunds have no settled amount until settlement is reconciled. This table feeds provider evidence views. The CSV canonical `orders` table still supplies recognized revenue.
 - `v_provider_ads_daily`, `v_provider_ads_summary`, `v_provider_commerce` and `v_provider_sync` are security-invoker views. Provider Ads summary groups by provider, provenance, currency and timezone. A missing spend in a group leaves the group total unknown.
 - A bounded complete provider window commits observation rows, job success and checkpoint through one fenced database call. CSV retains its existing authenticated import RPC. [ADR-0006](../adr/0006-provider-evidence-and-optional-bi.md)
+- `attribution_events` stores the source-scoped CRM/n8n envelope with an idempotent tenant + connection + event key. `attribution_results` stores model version, exact-match evidence, allocated revenue and an explicit unattributed amount. The authenticated ingestion RPC accepts only active admin/operator connections and rejects conflicting replays.
 
 ## Implemented CSV slice
 

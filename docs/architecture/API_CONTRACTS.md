@@ -25,6 +25,8 @@ The provider worker uses `enqueue_sync_job`, `claim_provider_job`, `provider_job
 | POST /v1/actions/{id}/approve | Approval of exact diff; TTL, actor scope | approver (gated) |
 | POST /v1/actions/{id}/execute | Execute approved action only once | scoped worker (gated) |
 | POST /v1/webhooks/{provider} | Signature verify, durable event enqueue | provider |
+| POST /attribution/events | Authenticated scoped CRM/n8n event batch to `ingest_attribution_events` | operator/admin connection; server-side bearer |
+| GET /reporting/attribution | Attribution run summaries with allocated and unattributed revenue | server-side reporting token + mapped tenant |
 
 ## Minimal adapter contract (illustrative TypeScript)
 ```ts

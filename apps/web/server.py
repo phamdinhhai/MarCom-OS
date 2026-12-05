@@ -255,6 +255,15 @@ def commerce_report(token, tenant, start, end):
                              "products": len(products), "canonical_orders": len(csv_orders)}}
 
 
+def attribution_report(token, tenant):
+    org, _ = context(token, tenant)
+    rows = query(token, "v_attribution_summary",
+                 "model_version,run_id,currency,allocated_revenue,unattributed_revenue,order_rows,last_run_at",
+                 tenant_id="eq." + org["id"], order="last_run_at.desc", limit=100) or []
+    return {"currency": org["base_currency"], "timezone": org["reporting_timezone"], "rows": rows,
+            "provenance": "First-party exact-reference attribution" if rows else "No attribution runs"}
+
+
 def audit_result(token, tenant, connection_id, account, day):
     snapshot = audit_snapshot(token, "eq." + tenant, connection_id, account, day, day)
     runner_root = os.environ.get("MARCOM_CLAUDE_ADS_ROOT")
@@ -891,6 +900,18 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(200, json_safe(commerce_report(read_token, expected_tenant, start, end)))
             except (ValueError, AccessDenied, HTTPError):
                 return self.json(400, {"error": "Invalid commerce request"})
+        if path.path == "/reporting/attribution":
+            expected_token = os.environ.get("MARCOM_REPORTING_TOKEN")
+            read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
+            expected_tenant = os.environ.get("MARCOM_REPORTING_TENANT")
+            supplied = self.headers.get("Authorization", "")
+            params = parse_qs(path.query)
+            if not expected_token or supplied != "Bearer " + expected_token or params.get("tenant", [""])[0] != expected_tenant:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            try:
+                return self.json(200, json_safe(attribution_report(read_token, expected_tenant)))
+            except (AccessDenied, HTTPError):
+                return self.json(400, {"error": "Invalid attribution request"})
         if path.path == "/reporting/audit":
             expected_token = os.environ.get("MARCOM_REPORTING_TOKEN")
             read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
@@ -953,6 +974,28 @@ class Dashboard(BaseHTTPRequestHandler):
         if not self.valid_host() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
             return self.json(403, {"error": "Invalid origin"})
         path = urlsplit(self.path)
+        if path.path == "/attribution/events":
+            expected_token = os.environ.get("MARCOM_ATTRIBUTION_TOKEN")
+            read_token = os.environ.get("MARCOM_ATTRIBUTION_READ_TOKEN") or expected_token
+            expected_tenant = os.environ.get("MARCOM_ATTRIBUTION_TENANT")
+            supplied = self.headers.get("Authorization", "")
+            if not expected_token or supplied != "Bearer " + expected_token:
+                return self.json(403, {"error": "Attribution ingestion unavailable"})
+            try:
+                payload = json.loads(self.read_body(2 * 1024 * 1024).decode("utf-8"))
+                tenant = str(UUID(payload["tenant"]))
+                connection = str(UUID(payload["connection"]))
+                if tenant != expected_tenant or not isinstance(payload["events"], list):
+                    raise ValueError("Invalid attribution scope")
+                changed = supabase_request("rpc/ingest_attribution_events", read_token,
+                                           {"p_connection_id": connection, "p_events": payload["events"]})
+                return self.json(200, {"changed": changed, "tenant": tenant, "connection": connection})
+            except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+                return self.json(400, {"error": "Invalid attribution event batch"})
+            except HTTPError as exc:
+                status = 403 if exc.code in (401, 403) else 502
+                exc.close()
+                return self.json(status, {"error": "Attribution event persistence unavailable"})
         if path.path == "/logout":
             self.sessions.pop(self.session_id(), None)
             return self.send(303, Location="/", Set_Cookie="marcom_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")
