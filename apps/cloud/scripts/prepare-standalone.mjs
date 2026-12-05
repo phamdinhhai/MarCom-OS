@@ -14,3 +14,12 @@ cpSync(resolve(appRoot, '.next/static'), resolve(serverNext, 'static'), { recurs
 if (existsSync(resolve(appRoot, 'public'))) {
   cpSync(resolve(appRoot, 'public'), resolve(serverRoot, 'public'), { recursive: true });
 }
+
+// Next's standalone file trace includes the sharp native module but can omit
+// its Windows libvips DLLs. Copy the complete platform package so image
+// routes and the support widget work from the standalone runtime as they do
+// from `next dev` and `next start`.
+const sharpPlatform = resolve(appRoot, '../../node_modules/.pnpm/@img+sharp-win32-x64@0.35.5/node_modules/@img/sharp-win32-x64');
+if (existsSync(sharpPlatform)) {
+  cpSync(sharpPlatform, resolve(serverRoot, 'node_modules/.pnpm/@img+sharp-win32-x64@0.35.5/node_modules/@img/sharp-win32-x64'), { recursive: true });
+}
