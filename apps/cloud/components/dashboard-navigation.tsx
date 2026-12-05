@@ -10,6 +10,7 @@ const ROUTES: Record<string, [string, 'grid' | 'list']> = {
   '/dashboard/accounts': ['Ad accounts', 'list'],
   '/dashboard/analytics': ['Analytics & tracking', 'list'],
   '/dashboard/marcom': ['MarCom Analytics', 'grid'],
+  '/dashboard/marcom/commerce': ['Commerce', 'list'],
   '/dashboard/connections': ['Ad platforms', 'list'],
   '/dashboard/agents': ['AI assistants', 'list'],
   '/dashboard/assets': ['Creative library', 'grid'],

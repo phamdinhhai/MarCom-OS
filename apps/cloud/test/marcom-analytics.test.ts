@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, getMarcomCommerceReport, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
 
 describe('MarCom Analytics navigation', () => {
   it.each(['http://127.0.0.1:4173', 'https://analytics.example.com'])('accepts the configured origin %s', (origin) => {
@@ -77,6 +77,22 @@ describe('MarCom Analytics navigation', () => {
       expect(audit?.status).toBe('insufficient_data');
       expect(request?.headers.get('authorization')).toBe('Bearer server-token');
       expect(request?.url).toContain('connection=connection-a');
+    } finally { globalThis.fetch = originalFetch; }
+  });
+
+  it('requests Commerce evidence through the mapped server-side bridge', async () => {
+    const originalFetch = globalThis.fetch;
+    let request: Request | undefined;
+    globalThis.fetch = (async (input, init) => {
+      request = new Request(input, init);
+      return new Response(JSON.stringify({ currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', provenance: 'Provider fixture', period: { from: '2026-12-01', to: '2026-12-01' }, totals: { reported_order_value: null, paid_revenue: null, net_sales: null, settled_revenue: null }, completeness: { provider_orders: 1, provider_returns: 1, products: 1, canonical_orders: 1 }, orders: [], returns: [], products: [] }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const report = await getMarcomCommerceReport('http://127.0.0.1:4173', 'server-token', 'tenant-a', '2026-12-01', '2026-12-01');
+      expect(report?.completeness.provider_orders).toBe(1);
+      expect(request?.headers.get('authorization')).toBe('Bearer server-token');
+      expect(request?.url).toContain('/reporting/commerce?');
+      expect(request?.url).toContain('tenant=tenant-a');
     } finally { globalThis.fetch = originalFetch; }
   });
 });

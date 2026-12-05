@@ -74,6 +74,29 @@ export async function getMarcomAnalyticsReport(origin: string | null, token: str
   return await response.json() as MarcomAnalyticsReport;
 }
 
+export type MarcomCommerceReport = {
+  currency: string;
+  timezone: string;
+  provenance: string;
+  period: { from: string; to: string };
+  totals: { reported_order_value: number | null; paid_revenue: number | null; net_sales: number | null; settled_revenue: number | null };
+  completeness: { provider_orders: number; provider_returns: number; products: number; canonical_orders: number };
+  orders: Array<{ provider: string; asset_id: string; source_type: string; external_id: string; source_status: string | null; source_total: number | null; paid_at: string | null; item_rows: number | null; items: unknown[] | null }>;
+  returns: Array<{ provider: string; asset_id: string; source_type: string; external_id: string; external_order_id: string | null; source_status: string | null; source_total: number | null }>;
+  products: Array<{ provider: string; asset_id: string; source_type: string; item_id: string; model_id: string | null; order_rows: number; reported_units: number | null }>;
+};
+
+export async function getMarcomCommerceReport(origin: string | null, token: string | undefined,
+  tenantId: string | null | undefined, from: string, to: string): Promise<MarcomCommerceReport | null> {
+  if (!origin || !token || !tenantId) return null;
+  const query = new URLSearchParams({ tenant: tenantId, from, to });
+  const response = await fetch(`${origin}/reporting/commerce?${query}`, {
+    cache: 'no-store', headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) return null;
+  return await response.json() as MarcomCommerceReport;
+}
+
 export type MarcomAuditResult = {
   status: string;
   coverage: number;
