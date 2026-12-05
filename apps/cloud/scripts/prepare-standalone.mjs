@@ -19,7 +19,13 @@ if (existsSync(resolve(appRoot, 'public'))) {
 // its Windows libvips DLLs. Copy the complete platform package so image
 // routes and the support widget work from the standalone runtime as they do
 // from `next dev` and `next start`.
+const standaloneRoot = resolve(appRoot, '.next/standalone');
 const sharpPlatform = resolve(appRoot, '../../node_modules/.pnpm/@img+sharp-win32-x64@0.35.5/node_modules/@img/sharp-win32-x64');
 if (existsSync(sharpPlatform)) {
-  cpSync(sharpPlatform, resolve(serverRoot, 'node_modules/.pnpm/@img+sharp-win32-x64@0.35.5/node_modules/@img/sharp-win32-x64'), { recursive: true });
+  for (const destination of [
+    resolve(standaloneRoot, 'node_modules/.pnpm/@img+sharp-win32-x64@0.35.5/node_modules/@img/sharp-win32-x64'),
+    resolve(serverRoot, 'node_modules/.pnpm/@img+sharp-win32-x64@0.35.5/node_modules/@img/sharp-win32-x64'),
+  ]) {
+    cpSync(sharpPlatform, destination, { recursive: true, force: true });
+  }
 }
