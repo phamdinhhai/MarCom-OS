@@ -58,7 +58,7 @@ export function ProviderConnections({ organizationId, projectName, canManage, co
   const byProvider = new Map(connections.map(connection => [connection.provider, connection]));
   const needsAttention = (connection?: ConnectionView) => Boolean(connection && (connection.status !== 'connected' || connection.accountSelectionId));
   const sourcesOnly = oauthProviders.every(provider => !usesAdAccountSlot(provider.id));
-  const visibleProviders = oauthProviders.filter(provider => provider.available || find(provider.id))
+  const visibleProviders = oauthProviders.filter(provider => provider.available || find(provider.id) || (settings && ['google', 'meta', 'tiktok'].includes(provider.id)))
     .sort((a, b) => Number(!usesAdAccountSlot(a.id)) - Number(!usesAdAccountSlot(b.id)) || connectionRank(a.id) - connectionRank(b.id));
 
   function find(provider: string): ConnectionView | undefined {
@@ -131,7 +131,7 @@ export function ProviderConnections({ organizationId, projectName, canManage, co
           <li className="connection-row" data-connected={Boolean(connection)} id={'platform-' + provider.id} key={provider.id} aria-label={providerLabel(provider.id)}>
             <Provider name={provider.id} />
             <div className="connection-status">
-              <span className={`status ${healthy ? '' : connection?.status === 'error' ? 'critical' : connection ? 'warn' : 'neutral'}`}>{healthy ? 'Connected' : resumeHref ? 'Selection pending' : connection?.accountSelectionUnavailable && connection.status === 'connected' ? 'Selection expired or unavailable' : connection ? 'Reconnect needed' : 'Not connected'}</span>
+              <span className={`status ${healthy ? '' : connection?.status === 'error' ? 'critical' : connection ? 'warn' : 'neutral'}`}>{healthy ? 'Connected' : resumeHref ? 'Selection pending' : connection?.accountSelectionUnavailable && connection.status === 'connected' ? 'Selection expired or unavailable' : connection ? 'Reconnect needed' : !provider.available ? 'Configuration required' : 'Not connected'}</span>
               {connection && settings ? <InfoTooltip label={'Connection details for ' + platform}>Last verified {formatDate(connection.lastVerifiedAt ?? connection.connectedAt)}.</InfoTooltip> : null}
             </div>
             <div className="connection-accounts">
@@ -152,6 +152,7 @@ export function ProviderConnections({ organizationId, projectName, canManage, co
               </>}
             </ActionPopover> : null}
             </div>
+            {!provider.available && !connection ? <Notice tone="info" className="connection-feedback">{configurationHint(provider.id)}</Notice> : null}
             {connection?.status === 'error' && !chooser ? <Notice tone="error" className="connection-feedback">{connection.lastError ?? 'Verification failed. Reconnect to retry.'}</Notice> : null}
             {connection?.accountSelectionUnavailable && !provider.available ? <Notice tone="error" className="connection-feedback">This platform connection needs to be restarted, but new authorization is currently unavailable. Contact support.</Notice> : null}
           </li></Fragment>
@@ -171,4 +172,12 @@ function accountSummary(provider: string, label: string | null): string {
 
 function shortLabel(provider: string): string {
   return { gravity: 'Gravity', matomo: 'Matomo', ga4: 'Google Analytics 4', gsc: 'Google Search Console', gtm: 'Google Tag Manager', google: 'Google Ads', meta: 'Meta', tiktok: 'TikTok', microsoft: 'Microsoft', reddit: 'Reddit', apple: 'Apple Ads', snapchat: 'Snapchat', spotify: 'Spotify', pinterest: 'Pinterest', linkedin: 'LinkedIn', x: 'X Ads' }[provider] ?? provider;
+}
+
+function configurationHint(provider: string): string {
+  return {
+    google: 'Set GOOGLE_ADS_CLIENT_ID and GOOGLE_ADS_CLIENT_SECRET on the Adport server, then complete Google Ads app approval.',
+    meta: 'Set META_APP_ID, META_APP_SECRET and META_LOGIN_CONFIG_ID on the Adport server, then complete Meta app approval.',
+    tiktok: 'Set TIKTOK_APP_ID and TIKTOK_APP_SECRET on the Adport server, then complete TikTok Business app approval.',
+  }[provider] ?? 'The provider application is not configured for this deployment.';
 }

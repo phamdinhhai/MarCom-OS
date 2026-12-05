@@ -7,6 +7,7 @@ import { ProviderConnections } from './provider-connections';
 import { connectionView, platformOptions } from './connection-view';
 import { isSyntheticReviewer } from '@/lib/cloud/synthetic-reviewer';
 import { SyntheticReviewer } from '@/components/synthetic-reviewer';
+import { CommerceProviderCatalog } from './commerce-provider-catalog';
 
 export const metadata = { title: 'Platforms' };
 
@@ -31,6 +32,7 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
         connections={connections.filter(connection => usesAdAccountSlot(connection.provider)).map(connectionView)}
         oauthProviders={platformOptions(tenant.organizationId, 'advertising')}
       />
+      <CommerceProviderCatalog />
     </main>
   );
 }
