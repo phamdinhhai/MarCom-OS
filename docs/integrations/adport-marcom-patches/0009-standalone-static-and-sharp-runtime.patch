@@ -1,0 +1,63 @@
+From cf660e17bc321a57adbc8347de881ee2be8e9821 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Ph=E1=BA=A1m=20=C4=90=C3=ACnh=20H=E1=BA=A3i?=
+ <phamdinhhai1672003@gmail.com>
+Date: Sat, 5 Dec 2026 18:37:39 +0700
+Subject: [PATCH 1/2] Fix Windows standalone native asset packaging
+
+---
+ apps/cloud/scripts/prepare-standalone.mjs | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/apps/cloud/scripts/prepare-standalone.mjs b/apps/cloud/scripts/prepare-standalone.mjs
+index e1e787a9..4579d843 100644
+--- a/apps/cloud/scripts/prepare-standalone.mjs
++++ b/apps/cloud/scripts/prepare-standalone.mjs
+@@ -14,3 +14,12 @@ cpSync(resolve(appRoot, '.next/static'), resolve(serverNext, 'static'), { recurs
+ if (existsSync(resolve(appRoot, 'public'))) {
+   cpSync(resolve(appRoot, 'public'), resolve(serverRoot, 'public'), { recursive: true });
+ }
++
++// Next's standalone file trace includes the sharp native module but can omit
++// its Windows libvips DLLs. Copy the complete platform package so image
++// routes and the support widget work from the standalone runtime as they do
++// from `next dev` and `next start`.
++const sharpPlatform = resolve(appRoot, '../../node_modules/.pnpm/@img+sharp-win32-x64@0.35.5/node_modules/@img/sharp-win32-x64');
++if (existsSync(sharpPlatform)) {
++  cpSync(sharpPlatform, resolve(serverRoot, 'node_modules/.pnpm/@img+sharp-win32-x64@0.35.5/node_modules/@img/sharp-win32-x64'), { recursive: true });
++}
+-- 
+2.48.1.windows.1
+
+
+From 177ef872d5758add240e25ba5b2093c185bd6a8e Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Ph=E1=BA=A1m=20=C4=90=C3=ACnh=20H=E1=BA=A3i?=
+ <phamdinhhai1672003@gmail.com>
+Date: Sat, 5 Dec 2026 18:51:28 +0700
+Subject: [PATCH 2/2] Include native sharp DLLs in standalone runtime
+
+---
+ apps/cloud/scripts/prepare-standalone.mjs | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/apps/cloud/scripts/prepare-standalone.mjs b/apps/cloud/scripts/prepare-standalone.mjs
+index 4579d843..ed399aa7 100644
+--- a/apps/cloud/scripts/prepare-standalone.mjs
++++ b/apps/cloud/scripts/prepare-standalone.mjs
+@@ -19,7 +19,13 @@ if (existsSync(resolve(appRoot, 'public'))) {
+ // its Windows libvips DLLs. Copy the complete platform package so image
+ // routes and the support widget work from the standalone runtime as they do
+ // from `next dev` and `next start`.
++const standaloneRoot = resolve(appRoot, '.next/standalone');
+ const sharpPlatform = resolve(appRoot, '../../node_modules/.pnpm/@img+sharp-win32-x64@0.35.5/node_modules/@img/sharp-win32-x64');
+ if (existsSync(sharpPlatform)) {
+-  cpSync(sharpPlatform, resolve(serverRoot, 'node_modules/.pnpm/@img+sharp-win32-x64@0.35.5/node_modules/@img/sharp-win32-x64'), { recursive: true });
++  for (const destination of [
++    resolve(standaloneRoot, 'node_modules/.pnpm/@img+sharp-win32-x64@0.35.5/node_modules/@img/sharp-win32-x64'),
++    resolve(serverRoot, 'node_modules/.pnpm/@img+sharp-win32-x64@0.35.5/node_modules/@img/sharp-win32-x64'),
++  ]) {
++    cpSync(sharpPlatform, destination, { recursive: true, force: true });
++  }
+ }
+-- 
+2.48.1.windows.1
+

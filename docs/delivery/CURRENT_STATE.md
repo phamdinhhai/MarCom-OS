@@ -9,6 +9,13 @@
 - Connections and Accounts rendered explicit empty/configuration states. The upstream `/dashboard/reports` route returned HTTP 500 with no connected ad account and remains an open defect.
 - Evidence: [P0-014](../evidence/P0-014.md) and screenshots in `../evidence/P0-014-screens/`. This is automated browser verification with fixture data, not owner UAT or live verification.
 
+## 2026-12-05 P0-015 frontend runtime recovery
+
+- P0-014 screenshots were correctly classified as failed positive evidence. A short JWT secret caused PostgREST to exit, and the Windows standalone image runtime lacked libvips DLLs for sharp.
+- Fork `177ef872` updates the upstream standalone preparation script to copy the complete Windows sharp package. Login and authenticated native routes now render the styled Adport shell with CSS, fonts and icons.
+- The no-account Reports workflow now renders Adport's native `No connected ad platforms` state instead of an Internal Server Error. A single kept fixture process also verified positive Analytics, Commerce and Attribution values with styled screens and zero browser errors.
+- Evidence: [P0-015](../evidence/P0-015.md), login and authenticated screenshots under `../evidence/P0-015-*.png`. Release remains NO-GO.
+
 Last updated 2026-12-04, session P0-006 / North Star. [Task board](TASKS.md) · [Session log](SESSION_LOG.md)
 
 | Area | State |
