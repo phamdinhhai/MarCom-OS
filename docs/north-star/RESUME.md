@@ -1,10 +1,10 @@
-# Resume checkpoint — update each session
+﻿# Resume checkpoint — update each session
 
-Checkpoint: 2026-12-04, following the P0-006 evaluation and local summary export.
+Checkpoint: 2026-12-05, following clean Adport reconstruction and P0-013.
 
 - Status: G01 and G14 PASS. G02 REVIEW, G03 PARTIAL with native MarCom route, G04 PARTIAL. G16 disposable restore passed, with deployment and UAT pending.
-- Baseline and runtime: root implementation checkpoint `22368aa`. Original Adport Cloud `be2b4d0e37a814b817b02eb2f49314f86f6dc2e8` opened at `http://127.0.0.1:3000`. The adapted fork `dc2d49c4` ran on `http://localhost:3100` during the native Analytics report and audit implementation checks and then stopped. MarCom fixture runs at `http://127.0.0.1:4173` with the verified Summary CSV, `reporting-v1` health, reporting and audit contracts. VentaSync sign-in is at `http://127.0.0.1:4182`. Nalarin clean Docker migration fails on `ix_refresh_tokens_token`.
-- Next action: continue FORK-03/T18 from fork `b03672dd` with owner-approved organization → tenant mapping, direct live reporting authorization and subsystem failure behavior. Fixture native reporting is verified. Reproduce Adport's skipped HTTP tests and review four full-suite failures before deployment. Use native Adport account APIs and the existing MarCom scope model.
+- Baseline and runtime: root remote HEAD `6172983`. Adport working fork `69c7b74e` is reproducible from upstream `be2b4d0e37a814b817b02eb2f49314f86f6dc2e8` plus eight patches. Clean reconstruction started at `http://127.0.0.1:3110` and returned HTTP 200. MarCom fixture runs through the disposable dashboard test harness and returns `reporting-v1` health. VentaSync sign-in is at `http://127.0.0.1:4182`. Nalarin clean Docker migration fails on `ix_refresh_tokens_token`.
+- Next action: run authenticated browser UAT against reconstructed Adport routes Overview → Analytics → Commerce → Attribution → Audit → Connections → Accounts → Reports using a disposable mapped fixture environment. Then continue live authorization readiness or the next independent provider capability.
 - Independent follow-ups: G10 filtered campaign and commerce exports beyond the verified Summary CSV, G04 provider workflow readiness, and browser verification of the native Marketing Audit action. When the first Ads and Sales assets are authorized, run G05/G06 on the existing read adapters.
 - External inputs: pilot tenant and allowed assets, scopes, server-side vault references and test window for Meta and Shopee first, then remaining sources. G11 needs authoritative revenue/settlement rules. G12 needs AGPL deployment approval and authorized Lazada and CRM assets. G15 needs separate exact write approvals. G16 needs a private environment and owner UAT.
 - P0-007 completed the executable Commerce slice. The existing page now renders provider line-item evidence, orders, returns and products from the RLS-protected reporting views. `docs/OWNER_ACTIONS.md` is the consolidated credential-free owner checklist. Evidence: [P0-007](../evidence/P0-007.md).
@@ -28,3 +28,5 @@ Blockers (owner input / exact failure / workaround):
 Next READY task and 2 alternatives:
 Safe resume commands / environment notes:
 Release gate and remaining required goals:
+
+
