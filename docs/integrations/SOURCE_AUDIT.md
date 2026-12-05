@@ -57,6 +57,10 @@ Half-day per P0 candidate; prioritize usable paths. If blocked by review/credent
 ## P0-007 Commerce product adoption
 
 The existing Shopee SDK `2.15.0`, TikTok Shop SDK `0.1.1` and KiotViet SDK `0.5.0` adapters remain the adopted source readers. The product reuses their normalized order/refund/item contracts and the existing provider writer. A thin reporting projection adds persisted `items` to `v_provider_commerce_detail` for browser order detail. No upstream source was copied, no new dependency was added, and no settlement value was inferred. Fixture evidence is recorded in [P0-007](../evidence/P0-007.md).
+
+## P0-013 Adport reconstruction
+
+The pinned Apache-2.0 Adport Cloud source at `be2b4d0e37a814b817b02eb2f49314f86f6dc2e8` was cloned into a clean checkout and all eight MarCom patch files applied. The reconstructed tracked tree matched the customized fork exactly. `pnpm install --frozen-lockfile`, 19 workspace dependency builds, Cloud typecheck, production build and HTTP startup passed. No source, credentials or runtime state was copied from the working checkout.
 ## P0-005 adoption
 
 | Module and pin | Adopted interface | Product integration and verification |
