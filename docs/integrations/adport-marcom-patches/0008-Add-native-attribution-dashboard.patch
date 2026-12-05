@@ -1,0 +1,149 @@
+From 69c7b74eb2f20c0211fe95d8425c76c6ff17f431 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Ph=E1=BA=A1m=20=C4=90=C3=ACnh=20H=E1=BA=A3i?=
+ <phamdinhhai1672003@gmail.com>
+Date: Sat, 5 Dec 2026 09:28:25 +0700
+Subject: [PATCH 8/8] Add native attribution dashboard
+
+---
+ .../app/dashboard/marcom/attribution/page.tsx | 29 +++++++++++++++++++
+ apps/cloud/app/dashboard/marcom/page.tsx      |  1 +
+ .../cloud/components/dashboard-navigation.tsx |  1 +
+ apps/cloud/components/shell.tsx               |  3 ++
+ apps/cloud/lib/marcom-analytics.ts            | 18 ++++++++++++
+ apps/cloud/test/marcom-analytics.test.ts      | 17 ++++++++++-
+ 6 files changed, 68 insertions(+), 1 deletion(-)
+ create mode 100644 apps/cloud/app/dashboard/marcom/attribution/page.tsx
+
+diff --git a/apps/cloud/app/dashboard/marcom/attribution/page.tsx b/apps/cloud/app/dashboard/marcom/attribution/page.tsx
+new file mode 100644
+index 00000000..18e34283
+--- /dev/null
++++ b/apps/cloud/app/dashboard/marcom/attribution/page.tsx
+@@ -0,0 +1,29 @@
++import { headers } from 'next/headers';
++import { DashboardLink as Link } from '@/components/dashboard-navigation';
++import { PageHeader } from '@/components/ui';
++import { requireDashboardTenant } from '@/lib/cloud/dashboard';
++import { getMarcomAnalyticsStatus, getMarcomAttributionReport, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
++
++export const metadata = { title: 'MarCom Attribution' };
++
++export default async function MarcomAttributionPage() {
++  const tenant = await requireDashboardTenant();
++  const requestHeaders = await headers();
++  const origin = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN,
++    requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host'));
++  const status = await getMarcomAnalyticsStatus(origin);
++  const mappedTenantId = marcomTenantIdForOrganization(tenant.organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
++  const report = status.state === 'ready' ? await getMarcomAttributionReport(origin, process.env.MARCOM_REPORTING_TOKEN, mappedTenantId) : null;
++  const money = (value: number | null | undefined) => value == null ? 'Unknown' : new Intl.NumberFormat('vi-VN', { style: 'currency', currency: report?.currency ?? 'VND', maximumFractionDigits: 0 }).format(value);
++  return <main className="page">
++    <PageHeader title="Attribution" description="Exact first-party order references with unattributed revenue preserved." showDescription />
++    <p><Link className="button secondary small" href="/dashboard/marcom">Business overview</Link></p>
++    <section className="card" aria-label="Attribution reporting">
++      <div className="card-head"><h2>Attribution runs</h2><span className="card-note">{report?.provenance ?? 'No report loaded'}</span></div>
++      <div className="card-body">
++        {status.state === 'ready' && !report ? <div className="error-callout" role="alert">Attribution reporting is unavailable for this workspace mapping.</div> : null}
++        {report?.rows.length ? <div className="table-wrap"><table><thead><tr><th>Model</th><th>Run</th><th>Currency</th><th>Allocated revenue</th><th>Unattributed revenue</th><th>Orders</th><th>Last run</th></tr></thead><tbody>{report.rows.map(row => <tr key={`${row.model_version}:${row.run_id}`}><td>{row.model_version}</td><td>{row.run_id}</td><td>{row.currency}</td><td>{money(row.allocated_revenue)}</td><td>{money(row.unattributed_revenue)}</td><td>{row.order_rows}</td><td>{row.last_run_at}</td></tr>)}</tbody></table></div> : <p className="empty">No attribution run is available. Ingest approved CRM or n8n events, then execute the deterministic attribution worker.</p>}
++      </div>
++    </section>
++  </main>;
++}
+diff --git a/apps/cloud/app/dashboard/marcom/page.tsx b/apps/cloud/app/dashboard/marcom/page.tsx
+index 150477f0..21a4643f 100644
+--- a/apps/cloud/app/dashboard/marcom/page.tsx
++++ b/apps/cloud/app/dashboard/marcom/page.tsx
+@@ -27,6 +27,7 @@ export default async function MarcomAnalyticsPage({ searchParams }: { searchPara
+   return <main className="page">
+     <PageHeader title="MarCom Analytics" description="Marketing and revenue reporting for this workspace." showDescription />
+     <p><Link className="button secondary small" href="/dashboard/marcom/commerce">Commerce</Link></p>
++    <p><Link className="button secondary small" href="/dashboard/marcom/attribution">Attribution</Link></p>
+     <section className="card" aria-label="MarCom reporting">
+       <div className="card-head"><h2>Business Overview</h2><span className="card-note">{report?.provenance ?? 'No report loaded'}</span></div>
+       <div className="card-body stack">
+diff --git a/apps/cloud/components/dashboard-navigation.tsx b/apps/cloud/components/dashboard-navigation.tsx
+index 8b1c2782..ed971413 100644
+--- a/apps/cloud/components/dashboard-navigation.tsx
++++ b/apps/cloud/components/dashboard-navigation.tsx
+@@ -11,6 +11,7 @@ const ROUTES: Record<string, [string, 'grid' | 'list']> = {
+   '/dashboard/analytics': ['Analytics & tracking', 'list'],
+   '/dashboard/marcom': ['MarCom Analytics', 'grid'],
+   '/dashboard/marcom/commerce': ['Commerce', 'list'],
++  '/dashboard/marcom/attribution': ['Attribution', 'list'],
+   '/dashboard/connections': ['Ad platforms', 'list'],
+   '/dashboard/agents': ['AI assistants', 'list'],
+   '/dashboard/assets': ['Creative library', 'grid'],
+diff --git a/apps/cloud/components/shell.tsx b/apps/cloud/components/shell.tsx
+index fbce331c..29125f9c 100644
+--- a/apps/cloud/components/shell.tsx
++++ b/apps/cloud/components/shell.tsx
+@@ -36,6 +36,9 @@ export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, children }:
+           <DashboardLink href="/dashboard/marcom/commerce">
+             <PiChartBar aria-hidden="true" />Commerce
+           </DashboardLink>
++          <DashboardLink href="/dashboard/marcom/attribution">
++            <PiChartBar aria-hidden="true" />Attribution
++          </DashboardLink>
+         </nav>}
+         <div className="sidebar-lower">{tenant.planUsage}<UtilityNav canManageOrganization={canManageOrganization} /></div>
+         <div className="sidebar-foot">
+diff --git a/apps/cloud/lib/marcom-analytics.ts b/apps/cloud/lib/marcom-analytics.ts
+index 942a8394..5e4e373b 100644
+--- a/apps/cloud/lib/marcom-analytics.ts
++++ b/apps/cloud/lib/marcom-analytics.ts
+@@ -97,6 +97,24 @@ export async function getMarcomCommerceReport(origin: string | null, token: stri
+   return await response.json() as MarcomCommerceReport;
+ }
+ 
++export type MarcomAttributionReport = {
++  currency: string;
++  timezone: string;
++  provenance: string;
++  rows: Array<{ model_version: string; run_id: string; currency: string; allocated_revenue: number | null; unattributed_revenue: number | null; order_rows: number; last_run_at: string }>;
++};
++
++export async function getMarcomAttributionReport(origin: string | null, token: string | undefined,
++  tenantId: string | null | undefined): Promise<MarcomAttributionReport | null> {
++  if (!origin || !token || !tenantId) return null;
++  const query = new URLSearchParams({ tenant: tenantId });
++  const response = await fetch(`${origin}/reporting/attribution?${query}`, {
++    cache: 'no-store', headers: { Authorization: `Bearer ${token}` },
++  });
++  if (!response.ok) return null;
++  return await response.json() as MarcomAttributionReport;
++}
++
+ export type MarcomAuditResult = {
+   status: string;
+   coverage: number;
+diff --git a/apps/cloud/test/marcom-analytics.test.ts b/apps/cloud/test/marcom-analytics.test.ts
+index 0c961dd4..b2871ab0 100644
+--- a/apps/cloud/test/marcom-analytics.test.ts
++++ b/apps/cloud/test/marcom-analytics.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'vitest';
+-import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, getMarcomCommerceReport, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
++import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, getMarcomAttributionReport, getMarcomCommerceReport, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+ 
+ describe('MarCom Analytics navigation', () => {
+   it.each(['http://127.0.0.1:4173', 'https://analytics.example.com'])('accepts the configured origin %s', (origin) => {
+@@ -95,4 +95,19 @@ describe('MarCom Analytics navigation', () => {
+       expect(request?.url).toContain('tenant=tenant-a');
+     } finally { globalThis.fetch = originalFetch; }
+   });
++
++  it('requests attribution summaries through the mapped server-side bridge', async () => {
++    const originalFetch = globalThis.fetch;
++    let request: Request | undefined;
++    globalThis.fetch = (async (input, init) => {
++      request = new Request(input, init);
++      return new Response(JSON.stringify({ currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', provenance: 'First-party exact-reference attribution', rows: [] }), { status: 200 });
++    }) as typeof fetch;
++    try {
++      const report = await getMarcomAttributionReport('http://127.0.0.1:4173', 'server-token', 'tenant-a');
++      expect(report?.rows).toHaveLength(0);
++      expect(request?.headers.get('authorization')).toBe('Bearer server-token');
++      expect(request?.url).toContain('/reporting/attribution?tenant=tenant-a');
++    } finally { globalThis.fetch = originalFetch; }
++  });
+ });

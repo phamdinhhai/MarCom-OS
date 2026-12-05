@@ -1,0 +1,159 @@
+From 03de76597c5473e856f112960647f9e4a1355ac3 Mon Sep 17 00:00:00 2001
+From: Codex <codex@local.invalid>
+Date: Thu, 3 Dec 2026 23:27:21 +0700
+Subject: [PATCH 1/8] Link MarCom Analytics and update transitive dependency
+
+---
+ apps/cloud/.env.example                  |  2 ++
+ apps/cloud/components/shell.tsx          |  8 ++++++++
+ apps/cloud/lib/marcom-analytics.ts       | 12 ++++++++++++
+ apps/cloud/test/marcom-analytics.test.ts | 20 ++++++++++++++++++++
+ pnpm-lock.yaml                           | 11 +++++++----
+ pnpm-workspace.yaml                      |  2 ++
+ 6 files changed, 51 insertions(+), 4 deletions(-)
+ create mode 100644 apps/cloud/lib/marcom-analytics.ts
+ create mode 100644 apps/cloud/test/marcom-analytics.test.ts
+
+diff --git a/apps/cloud/.env.example b/apps/cloud/.env.example
+index 859a9797..f2cc83af 100644
+--- a/apps/cloud/.env.example
++++ b/apps/cloud/.env.example
+@@ -6,6 +6,8 @@ SUPABASE_DB_URL=postgresql://postgres:postgres@127.0.0.1:55322/postgres
+ ADPORT_DB_ROLE=adport_backend
+ 
+ ADPORT_CLOUD_BASE_URL=http://localhost:3000
++# Optional independent MarCom Analytics login. Set an HTTPS origin or a local loopback origin.
++MARCOM_ANALYTICS_ORIGIN=
+ # Generate independently: openssl rand -base64 32
+ ADPORT_CLOUD_ENCRYPTION_KEY=base64_encoded_32_byte_key
+ # Generate independently: openssl rand -hex 32
+diff --git a/apps/cloud/components/shell.tsx b/apps/cloud/components/shell.tsx
+index 0a650cb8..ad692cd7 100644
+--- a/apps/cloud/components/shell.tsx
++++ b/apps/cloud/components/shell.tsx
+@@ -5,6 +5,8 @@ import { BrandLockup } from '@/components/logos';
+ import { ContextNav, Nav, SidebarFrame, UtilityNav } from '@/components/nav';
+ import { SupportWidget } from '@/components/support-widget';
+ import { ProfileAvatar } from '@/components/profile-identity';
++import { marcomAnalyticsUrl } from '@/lib/marcom-analytics';
++import { PiChartBar } from 'react-icons/pi';
+ 
+ export interface ShellTenant {
+   organizationName: string;
+@@ -18,6 +20,7 @@ export interface ShellTenant {
+ 
+ export function Shell({ tenant, pendingApprovals = 0, children }: { tenant: ShellTenant; pendingApprovals?: number; children: React.ReactNode }) {
+   const canManageOrganization = ['owner', 'admin'].includes(tenant.organizationRole);
++  const analyticsUrl = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN);
+   return (
+     <DashboardNavigation><div className="app-shell">
+       <a className="skip-link" href="#content">Skip to content</a>
+@@ -26,6 +29,11 @@ export function Shell({ tenant, pendingApprovals = 0, children }: { tenant: Shel
+         workspace={tenant.projectSwitcher ?? tenant.organizationName}
+       >
+         <Nav pendingApprovals={pendingApprovals} />
++        {analyticsUrl && <nav className="nav" aria-label="MarCom OS">
++          <a href={analyticsUrl} target="_blank" rel="noopener noreferrer">
++            <PiChartBar aria-hidden="true" />MarCom Analytics
++          </a>
++        </nav>}
+         <div className="sidebar-lower">{tenant.planUsage}<UtilityNav canManageOrganization={canManageOrganization} /></div>
+         <div className="sidebar-foot">
+           <DashboardLink className="user sidebar-account" href="/dashboard/preferences" aria-label="Account settings">
+diff --git a/apps/cloud/lib/marcom-analytics.ts b/apps/cloud/lib/marcom-analytics.ts
+new file mode 100644
+index 00000000..2701d8a5
+--- /dev/null
++++ b/apps/cloud/lib/marcom-analytics.ts
+@@ -0,0 +1,12 @@
++export function marcomAnalyticsUrl(value: string | undefined): string | null {
++  if (!value || value !== value.trim()) return null;
++  try {
++    const url = new URL(value);
++    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
++    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return null;
++    if (url.username || url.password || url.search || url.hash || url.pathname !== '/') return null;
++    return url.origin;
++  } catch {
++    return null;
++  }
++}
+diff --git a/apps/cloud/test/marcom-analytics.test.ts b/apps/cloud/test/marcom-analytics.test.ts
+new file mode 100644
+index 00000000..f04e1586
+--- /dev/null
++++ b/apps/cloud/test/marcom-analytics.test.ts
+@@ -0,0 +1,20 @@
++import { describe, expect, it } from 'vitest';
++import { marcomAnalyticsUrl } from '@/lib/marcom-analytics';
++
++describe('MarCom Analytics navigation', () => {
++  it.each(['http://127.0.0.1:4173', 'https://analytics.example.com'])('accepts the configured origin %s', (origin) => {
++    expect(marcomAnalyticsUrl(origin)).toBe(origin);
++  });
++
++  it.each([
++    undefined,
++    'javascript:alert(1)',
++    'http://analytics.example.com',
++    'https://user:password@analytics.example.com',
++    'https://analytics.example.com/report',
++    'https://analytics.example.com/?token=example',
++    'https://analytics.example.com/#workspace',
++  ])('omits invalid configuration %s', (value) => {
++    expect(marcomAnalyticsUrl(value)).toBeNull();
++  });
++});
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index e68f060a..156c7884 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -4,6 +4,9 @@ settings:
+   autoInstallPeers: true
+   excludeLinksFromLockfile: false
+ 
++overrides:
++  cross-spawn@>=7.0.0 <7.1.0: 7.1.0
++
+ importers:
+ 
+   .:
+@@ -1926,8 +1929,8 @@ packages:
+     resolution: {integrity: sha512-ei8Aos7ja0weRpFzJnEA9UHJ/7XQmqglbRwnf2ATjcB9Wq874VKH9kfjjirM6UhU2/E5fFYadylyhFldcqSidQ==}
+     engines: {node: '>=18'}
+ 
+-  cross-spawn@7.0.6:
+-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
++  cross-spawn@7.1.0:
++    resolution: {integrity: sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==}
+     engines: {node: '>= 8'}
+ 
+   cssstyle@4.6.0:
+@@ -2894,7 +2897,7 @@ snapshots:
+   '@modelcontextprotocol/client@2.4.0':
+     dependencies:
+       '@modelcontextprotocol/core': 2.4.0
+-      cross-spawn: 7.0.6
++      cross-spawn: 7.1.0
+       eventsource: 3.0.7
+       eventsource-parser: 3.1.0
+       jose: 6.2.8
+@@ -3323,7 +3326,7 @@ snapshots:
+ 
+   cookie@1.1.1: {}
+ 
+-  cross-spawn@7.0.6:
++  cross-spawn@7.1.0:
+     dependencies:
+       path-key: 3.1.1
+       shebang-command: 2.0.0
+diff --git a/pnpm-workspace.yaml b/pnpm-workspace.yaml
+index 0ac75c19..1d9d0cd7 100644
+--- a/pnpm-workspace.yaml
++++ b/pnpm-workspace.yaml
+@@ -3,3 +3,5 @@ packages:
+   - "apps/*"
+ allowBuilds:
+   esbuild: true
++overrides:
++  'cross-spawn@>=7.0.0 <7.1.0': 7.1.0

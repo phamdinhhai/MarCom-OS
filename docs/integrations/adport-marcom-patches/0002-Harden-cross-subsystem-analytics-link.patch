@@ -1,0 +1,124 @@
+From 5a3eeca20f67f7ee7ffd94fe648111d6a875af29 Mon Sep 17 00:00:00 2001
+From: Codex <codex@local.invalid>
+Date: Thu, 3 Dec 2026 23:41:45 +0700
+Subject: [PATCH 2/8] Harden cross-subsystem analytics link
+
+---
+ apps/cloud/.env.example                  | 2 +-
+ apps/cloud/app/dashboard/layout.tsx      | 7 +++++--
+ apps/cloud/components/shell.tsx          | 6 +++---
+ apps/cloud/lib/marcom-analytics.ts       | 6 ++++--
+ apps/cloud/test/marcom-analytics.test.ts | 9 +++++++--
+ 5 files changed, 20 insertions(+), 10 deletions(-)
+
+diff --git a/apps/cloud/.env.example b/apps/cloud/.env.example
+index f2cc83af..5c15b4e8 100644
+--- a/apps/cloud/.env.example
++++ b/apps/cloud/.env.example
+@@ -6,7 +6,7 @@ SUPABASE_DB_URL=postgresql://postgres:postgres@127.0.0.1:55322/postgres
+ ADPORT_DB_ROLE=adport_backend
+ 
+ ADPORT_CLOUD_BASE_URL=http://localhost:3000
+-# Optional independent MarCom Analytics login. Set an HTTPS origin or a local loopback origin.
++# Optional MarCom Analytics login. Use an HTTPS or loopback origin on a distinct hostname.
+ MARCOM_ANALYTICS_ORIGIN=
+ # Generate independently: openssl rand -base64 32
+ ADPORT_CLOUD_ENCRYPTION_KEY=base64_encoded_32_byte_key
+diff --git a/apps/cloud/app/dashboard/layout.tsx b/apps/cloud/app/dashboard/layout.tsx
+index 8e37e9f6..b18ca796 100644
+--- a/apps/cloud/app/dashboard/layout.tsx
++++ b/apps/cloud/app/dashboard/layout.tsx
+@@ -11,13 +11,15 @@ import { headers } from 'next/headers';
+ import { REQUEST_PATH_HEADER, safeDashboardReturnPath } from '@/lib/return-path';
+ import { UpgradeProvider } from '@/components/upgrade-context';
+ import { upgradeBillingOptions } from '@/lib/cloud/billing-options';
++import { marcomAnalyticsUrl } from '@/lib/marcom-analytics';
+ 
+ export const dynamic = 'force-dynamic';
+ 
+ export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
+   const tenant = await requireDashboardTenant();
++  const requestHeaders = await headers();
+   if (!tenant.onboardingCompletedAt && !tenant.onboardingSkippedAt && ['owner', 'admin'].includes(tenant.role)) {
+-    const destination = safeDashboardReturnPath((await headers()).get(REQUEST_PATH_HEADER));
++    const destination = safeDashboardReturnPath(requestHeaders.get(REQUEST_PATH_HEADER));
+     if (!['/dashboard/billing', '/dashboard/preferences', '/dashboard/policies', '/dashboard/projects', '/dashboard/organization', '/dashboard/developer'].includes(new URL(destination, 'https://adport.invalid').pathname)) {
+       redirect('/onboarding?return_to=' + encodeURIComponent(destination));
+     }
+@@ -32,7 +34,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
+     <Shell tenant={{ organizationName: tenant.organizationName, userName: tenant.userName, avatarUrl: tenant.userAvatarUrl,
+       role: tenant.role, organizationRole: tenant.organizationRole,
+       projectSwitcher: <ProjectSwitcher projects={tenant.projects} currentProjectId={tenant.organizationId} />,
+-      planUsage: <SidebarPlanUsage plan={entitlement.plan} usage={usage} /> }} pendingApprovals={pendingApprovals}>
++      planUsage: <SidebarPlanUsage plan={entitlement.plan} usage={usage} /> }} pendingApprovals={pendingApprovals}
++      analyticsUrl={marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, requestHeaders.get('host'))}>
+       {children}
+       <ProductAnalytics key={`${tenant.userId}:${tenant.organizationId}`} />
+     </Shell>
+diff --git a/apps/cloud/components/shell.tsx b/apps/cloud/components/shell.tsx
+index ad692cd7..0dbc3f94 100644
+--- a/apps/cloud/components/shell.tsx
++++ b/apps/cloud/components/shell.tsx
+@@ -5,7 +5,6 @@ import { BrandLockup } from '@/components/logos';
+ import { ContextNav, Nav, SidebarFrame, UtilityNav } from '@/components/nav';
+ import { SupportWidget } from '@/components/support-widget';
+ import { ProfileAvatar } from '@/components/profile-identity';
+-import { marcomAnalyticsUrl } from '@/lib/marcom-analytics';
+ import { PiChartBar } from 'react-icons/pi';
+ 
+ export interface ShellTenant {
+@@ -18,9 +17,10 @@ export interface ShellTenant {
+   planUsage?: React.ReactNode;
+ }
+ 
+-export function Shell({ tenant, pendingApprovals = 0, children }: { tenant: ShellTenant; pendingApprovals?: number; children: React.ReactNode }) {
++export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, children }: {
++  tenant: ShellTenant; pendingApprovals?: number; analyticsUrl?: string | null; children: React.ReactNode;
++}) {
+   const canManageOrganization = ['owner', 'admin'].includes(tenant.organizationRole);
+-  const analyticsUrl = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN);
+   return (
+     <DashboardNavigation><div className="app-shell">
+       <a className="skip-link" href="#content">Skip to content</a>
+diff --git a/apps/cloud/lib/marcom-analytics.ts b/apps/cloud/lib/marcom-analytics.ts
+index 2701d8a5..e985f516 100644
+--- a/apps/cloud/lib/marcom-analytics.ts
++++ b/apps/cloud/lib/marcom-analytics.ts
+@@ -1,7 +1,9 @@
+-export function marcomAnalyticsUrl(value: string | undefined): string | null {
+-  if (!value || value !== value.trim()) return null;
++export function marcomAnalyticsUrl(value: string | undefined, adportHost: string | null = null): string | null {
++  if (!value || value !== value.trim() || !adportHost) return null;
+   try {
+     const url = new URL(value);
++    // Host-only session cookies are scoped by hostname, including across ports.
++    if (new URL(`http://${adportHost}`).hostname === url.hostname) return null;
+     const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return null;
+     if (url.username || url.password || url.search || url.hash || url.pathname !== '/') return null;
+diff --git a/apps/cloud/test/marcom-analytics.test.ts b/apps/cloud/test/marcom-analytics.test.ts
+index f04e1586..c9ad5486 100644
+--- a/apps/cloud/test/marcom-analytics.test.ts
++++ b/apps/cloud/test/marcom-analytics.test.ts
+@@ -3,7 +3,7 @@ import { marcomAnalyticsUrl } from '@/lib/marcom-analytics';
+ 
+ describe('MarCom Analytics navigation', () => {
+   it.each(['http://127.0.0.1:4173', 'https://analytics.example.com'])('accepts the configured origin %s', (origin) => {
+-    expect(marcomAnalyticsUrl(origin)).toBe(origin);
++    expect(marcomAnalyticsUrl(origin, 'localhost:3100')).toBe(origin);
+   });
+ 
+   it.each([
+@@ -15,6 +15,11 @@ describe('MarCom Analytics navigation', () => {
+     'https://analytics.example.com/?token=example',
+     'https://analytics.example.com/#workspace',
+   ])('omits invalid configuration %s', (value) => {
+-    expect(marcomAnalyticsUrl(value)).toBeNull();
++    expect(marcomAnalyticsUrl(value, 'localhost:3100')).toBeNull();
++  });
++
++  it('omits the link when host-only sessions would share a hostname', () => {
++    expect(marcomAnalyticsUrl('http://127.0.0.1:4173', '127.0.0.1:3100')).toBeNull();
++    expect(marcomAnalyticsUrl('https://analytics.example.com', null)).toBeNull();
+   });
+ });

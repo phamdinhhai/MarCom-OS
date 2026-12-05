@@ -45,4 +45,6 @@ Adport fork `69c7b74e` now includes a native Attribution dashboard that consumes
 
 Attribution execution is now fixture-verified in P0-012. The existing worker ledger claims an attribution partition, runs exact-reference matching and persists balanced results atomically. Next attribution gate is live CRM/n8n evidence and owner policy.
 
+Adport fork reproducibility is documented in `docs/integrations/ADPORT_FORK_MANIFEST.md` with upstream pin `be2b4d0e37a...`, fork commit `69c7b74e` and eight applyable patches. No dedicated remote was created because owner authorization is still required.
+
 Direct provider reads and historical sync use separate entry points. Provider order value, payment timestamp, net sales and settled revenue are presented separately. [Decision](../adr/0007-direct-provider-operations.md) · [Evidence](../evidence/P0-004.md)

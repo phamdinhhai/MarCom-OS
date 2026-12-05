@@ -1,0 +1,22 @@
+From 490cd94a6c27412645189b1b3378793688cf414c Mon Sep 17 00:00:00 2001
+From: Codex <codex@local.invalid>
+Date: Thu, 3 Dec 2026 23:45:50 +0700
+Subject: [PATCH 3/8] Scope analytics link to separate host
+
+---
+ apps/cloud/app/dashboard/layout.tsx | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/apps/cloud/app/dashboard/layout.tsx b/apps/cloud/app/dashboard/layout.tsx
+index b18ca796..f4d505a0 100644
+--- a/apps/cloud/app/dashboard/layout.tsx
++++ b/apps/cloud/app/dashboard/layout.tsx
+@@ -35,7 +35,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
+       role: tenant.role, organizationRole: tenant.organizationRole,
+       projectSwitcher: <ProjectSwitcher projects={tenant.projects} currentProjectId={tenant.organizationId} />,
+       planUsage: <SidebarPlanUsage plan={entitlement.plan} usage={usage} /> }} pendingApprovals={pendingApprovals}
+-      analyticsUrl={marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, requestHeaders.get('host'))}>
++      analyticsUrl={marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host'))}>
+       {children}
+       <ProductAnalytics key={`${tenant.userId}:${tenant.organizationId}`} />
+     </Shell>

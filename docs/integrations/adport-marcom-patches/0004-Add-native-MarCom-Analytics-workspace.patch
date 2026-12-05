@@ -1,0 +1,152 @@
+From b03672dd22a753e2cf0906a40e1ae8d8339f48e4 Mon Sep 17 00:00:00 2001
+From: Codex <codex@local.invalid>
+Date: Fri, 4 Dec 2026 08:40:48 +0700
+Subject: [PATCH 4/8] Add native MarCom Analytics workspace
+
+---
+ apps/cloud/app/dashboard/marcom/page.tsx      | 31 +++++++++++++++++++
+ .../cloud/components/dashboard-navigation.tsx |  1 +
+ apps/cloud/components/shell.tsx               |  4 +--
+ apps/cloud/lib/marcom-analytics.ts            | 25 +++++++++++++++
+ apps/cloud/test/marcom-analytics.test.ts      | 26 +++++++++++++++-
+ 5 files changed, 84 insertions(+), 3 deletions(-)
+ create mode 100644 apps/cloud/app/dashboard/marcom/page.tsx
+
+diff --git a/apps/cloud/app/dashboard/marcom/page.tsx b/apps/cloud/app/dashboard/marcom/page.tsx
+new file mode 100644
+index 00000000..f37c512a
+--- /dev/null
++++ b/apps/cloud/app/dashboard/marcom/page.tsx
+@@ -0,0 +1,31 @@
++import { headers } from 'next/headers';
++import { DashboardLink as Link } from '@/components/dashboard-navigation';
++import { PageHeader } from '@/components/ui';
++import { requireDashboardTenant } from '@/lib/cloud/dashboard';
++import { getMarcomAnalyticsStatus, marcomAnalyticsUrl } from '@/lib/marcom-analytics';
++
++export const metadata = { title: 'MarCom Analytics' };
++
++export default async function MarcomAnalyticsPage() {
++  const tenant = await requireDashboardTenant();
++  const requestHeaders = await headers();
++  const origin = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN,
++    requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host'));
++  const status = await getMarcomAnalyticsStatus(origin);
++  return <main className="page">
++    <PageHeader title="MarCom Analytics" description="Marketing and revenue reporting for this workspace." showDescription />
++    <section className="card" aria-label="MarCom Analytics connection">
++      <div className="card-head"><h2>Analytics bridge</h2><span className={`status ${status.state === 'ready' ? '' : status.state === 'unavailable' ? 'critical' : 'warn'}`}>{status.state.replace('_', ' ')}</span></div>
++      <div className="card-body stack">
++        <p>{status.detail}</p>
++        <dl className="detail-list">
++          <dt>Workspace</dt><dd>{tenant.organizationName}</dd>
++          <dt>Authentication</dt><dd>Separate MarCom session</dd>
++          <dt>Credentials</dt><dd>Never sent through this bridge</dd>
++          <dt>Data contract</dt><dd>Reporting v1, provenance-aware</dd>
++        </dl>
++        {status.origin ? <a className="button" href={status.origin} target="_blank" rel="noopener noreferrer">Open MarCom Analytics</a> : <Link className="button secondary" href="/dashboard/organization">Configure service</Link>}
++      </div>
++    </section>
++  </main>;
++}
+diff --git a/apps/cloud/components/dashboard-navigation.tsx b/apps/cloud/components/dashboard-navigation.tsx
+index 6890de98..46147857 100644
+--- a/apps/cloud/components/dashboard-navigation.tsx
++++ b/apps/cloud/components/dashboard-navigation.tsx
+@@ -9,6 +9,7 @@ const ROUTES: Record<string, [string, 'grid' | 'list']> = {
+   '/dashboard': ['Overview', 'grid'],
+   '/dashboard/accounts': ['Ad accounts', 'list'],
+   '/dashboard/analytics': ['Analytics & tracking', 'list'],
++  '/dashboard/marcom': ['MarCom Analytics', 'grid'],
+   '/dashboard/connections': ['Ad platforms', 'list'],
+   '/dashboard/agents': ['AI assistants', 'list'],
+   '/dashboard/assets': ['Creative library', 'grid'],
+diff --git a/apps/cloud/components/shell.tsx b/apps/cloud/components/shell.tsx
+index 0dbc3f94..2470e949 100644
+--- a/apps/cloud/components/shell.tsx
++++ b/apps/cloud/components/shell.tsx
+@@ -30,9 +30,9 @@ export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, children }:
+       >
+         <Nav pendingApprovals={pendingApprovals} />
+         {analyticsUrl && <nav className="nav" aria-label="MarCom OS">
+-          <a href={analyticsUrl} target="_blank" rel="noopener noreferrer">
++          <DashboardLink href="/dashboard/marcom">
+             <PiChartBar aria-hidden="true" />MarCom Analytics
+-          </a>
++          </DashboardLink>
+         </nav>}
+         <div className="sidebar-lower">{tenant.planUsage}<UtilityNav canManageOrganization={canManageOrganization} /></div>
+         <div className="sidebar-foot">
+diff --git a/apps/cloud/lib/marcom-analytics.ts b/apps/cloud/lib/marcom-analytics.ts
+index e985f516..97cf4b65 100644
+--- a/apps/cloud/lib/marcom-analytics.ts
++++ b/apps/cloud/lib/marcom-analytics.ts
+@@ -12,3 +12,28 @@ export function marcomAnalyticsUrl(value: string | undefined, adportHost: string
+     return null;
+   }
+ }
++
++export type MarcomAnalyticsStatus = {
++  state: 'not_configured' | 'unavailable' | 'ready';
++  origin: string | null;
++  detail: string;
++};
++
++export async function getMarcomAnalyticsStatus(origin: string | null): Promise<MarcomAnalyticsStatus> {
++  if (!origin) return { state: 'not_configured', origin: null, detail: 'The analytics origin is not configured.' };
++  const controller = new AbortController();
++  const timeout = setTimeout(() => controller.abort(), 2000);
++  try {
++    const response = await fetch(`${origin}/healthz`, { cache: 'no-store', signal: controller.signal });
++    if (!response.ok) return { state: 'unavailable', origin, detail: `Analytics returned HTTP ${response.status}.` };
++    const payload = await response.json() as { service?: string; contract?: string; status?: string };
++    if (payload.service !== 'marcom-analytics' || payload.contract !== 'reporting-v1' || payload.status !== 'ok') {
++      return { state: 'unavailable', origin, detail: 'Analytics responded without the expected reporting contract.' };
++    }
++    return { state: 'ready', origin, detail: 'Reporting contract is reachable. Sign in to MarCom Analytics separately.' };
++  } catch {
++    return { state: 'unavailable', origin, detail: 'Analytics is unavailable from the Adport server.' };
++  } finally {
++    clearTimeout(timeout);
++  }
++}
+diff --git a/apps/cloud/test/marcom-analytics.test.ts b/apps/cloud/test/marcom-analytics.test.ts
+index c9ad5486..2a691d50 100644
+--- a/apps/cloud/test/marcom-analytics.test.ts
++++ b/apps/cloud/test/marcom-analytics.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'vitest';
+-import { marcomAnalyticsUrl } from '@/lib/marcom-analytics';
++import { getMarcomAnalyticsStatus, marcomAnalyticsUrl } from '@/lib/marcom-analytics';
+ 
+ describe('MarCom Analytics navigation', () => {
+   it.each(['http://127.0.0.1:4173', 'https://analytics.example.com'])('accepts the configured origin %s', (origin) => {
+@@ -22,4 +22,28 @@ describe('MarCom Analytics navigation', () => {
+     expect(marcomAnalyticsUrl('http://127.0.0.1:4173', '127.0.0.1:3100')).toBeNull();
+     expect(marcomAnalyticsUrl('https://analytics.example.com', null)).toBeNull();
+   });
++
++  it('accepts the reporting health contract without forwarding credentials', async () => {
++    const originalFetch = globalThis.fetch;
++    let request: Request | undefined;
++    globalThis.fetch = (async (input, init) => {
++      request = new Request(input, init);
++      return new Response(JSON.stringify({ service: 'marcom-analytics', status: 'ok', contract: 'reporting-v1' }), { status: 200 });
++    }) as typeof fetch;
++    try {
++      expect(await getMarcomAnalyticsStatus('http://127.0.0.1:4173')).toMatchObject({ state: 'ready' });
++      expect(request?.url).toBe('http://127.0.0.1:4173/healthz');
++      expect(request?.headers.get('authorization')).toBeNull();
++    } finally {
++      globalThis.fetch = originalFetch;
++    }
++  });
++
++  it('reports unavailable and not-configured states', async () => {
++    expect(await getMarcomAnalyticsStatus(null)).toMatchObject({ state: 'not_configured' });
++    const originalFetch = globalThis.fetch;
++    globalThis.fetch = (async () => new Response('offline', { status: 503 })) as typeof fetch;
++    try { expect(await getMarcomAnalyticsStatus('http://127.0.0.1:4173')).toMatchObject({ state: 'unavailable' }); }
++    finally { globalThis.fetch = originalFetch; }
++  });
+ });

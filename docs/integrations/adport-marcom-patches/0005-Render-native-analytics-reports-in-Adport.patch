@@ -1,0 +1,189 @@
+From 582acb39f2b82307e39722622ba26f460d14b6a5 Mon Sep 17 00:00:00 2001
+From: Codex <codex@local.invalid>
+Date: Fri, 4 Dec 2026 10:37:53 +0700
+Subject: [PATCH 5/8] Render native analytics reports in Adport
+
+---
+ apps/cloud/.env.example                  |  2 ++
+ apps/cloud/app/dashboard/marcom/page.tsx | 42 ++++++++++++++++++++++--
+ apps/cloud/lib/marcom-analytics.ts       | 36 ++++++++++++++++++++
+ apps/cloud/test/marcom-analytics.test.ts | 23 ++++++++++++-
+ 4 files changed, 100 insertions(+), 3 deletions(-)
+
+diff --git a/apps/cloud/.env.example b/apps/cloud/.env.example
+index 5c15b4e8..09da8d0b 100644
+--- a/apps/cloud/.env.example
++++ b/apps/cloud/.env.example
+@@ -8,6 +8,8 @@ ADPORT_DB_ROLE=adport_backend
+ ADPORT_CLOUD_BASE_URL=http://localhost:3000
+ # Optional MarCom Analytics login. Use an HTTPS or loopback origin on a distinct hostname.
+ MARCOM_ANALYTICS_ORIGIN=
++MARCOM_REPORTING_TOKEN=
++MARCOM_REPORTING_TENANT_MAP={}
+ # Generate independently: openssl rand -base64 32
+ ADPORT_CLOUD_ENCRYPTION_KEY=base64_encoded_32_byte_key
+ # Generate independently: openssl rand -hex 32
+diff --git a/apps/cloud/app/dashboard/marcom/page.tsx b/apps/cloud/app/dashboard/marcom/page.tsx
+index f37c512a..b936e78a 100644
+--- a/apps/cloud/app/dashboard/marcom/page.tsx
++++ b/apps/cloud/app/dashboard/marcom/page.tsx
+@@ -2,24 +2,62 @@ import { headers } from 'next/headers';
+ import { DashboardLink as Link } from '@/components/dashboard-navigation';
+ import { PageHeader } from '@/components/ui';
+ import { requireDashboardTenant } from '@/lib/cloud/dashboard';
+-import { getMarcomAnalyticsStatus, marcomAnalyticsUrl } from '@/lib/marcom-analytics';
++import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+ 
+ export const metadata = { title: 'MarCom Analytics' };
+ 
+-export default async function MarcomAnalyticsPage() {
++export default async function MarcomAnalyticsPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+   const tenant = await requireDashboardTenant();
+   const requestHeaders = await headers();
+   const origin = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN,
+     requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host'));
+   const status = await getMarcomAnalyticsStatus(origin);
++  const params = await searchParams ?? {};
++  const today = new Date().toISOString().slice(0, 10);
++  const from = typeof params.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(params.from) ? params.from : today;
++  const to = typeof params.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(params.to) ? params.to : from;
++  const compare = params.compare === '1';
++  const mappedTenantId = marcomTenantIdForOrganization(tenant.organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
++  const report = status.state === 'ready' ? await getMarcomAnalyticsReport(origin, process.env.MARCOM_REPORTING_TOKEN,
++    mappedTenantId, from, to, compare) : null;
++  const money = (value: number | null | undefined) => value == null ? 'Unknown' : new Intl.NumberFormat('vi-VN', { style: 'currency', currency: report?.currency ?? 'VND', maximumFractionDigits: 0 }).format(value);
++  const metric = (key: string) => report?.period.current[key] ?? null;
+   return <main className="page">
+     <PageHeader title="MarCom Analytics" description="Marketing and revenue reporting for this workspace." showDescription />
++    <section className="card" aria-label="MarCom reporting">
++      <div className="card-head"><h2>Business Overview</h2><span className="card-note">{report?.provenance ?? 'No report loaded'}</span></div>
++      <div className="card-body stack">
++        <form className="performance-toolbar" method="get">
++          <label>From <input className="control-input" type="date" name="from" defaultValue={from} /></label>
++          <label>To <input className="control-input" type="date" name="to" defaultValue={to} /></label>
++          <label><input type="checkbox" name="compare" value="1" defaultChecked={compare} /> Previous period</label>
++          <button className="button small" type="submit">Apply</button>
++        </form>
++        {status.state === 'ready' && !report ? <div className="error-callout" role="alert">Reporting data is unavailable for this server-side workspace mapping.</div> : null}
++        {report ? <>
++          <div className="metrics" aria-label="Business metrics">
++            <div className="metric"><div className="metric-label">Ad spend</div><div className="metric-value">{money(metric('spend'))}</div></div>
++            <div className="metric"><div className="metric-label">Net revenue</div><div className="metric-value">{money(metric('net_revenue'))}</div></div>
++            <div className="metric"><div className="metric-label">MER</div><div className="metric-value">{metric('mer') == null ? 'Unknown' : `${metric('mer')!.toFixed(2)}×`}</div></div>
++            <div className="metric"><div className="metric-label">Contribution profit</div><div className="metric-value">{money(metric('contribution_profit'))}</div></div>
++          </div>
++          <p className="hint">{report.period.from} → {report.period.to} · {report.currency} · {report.timezone} · {report.completeness.complete ? 'Complete period' : 'Partial or unknown inputs'}</p>
++          <div className="dashboard-grid">
++            <section className="card"><div className="card-head"><h3>Revenue and spend trend</h3></div><div className="card-body"><div className="stack">{report.trends.map(point => <div key={point.date} className="connection-top"><span>{point.date}</span><span>{money(point.revenue)} · {money(point.spend)}</span></div>)}</div></div></section>
++            <section className="card"><div className="card-head"><h3>Advertising spend</h3></div><div className="card-body"><div className="stack">{report.spend_breakdown.map(item => <div key={item.channel} className="connection-top"><span>{item.channel}</span><strong>{money(item.value)}</strong></div>)}</div></div></section>
++            <section className="card"><div className="card-head"><h3>Revenue by sales channel</h3></div><div className="card-body"><div className="stack">{report.revenue_breakdown.map(item => <div key={item.channel} className="connection-top"><span>{item.channel}</span><strong>{money(item.value)}</strong></div>)}</div></div></section>
++          </div>
++          {compare && report.period.previous ? <section className="card"><div className="card-head"><h3>Previous period</h3></div><div className="card-body"><p>{report.period.previous_from} → {report.period.previous_to}</p><p>Revenue {money(report.period.previous.net_revenue)} · MER {report.period.previous.mer == null ? 'Unknown' : `${report.period.previous.mer.toFixed(2)}×`} · Contribution {money(report.period.previous.contribution_profit)}</p></div></section> : null}
++        </> : null}
++      </div>
++    </section>
+     <section className="card" aria-label="MarCom Analytics connection">
+       <div className="card-head"><h2>Analytics bridge</h2><span className={`status ${status.state === 'ready' ? '' : status.state === 'unavailable' ? 'critical' : 'warn'}`}>{status.state.replace('_', ' ')}</span></div>
+       <div className="card-body stack">
+         <p>{status.detail}</p>
+         <dl className="detail-list">
+           <dt>Workspace</dt><dd>{tenant.organizationName}</dd>
++          <dt>MarCom tenant mapping</dt><dd>{mappedTenantId ? 'Configured server-side' : 'Not configured'}</dd>
+           <dt>Authentication</dt><dd>Separate MarCom session</dd>
+           <dt>Credentials</dt><dd>Never sent through this bridge</dd>
+           <dt>Data contract</dt><dd>Reporting v1, provenance-aware</dd>
+diff --git a/apps/cloud/lib/marcom-analytics.ts b/apps/cloud/lib/marcom-analytics.ts
+index 97cf4b65..0165f3e1 100644
+--- a/apps/cloud/lib/marcom-analytics.ts
++++ b/apps/cloud/lib/marcom-analytics.ts
+@@ -19,6 +19,17 @@ export type MarcomAnalyticsStatus = {
+   detail: string;
+ };
+ 
++export function marcomTenantIdForOrganization(organizationId: string, mapping: string | undefined): string | null {
++  if (!mapping) return null;
++  try {
++    const parsed = JSON.parse(mapping) as Record<string, unknown>;
++    const tenant = parsed[organizationId];
++    return typeof tenant === 'string' && /^[0-9a-f-]{36}$/i.test(tenant) ? tenant : null;
++  } catch {
++    return null;
++  }
++}
++
+ export async function getMarcomAnalyticsStatus(origin: string | null): Promise<MarcomAnalyticsStatus> {
+   if (!origin) return { state: 'not_configured', origin: null, detail: 'The analytics origin is not configured.' };
+   const controller = new AbortController();
+@@ -37,3 +48,28 @@ export async function getMarcomAnalyticsStatus(origin: string | null): Promise<M
+     clearTimeout(timeout);
+   }
+ }
++
++export type MarcomAnalyticsReport = {
++  currency: string;
++  timezone: string;
++  provenance: string;
++  completeness: { ads_rows: number; report_days: number; expected_days: number; complete: boolean };
++  period: {
++    from: string; to: string; current: Record<string, number | null>;
++    previous: Record<string, number | null> | null; previous_from: string | null; previous_to: string | null;
++  };
++  trends: Array<{ date: string; spend: number | null; revenue: number | null }>;
++  spend_breakdown: Array<{ channel: string; value: number | null }>;
++  revenue_breakdown: Array<{ channel: string; value: number | null }>;
++};
++
++export async function getMarcomAnalyticsReport(origin: string | null, token: string | undefined,
++  tenantId: string | null | undefined, from: string, to: string, compare: boolean): Promise<MarcomAnalyticsReport | null> {
++  if (!origin || !token || !tenantId) return null;
++  const query = new URLSearchParams({ tenant: tenantId, from, to, ...(compare ? { compare: '1' } : {}) });
++  const response = await fetch(`${origin}/reporting/summary?${query}`, {
++    cache: 'no-store', headers: { Authorization: `Bearer ${token}` },
++  });
++  if (!response.ok) return null;
++  return await response.json() as MarcomAnalyticsReport;
++}
+diff --git a/apps/cloud/test/marcom-analytics.test.ts b/apps/cloud/test/marcom-analytics.test.ts
+index 2a691d50..cc2f528a 100644
+--- a/apps/cloud/test/marcom-analytics.test.ts
++++ b/apps/cloud/test/marcom-analytics.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'vitest';
+-import { getMarcomAnalyticsStatus, marcomAnalyticsUrl } from '@/lib/marcom-analytics';
++import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+ 
+ describe('MarCom Analytics navigation', () => {
+   it.each(['http://127.0.0.1:4173', 'https://analytics.example.com'])('accepts the configured origin %s', (origin) => {
+@@ -39,6 +39,12 @@ describe('MarCom Analytics navigation', () => {
+     }
+   });
+ 
++  it('resolves only an explicit server-side organization mapping', () => {
++    expect(marcomTenantIdForOrganization('org-a', JSON.stringify({ 'org-a': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }))).toBe('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
++    expect(marcomTenantIdForOrganization('org-b', JSON.stringify({ 'org-a': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }))).toBeNull();
++    expect(marcomTenantIdForOrganization('org-a', '{invalid')).toBeNull();
++  });
++
+   it('reports unavailable and not-configured states', async () => {
+     expect(await getMarcomAnalyticsStatus(null)).toMatchObject({ state: 'not_configured' });
+     const originalFetch = globalThis.fetch;
+@@ -46,4 +52,19 @@ describe('MarCom Analytics navigation', () => {
+     try { expect(await getMarcomAnalyticsStatus('http://127.0.0.1:4173')).toMatchObject({ state: 'unavailable' }); }
+     finally { globalThis.fetch = originalFetch; }
+   });
++
++  it('requests reports server-side with the mapped tenant and bearer token', async () => {
++    const originalFetch = globalThis.fetch;
++    let request: Request | undefined;
++    globalThis.fetch = (async (input, init) => {
++      request = new Request(input, init);
++      return new Response(JSON.stringify({ currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', provenance: 'CSV fixture', completeness: { ads_rows: 1, report_days: 1, expected_days: 1, complete: true }, period: { from: '2026-12-01', to: '2026-12-01', current: { spend: 100, net_revenue: 470, mer: 4.7, contribution_profit: 80 }, previous: null, previous_from: null, previous_to: null }, trends: [], spend_breakdown: [], revenue_breakdown: [] }), { status: 200 });
++    }) as typeof fetch;
++    try {
++      const report = await getMarcomAnalyticsReport('http://127.0.0.1:4173', 'server-token', 'tenant-a', '2026-12-01', '2026-12-01', false);
++      expect(report?.period.current.mer).toBe(4.7);
++      expect(request?.headers.get('authorization')).toBe('Bearer server-token');
++      expect(request?.url).toContain('tenant=tenant-a');
++    } finally { globalThis.fetch = originalFetch; }
++  });
+ });

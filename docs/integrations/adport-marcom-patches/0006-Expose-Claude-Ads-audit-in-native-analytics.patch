@@ -1,0 +1,119 @@
+From dc2d49c4235ff50006d5761dc0a85fa75e1a1d7e Mon Sep 17 00:00:00 2001
+From: Codex <codex@local.invalid>
+Date: Fri, 4 Dec 2026 11:00:58 +0700
+Subject: [PATCH 6/8] Expose Claude Ads audit in native analytics
+
+---
+ apps/cloud/.env.example                  |  2 ++
+ apps/cloud/app/dashboard/marcom/page.tsx | 12 +++++++++++-
+ apps/cloud/lib/marcom-analytics.ts       | 21 +++++++++++++++++++++
+ apps/cloud/test/marcom-analytics.test.ts | 14 +++++++++++++-
+ 4 files changed, 47 insertions(+), 2 deletions(-)
+
+diff --git a/apps/cloud/.env.example b/apps/cloud/.env.example
+index 09da8d0b..d8d69771 100644
+--- a/apps/cloud/.env.example
++++ b/apps/cloud/.env.example
+@@ -10,6 +10,8 @@ ADPORT_CLOUD_BASE_URL=http://localhost:3000
+ MARCOM_ANALYTICS_ORIGIN=
+ MARCOM_REPORTING_TOKEN=
+ MARCOM_REPORTING_TENANT_MAP={}
++MARCOM_AUDIT_CONNECTION_ID=
++MARCOM_AUDIT_ACCOUNT_ID=
+ # Generate independently: openssl rand -base64 32
+ ADPORT_CLOUD_ENCRYPTION_KEY=base64_encoded_32_byte_key
+ # Generate independently: openssl rand -hex 32
+diff --git a/apps/cloud/app/dashboard/marcom/page.tsx b/apps/cloud/app/dashboard/marcom/page.tsx
+index b936e78a..af63f07d 100644
+--- a/apps/cloud/app/dashboard/marcom/page.tsx
++++ b/apps/cloud/app/dashboard/marcom/page.tsx
+@@ -2,7 +2,7 @@ import { headers } from 'next/headers';
+ import { DashboardLink as Link } from '@/components/dashboard-navigation';
+ import { PageHeader } from '@/components/ui';
+ import { requireDashboardTenant } from '@/lib/cloud/dashboard';
+-import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
++import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+ 
+ export const metadata = { title: 'MarCom Analytics' };
+ 
+@@ -20,6 +20,8 @@ export default async function MarcomAnalyticsPage({ searchParams }: { searchPara
+   const mappedTenantId = marcomTenantIdForOrganization(tenant.organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
+   const report = status.state === 'ready' ? await getMarcomAnalyticsReport(origin, process.env.MARCOM_REPORTING_TOKEN,
+     mappedTenantId, from, to, compare) : null;
++  const audit = params.audit === '1' && status.state === 'ready' ? await getMarcomAudit(origin, process.env.MARCOM_REPORTING_TOKEN,
++    mappedTenantId, process.env.MARCOM_AUDIT_CONNECTION_ID, process.env.MARCOM_AUDIT_ACCOUNT_ID, from) : null;
+   const money = (value: number | null | undefined) => value == null ? 'Unknown' : new Intl.NumberFormat('vi-VN', { style: 'currency', currency: report?.currency ?? 'VND', maximumFractionDigits: 0 }).format(value);
+   const metric = (key: string) => report?.period.current[key] ?? null;
+   return <main className="page">
+@@ -48,6 +50,14 @@ export default async function MarcomAnalyticsPage({ searchParams }: { searchPara
+             <section className="card"><div className="card-head"><h3>Revenue by sales channel</h3></div><div className="card-body"><div className="stack">{report.revenue_breakdown.map(item => <div key={item.channel} className="connection-top"><span>{item.channel}</span><strong>{money(item.value)}</strong></div>)}</div></div></section>
+           </div>
+           {compare && report.period.previous ? <section className="card"><div className="card-head"><h3>Previous period</h3></div><div className="card-body"><p>{report.period.previous_from} → {report.period.previous_to}</p><p>Revenue {money(report.period.previous.net_revenue)} · MER {report.period.previous.mer == null ? 'Unknown' : `${report.period.previous.mer.toFixed(2)}×`} · Contribution {money(report.period.previous.contribution_profit)}</p></div></section> : null}
++          <section className="card"><div className="card-head"><h3>Marketing Audit</h3><span className="card-note">Read-only Claude Ads diagnostics</span></div><div className="card-body stack">
++            {!audit ? <Link className="button secondary small" href={`?from=${from}&to=${to}&${compare ? 'compare=1&' : ''}audit=1`}>Run audit</Link> : <>
++              <p>{audit.provenance} · Coverage {Math.round(audit.coverage * 100)}% · {audit.status.replace('_', ' ')}</p>
++              <p>Health score: {audit.health_score == null ? 'Insufficient data' : audit.health_score}</p>
++              {audit.anomalies.length ? <ul>{audit.anomalies.map(item => <li key={item}>{item}</li>)}</ul> : null}
++              {audit.recommendations.length ? <ul>{audit.recommendations.map(item => <li key={item}>{item}</li>)}</ul> : null}
++            </>}
++          </div></section>
+         </> : null}
+       </div>
+     </section>
+diff --git a/apps/cloud/lib/marcom-analytics.ts b/apps/cloud/lib/marcom-analytics.ts
+index 0165f3e1..950a06df 100644
+--- a/apps/cloud/lib/marcom-analytics.ts
++++ b/apps/cloud/lib/marcom-analytics.ts
+@@ -73,3 +73,24 @@ export async function getMarcomAnalyticsReport(origin: string | null, token: str
+   if (!response.ok) return null;
+   return await response.json() as MarcomAnalyticsReport;
+ }
++
++export type MarcomAuditResult = {
++  status: string;
++  coverage: number;
++  provenance: string;
++  health_score: number | null;
++  wasted_spend: number | null;
++  anomalies: string[];
++  recommendations: string[];
++};
++
++export async function getMarcomAudit(origin: string | null, token: string | undefined, tenantId: string | null | undefined,
++  connectionId: string | undefined, accountId: string | undefined, day: string): Promise<MarcomAuditResult | null> {
++  if (!origin || !token || !tenantId || !connectionId || !accountId) return null;
++  const query = new URLSearchParams({ tenant: tenantId, connection: connectionId, account: accountId, day });
++  const response = await fetch(`${origin}/reporting/audit?${query}`, {
++    cache: 'no-store', headers: { Authorization: `Bearer ${token}` },
++  });
++  if (!response.ok) return null;
++  return await response.json() as MarcomAuditResult;
++}
+diff --git a/apps/cloud/test/marcom-analytics.test.ts b/apps/cloud/test/marcom-analytics.test.ts
+index cc2f528a..aad55f9f 100644
+--- a/apps/cloud/test/marcom-analytics.test.ts
++++ b/apps/cloud/test/marcom-analytics.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'vitest';
+-import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
++import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+ 
+ describe('MarCom Analytics navigation', () => {
+   it.each(['http://127.0.0.1:4173', 'https://analytics.example.com'])('accepts the configured origin %s', (origin) => {
+@@ -67,4 +67,16 @@ describe('MarCom Analytics navigation', () => {
+       expect(request?.url).toContain('tenant=tenant-a');
+     } finally { globalThis.fetch = originalFetch; }
+   });
++
++  it('requests the read-only audit through the server-side bridge', async () => {
++    const originalFetch = globalThis.fetch;
++    let request: Request | undefined;
++    globalThis.fetch = (async (input, init) => { request = new Request(input, init); return new Response(JSON.stringify({ status: 'insufficient_data', coverage: 0.75, provenance: 'Provider fixture', health_score: null, wasted_spend: null, anomalies: [], recommendations: [] }), { status: 200 }); }) as typeof fetch;
++    try {
++      const audit = await getMarcomAudit('http://127.0.0.1:4173', 'server-token', 'tenant-a', 'connection-a', '123', '2026-12-01');
++      expect(audit?.status).toBe('insufficient_data');
++      expect(request?.headers.get('authorization')).toBe('Bearer server-token');
++      expect(request?.url).toContain('connection=connection-a');
++    } finally { globalThis.fetch = originalFetch; }
++  });
+ });
