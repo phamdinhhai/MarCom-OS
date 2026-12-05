@@ -33,7 +33,7 @@ VND and Asia/Ho_Chi_Minh remain provisional defaults. [Decision](../adr/0006-pro
 - Tests passed: `npm.cmd test` (14, including attribution contracts), n8n contract tests (3), and `python -u -B scripts/local_dashboard.py --test --browser` including PostgREST, worker, Chromium, role and tenant isolation.
 - G09 and live portions of G04 remain blocked or partial because no authorized provider assets, scopes or vault references are available. Release remains NO-GO.
 
-Adport fork `3c5bcbba` now includes the native Commerce route and sidebar link. The bridge is build/typecheck/contract verified, but Docker was unavailable for the required cross-application fixture browser verification. Keep FORK-04 REVIEW until that test is rerun.
+Adport fork `3c5bcbba` now includes the native Commerce route and sidebar link. Root fixture/reporting verification passed after Docker recovery. Keep FORK-04 REVIEW until authenticated cross-application Adport UAT is rerun.
 
 Attribution runtime persistence is implemented in migration `20261205000100_attribution_events.sql` with scoped ingestion and summary reporting. `scripts/test-db.ps1` passed the new insert/replay/conflict assertions and all existing SQL/worker regressions. Live CRM/n8n matching and browser UAT remain open.
 
@@ -41,6 +41,6 @@ Next executable action: connect the validated attribution contract to an approve
 
 Attribution contract slice completed in P0-008. Event validation, replay deduplication, exact source-order matching and unattributed revenue are covered by 14 passing Node tests. The contract is not an active CRM/n8n ingestion route and does not satisfy the live G13 gate.
 
-Adport fork `69c7b74e` now includes a native Attribution dashboard that consumes the server-side summary contract. Focused bridge tests and typecheck pass. Browser verification and durable SQL execution remain pending Docker availability.
+Adport fork `69c7b74e` now includes a native Attribution dashboard that consumes the server-side summary contract. Focused bridge tests, typecheck, production build and root SQL/fixture verification pass. Authenticated Adport UAT remains open.
 
 Direct provider reads and historical sync use separate entry points. Provider order value, payment timestamp, net sales and settled revenue are presented separately. [Decision](../adr/0007-direct-provider-operations.md) · [Evidence](../evidence/P0-004.md)
