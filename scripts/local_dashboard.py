@@ -15,6 +15,7 @@ from uuid import UUID
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 from provider_fixtures import fixture_environment, provision, seed
+from csv_import import supabase_request
 
 ROOT = Path(__file__).resolve().parents[1]
 DB_IMAGE = "public.ecr.aws/supabase/postgres@sha256:8630950b489ecc70563300180287a98c192a4a48f5ae00b4febdaeea1abe85de"
@@ -108,6 +109,32 @@ def cli_import(env, kind):
     return json.loads(run.stdout)
 
 
+def attribution_fixture(env, tenant):
+    events = [dict(schemaVersion="1.0.0", eventId="fixture-touch-order-001", eventType="touchpoint",
+                   occurredAt="2026-12-01T08:00:00+07:00", referenceId="fixture-utm-001",
+                   source="fixture-crm", orderReference="order-001", currency="VND",
+                   payload=dict(channel="paid_social"))]
+    previous = {key: os.environ.get(key) for key in ("MARCOM_LOCAL_REST_URL", "MARCOM_ACCESS_TOKEN")}
+    os.environ.update(MARCOM_LOCAL_REST_URL=env["MARCOM_LOCAL_REST_URL"], MARCOM_ACCESS_TOKEN=env["MARCOM_ACCESS_TOKEN"])
+    try:
+        supabase_request("rpc/ingest_attribution_events", env["MARCOM_ACCESS_TOKEN"],
+                         dict(p_connection_id=CONNECTION, p_events=events))
+    finally:
+        for key, value in previous.items():
+            if value is None: os.environ.pop(key, None)
+            else: os.environ[key] = value
+    worker = env["MARCOM_FIXTURE_WORKER_DB"]
+    run = subprocess.run(["node", str(ROOT / "scripts" / "attribution_fixture_job.js"), tenant, CONNECTION,
+                          "fixture-attribution-run"], env=dict(env, MARCOM_ATTRIBUTION_WORKER_DB=worker),
+                         capture_output=True, text=True, timeout=20)
+    if run.returncode:
+        raise RuntimeError("Attribution fixture job failed: " + run.stderr.strip())
+    result = json.loads(run.stdout)
+    if result["allocatedRevenue"] != 470000000 or result["unattributedRevenue"] != 2000000:
+        raise RuntimeError("Unexpected attribution fixture reconciliation: " + json.dumps(result))
+    print("PASS: attribution fixture execution and balanced result persistence", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test", action="store_true", help="run HTTP and dashboard assertions then remove the stack")
@@ -164,6 +191,7 @@ def main():
             assert cli_import(env, kind)["changed_rows"] == 0
         print("PASS: CSV CLI HTTP commit on disposable Supabase Postgres/PostgREST and zero-change replay", flush=True)
         seed(env, TENANT, args.test)
+        attribution_fixture(env, TENANT)
         web_port = 0 if args.test else args.port
         web = subprocess.Popen([sys.executable, "-B", str(ROOT / "apps" / "web" / "server.py"), "--port", str(web_port)],
                                env=env, stdout=subprocess.PIPE, text=True)

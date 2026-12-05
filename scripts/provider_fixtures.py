@@ -21,6 +21,7 @@ FIXTURES = {
 
 def provision(tenant, password):
     sql = [f"create role marcom_fixture_worker login in role marcom_job_worker password '{password}';"]
+    sql.append(f"insert into marcom_private.worker_scopes (database_login, tenant_id, connection_id, resource, partition_key) values ('marcom_fixture_worker', '{tenant}', 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', 'attribution', 'fixture');")
     for connection, (provider, asset, resources) in FIXTURES.items():
         sql.append(f"""
 insert into public.platform_connections (id, tenant_id, provider, status)

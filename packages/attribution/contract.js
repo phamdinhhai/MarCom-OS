@@ -70,10 +70,10 @@ function attributeRevenue({ orders, touchpoints, modelVersion = 'last-exact-orde
     if (selected) {
       allocated += eligible;
       results.push({ canonicalOrderId: order.canonicalOrderId, touchpointId: selected.eventId,
-        allocatedRevenue: eligible, modelVersion, evidence: 'exact_source_order_reference' });
+        allocatedRevenue: eligible, currency: order.currency, modelVersion, evidence: 'exact_source_order_reference' });
     } else {
       results.push({ canonicalOrderId: order.canonicalOrderId, touchpointId: null,
-        allocatedRevenue: 0, unattributedRevenue: eligible, modelVersion, evidence: 'unmatched' });
+        allocatedRevenue: 0, unattributedRevenue: eligible, currency: order.currency, modelVersion, evidence: 'unmatched' });
     }
   }
   return { modelVersion, results, allocatedRevenue: allocated,
