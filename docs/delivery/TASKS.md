@@ -92,6 +92,11 @@ Add entry below for every attempted task: date/session ID, task ID, owner, statu
 - G04 / FORK-03 → Connection Center catalog completed by adopting native `ProviderConnections` and adding a thin readiness presentation. Google Ads, Meta Ads and TikTok Ads are visible with configuration-required states. Commerce cards expose existing SDK-backed Shopee, TikTok Shop and KiotViet server-profile paths. [Evidence](../evidence/P0-016.md)
 - Typecheck and production build passed. Live OAuth and commerce reads remain owner-gated.
 
+### P0-017 · 2026-12-05 · Owner Codex
+
+- G04 / G07 / G08 / G09 → reused existing provider operation runners, SDK adapters and worker fixtures. Full root Chromium/HTTP lifecycle passed for six provider displays, direct reads, sync gates, replay and tenant denial. Commerce catalog cards link to the existing operations route. [Evidence](../evidence/P0-017.md)
+- Next action: connected-account report error matrix and one owner-authorized Commerce profile lifecycle.
+
 ### Initial task notes
 - 2026-12-03: Board seeded from planning; BOOT-01, SRC-01, AUTH-01 are READY. Owners and repository baseline TBD.
 

@@ -23,6 +23,12 @@
 - Typecheck, production build and authenticated styled browser verification passed. Evidence: [P0-016](../evidence/P0-016.md) and `../evidence/P0-016-connections.png`.
 - Live provider authorization remains blocked on owner credentials, app approval, scopes and asset grants. Release remains NO-GO.
 
+## 2026-12-05 P0-017 connectivity fixture lifecycle
+
+- Existing provider operation runners, SDK adapters, worker ledger and fixture transports passed the full root browser/HTTP lifecycle. Commerce cards now link to the existing Commerce operations route.
+- `npm.cmd test` passed 16 tests. `python -u -B scripts/local_dashboard.py --test --browser` passed fixture persistence, six provider displays, direct reads, sync gates, CSV reconciliation and tenant isolation.
+- Evidence: [P0-017](../evidence/P0-017.md). Live credentials, app approval and owner asset grants remain external blockers.
+
 Last updated 2026-12-04, session P0-006 / North Star. [Task board](TASKS.md) · [Session log](SESSION_LOG.md)
 
 | Area | State |
