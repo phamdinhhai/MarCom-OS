@@ -1,0 +1,99 @@
+From e2ba7d0561315d395841917a2e457e463aa6685f Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Ph=E1=BA=A1m=20=C4=90=C3=ACnh=20H=E1=BA=A3i?=
+ <phamdinhhai1672003@gmail.com>
+Date: Sun, 6 Dec 2026 00:08:41 +0700
+Subject: [PATCH] Add deterministic read-only MCP client
+
+---
+ apps/cloud/lib/cloud/mcp-client.ts | 46 ++++++++++++++++++++++++++++++
+ apps/cloud/test/mcp-client.test.ts | 25 ++++++++++++++++
+ 2 files changed, 71 insertions(+)
+ create mode 100644 apps/cloud/lib/cloud/mcp-client.ts
+ create mode 100644 apps/cloud/test/mcp-client.test.ts
+
+diff --git a/apps/cloud/lib/cloud/mcp-client.ts b/apps/cloud/lib/cloud/mcp-client.ts
+new file mode 100644
+index 00000000..31312dc3
+--- /dev/null
++++ b/apps/cloud/lib/cloud/mcp-client.ts
+@@ -0,0 +1,46 @@
++import 'server-only';
++import { Client, StreamableHTTPClientTransport, type CallToolResult, type Tool, type Transport } from '@modelcontextprotocol/client';
++
++const DEFAULT_READ_ONLY_TOOLS = new Set(['accounts_list', 'report', 'audit_preview', 'capabilities_list']);
++
++export function createMcpHttpTransport(url: string, accessToken?: string): StreamableHTTPClientTransport {
++  const endpoint = new URL(url);
++  if (endpoint.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname)) {
++    throw new Error('MCP endpoints must use HTTPS unless they target local loopback.');
++  }
++  return new StreamableHTTPClientTransport(endpoint, accessToken ? { requestInit: { headers: { Authorization: `Bearer ${accessToken}` } } } : undefined);
++}
++
++export type McpReadWorkflow = {
++  server: { name: string; version: string } | null;
++  tools: string[];
++  result: CallToolResult;
++};
++
++export async function callMcpReadTool({
++  transport,
++  tool,
++  args = {},
++  allowedTools = DEFAULT_READ_ONLY_TOOLS,
++}: {
++  transport: Transport;
++  tool: string;
++  args?: Record<string, unknown>;
++  allowedTools?: ReadonlySet<string>;
++}): Promise<McpReadWorkflow> {
++  if (!allowedTools.has(tool)) throw new Error(`MCP tool is not allowlisted for read execution: ${tool}`);
++  const client = new Client({ name: 'marcom-os', version: '1.0.0' });
++  try {
++    await client.connect(transport);
++    const catalog = await client.listTools();
++    const selected = catalog.tools.find((item: Tool) => item.name === tool);
++    if (!selected) throw new Error(`MCP server does not expose the requested tool: ${tool}`);
++    if (selected.annotations?.readOnlyHint === false) throw new Error(`MCP tool is not read-only: ${tool}`);
++    const result = await client.callTool({ name: tool, arguments: args });
++    if (result.isError) throw new Error(`MCP read tool failed: ${tool}`);
++    const server = client.getServerVersion();
++    return { server: server ? { name: server.name, version: server.version } : null, tools: catalog.tools.map(item => item.name), result };
++  } finally {
++    await client.close().catch(() => undefined);
++  }
++}
+diff --git a/apps/cloud/test/mcp-client.test.ts b/apps/cloud/test/mcp-client.test.ts
+new file mode 100644
+index 00000000..ea82b12b
+--- /dev/null
++++ b/apps/cloud/test/mcp-client.test.ts
+@@ -0,0 +1,25 @@
++import { describe, expect, it } from 'vitest';
++import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
++import { createMcpServer } from '@adport/mcp';
++import { createMockContext } from '../../../packages/core/test/fixtures/mock-provider.js';
++import { callMcpReadTool } from '@/lib/cloud/mcp-client';
++
++describe('deterministic MCP read client', () => {
++  it('performs handshake, discovers tools and calls an allowlisted read tool without an LLM', async () => {
++    const server = createMcpServer({ runtime: await createMockContext(), catalog: { profile: 'full', providers: null }, scopes: ['tools:read'] });
++    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
++    await server.connect(serverTransport);
++    try {
++      const result = await callMcpReadTool({ transport: clientTransport, tool: 'accounts_list' });
++      expect(result.tools).toContain('accounts_list');
++      expect(result.result.structuredContent).toMatchObject({ accounts: expect.arrayContaining([expect.objectContaining({ id: 'mock-1' })]) });
++    } finally {
++      await server.close();
++    }
++  });
++
++  it('rejects non-allowlisted deterministic writes before opening a transport', async () => {
++    const [clientTransport] = InMemoryTransport.createLinkedPair();
++    await expect(callMcpReadTool({ transport: clientTransport, tool: 'campaign_set_budget' })).rejects.toThrow('not allowlisted');
++  });
++});
+-- 
+2.48.1.windows.1
+

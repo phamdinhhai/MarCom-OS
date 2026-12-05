@@ -97,6 +97,11 @@ Add entry below for every attempted task: date/session ID, task ID, owner, statu
 - G04 / G07 / G08 / G09 → reused existing provider operation runners, SDK adapters and worker fixtures. Full root Chromium/HTTP lifecycle passed for six provider displays, direct reads, sync gates, replay and tenant denial. Commerce catalog cards link to the existing operations route. [Evidence](../evidence/P0-017.md)
 - Next action: connected-account report error matrix and one owner-authorized Commerce profile lifecycle.
 
+### P0-018 · 2026-12-06 · Owner Codex
+
+- CONN-04 → adopted official `@modelcontextprotocol/client` 2.4.0 and implemented deterministic read-only MCP client runtime in Adport. Fixture handshake, discovery, allowlist and call passed. [Evidence](../evidence/P0-018.md)
+- Next action: expose server-side MCP connection test and map authorized MCP account results into existing asset/worker scope.
+
 ### Initial task notes
 - 2026-12-03: Board seeded from planning; BOOT-01, SRC-01, AUTH-01 are READY. Owners and repository baseline TBD.
 

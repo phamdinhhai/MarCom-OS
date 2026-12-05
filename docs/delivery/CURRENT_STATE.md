@@ -29,6 +29,12 @@
 - `npm.cmd test` passed 16 tests. `python -u -B scripts/local_dashboard.py --test --browser` passed fixture persistence, six provider displays, direct reads, sync gates, CSV reconciliation and tenant isolation.
 - Evidence: [P0-017](../evidence/P0-017.md). Live credentials, app approval and owner asset grants remain external blockers.
 
+## 2026-12-06 P0-018 deterministic MCP client
+
+- Fork `e2ba7d05` adopts `@modelcontextprotocol/client` 2.4.0 and implements a server-side read-only MCP client with transport validation, handshake, discovery, allowlist, deterministic calls and close lifecycle.
+- Two local MCP fixture tests pass. No LLM, provider credential or live endpoint is required for deterministic calls.
+- Evidence: [P0-018](../evidence/P0-018.md). Next implementation is Connection Center test action and MCP-to-worker scope mapping.
+
 Last updated 2026-12-04, session P0-006 / North Star. [Task board](TASKS.md) · [Session log](SESSION_LOG.md)
 
 | Area | State |
