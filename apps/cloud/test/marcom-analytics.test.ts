@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, getMarcomCommerceReport, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, getMarcomAttributionReport, getMarcomCommerceReport, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
 
 describe('MarCom Analytics navigation', () => {
   it.each(['http://127.0.0.1:4173', 'https://analytics.example.com'])('accepts the configured origin %s', (origin) => {
@@ -93,6 +93,21 @@ describe('MarCom Analytics navigation', () => {
       expect(request?.headers.get('authorization')).toBe('Bearer server-token');
       expect(request?.url).toContain('/reporting/commerce?');
       expect(request?.url).toContain('tenant=tenant-a');
+    } finally { globalThis.fetch = originalFetch; }
+  });
+
+  it('requests attribution summaries through the mapped server-side bridge', async () => {
+    const originalFetch = globalThis.fetch;
+    let request: Request | undefined;
+    globalThis.fetch = (async (input, init) => {
+      request = new Request(input, init);
+      return new Response(JSON.stringify({ currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', provenance: 'First-party exact-reference attribution', rows: [] }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const report = await getMarcomAttributionReport('http://127.0.0.1:4173', 'server-token', 'tenant-a');
+      expect(report?.rows).toHaveLength(0);
+      expect(request?.headers.get('authorization')).toBe('Bearer server-token');
+      expect(request?.url).toContain('/reporting/attribution?tenant=tenant-a');
     } finally { globalThis.fetch = originalFetch; }
   });
 });

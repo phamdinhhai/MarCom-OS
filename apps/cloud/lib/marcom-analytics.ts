@@ -97,6 +97,24 @@ export async function getMarcomCommerceReport(origin: string | null, token: stri
   return await response.json() as MarcomCommerceReport;
 }
 
+export type MarcomAttributionReport = {
+  currency: string;
+  timezone: string;
+  provenance: string;
+  rows: Array<{ model_version: string; run_id: string; currency: string; allocated_revenue: number | null; unattributed_revenue: number | null; order_rows: number; last_run_at: string }>;
+};
+
+export async function getMarcomAttributionReport(origin: string | null, token: string | undefined,
+  tenantId: string | null | undefined): Promise<MarcomAttributionReport | null> {
+  if (!origin || !token || !tenantId) return null;
+  const query = new URLSearchParams({ tenant: tenantId });
+  const response = await fetch(`${origin}/reporting/attribution?${query}`, {
+    cache: 'no-store', headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) return null;
+  return await response.json() as MarcomAttributionReport;
+}
+
 export type MarcomAuditResult = {
   status: string;
   coverage: number;

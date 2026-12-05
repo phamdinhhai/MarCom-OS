@@ -36,6 +36,9 @@ export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, children }: 
           <DashboardLink href="/dashboard/marcom/commerce">
             <PiChartBar aria-hidden="true" />Commerce
           </DashboardLink>
+          <DashboardLink href="/dashboard/marcom/attribution">
+            <PiChartBar aria-hidden="true" />Attribution
+          </DashboardLink>
         </nav>}
         <div className="sidebar-lower">{tenant.planUsage}<UtilityNav canManageOrganization={canManageOrganization} /></div>
         <div className="sidebar-foot">

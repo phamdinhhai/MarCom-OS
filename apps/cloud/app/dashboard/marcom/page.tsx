@@ -27,6 +27,7 @@ export default async function MarcomAnalyticsPage({ searchParams }: { searchPara
   return <main className="page">
     <PageHeader title="MarCom Analytics" description="Marketing and revenue reporting for this workspace." showDescription />
     <p><Link className="button secondary small" href="/dashboard/marcom/commerce">Commerce</Link></p>
+    <p><Link className="button secondary small" href="/dashboard/marcom/attribution">Attribution</Link></p>
     <section className="card" aria-label="MarCom reporting">
       <div className="card-head"><h2>Business Overview</h2><span className="card-note">{report?.provenance ?? 'No report loaded'}</span></div>
       <div className="card-body stack">
