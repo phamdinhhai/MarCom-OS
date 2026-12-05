@@ -47,6 +47,6 @@ Attribution execution is now fixture-verified in P0-012. The existing worker led
 
 Adport fork reproducibility is documented in `docs/integrations/ADPORT_FORK_MANIFEST.md` with upstream pin `be2b4d0e37a...`, fork commit `69c7b74e` and eight applyable patches. No dedicated remote was created because owner authorization is still required.
 
-Clean reconstruction P0-013 passed. The patched upstream checkout matched the fork tracked tree, dependency builds and typecheck passed, production routes were generated and the app returned HTTP 200 on port 3110. Authenticated browser UAT remains open.
+Clean reconstruction P0-013 passed. The patched upstream checkout matched the fork tracked tree, dependency builds and typecheck passed, production routes were generated and the app returned HTTP 200 on port 3110. Root fixture Chromium passes. The combined explicit-mapping run currently loses its disposable PostgREST container before readiness, so authenticated Adport UAT remains open with a concrete orchestration defect.
 
 Direct provider reads and historical sync use separate entry points. Provider order value, payment timestamp, net sales and settled revenue are presented separately. [Decision](../adr/0007-direct-provider-operations.md) · [Evidence](../evidence/P0-004.md)

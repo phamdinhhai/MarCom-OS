@@ -139,6 +139,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test", action="store_true", help="run HTTP and dashboard assertions then remove the stack")
     parser.add_argument("--browser", action="store_true", help="also run Playwright Chromium in test mode")
+    parser.add_argument("--keep", action="store_true", help="keep disposable dashboard and database after verification")
     parser.add_argument("--port", type=int, default=4173)
     args = parser.parse_args()
     if args.browser and not args.test:
@@ -208,6 +209,9 @@ def main():
             verify(url, rest_url, env["MARCOM_ACCESS_TOKEN"], jwt(signing, VIEWER),
                    jwt(signing, OTHER_OPERATOR), TENANT, OTHER_TENANT, OTHER_CONNECTION,
                    jwt(signing, ADMIN), PENDING_META)
+            if args.keep:
+                print("Keeping fixture dashboard and disposable database", flush=True)
+                return web.wait()
         else:
             return web.wait()
     except KeyboardInterrupt:
@@ -216,9 +220,10 @@ def main():
         if web and web.poll() is None:
             web.terminate()
             web.wait()
-        docker("rm", "-f", rest, check=False)
-        docker("rm", "-f", db, check=False)
-        docker("network", "rm", network, check=False)
+        if not args.keep:
+            docker("rm", "-f", rest, check=False)
+            docker("rm", "-f", db, check=False)
+            docker("network", "rm", network, check=False)
 
 
 if __name__ == "__main__":
