@@ -76,6 +76,12 @@
 ## Task update protocol
 Add entry below for every attempted task: date/session ID, task ID, owner, status transition, files changed, evidence (commands and sanitized outcome), blockers and next action. Mark BLOCKED_PERMISSION in capability ledger when appropriate; a blocked live read is not DONE. Use [task template](../templates/TASK_TEMPLATE.md) for detailed implementation notes. No fabricated checkmarks.
 
+### P0-014 · 2026-12-05 · Owner Codex
+
+- FORK-03 / FORK-04 / FORK-05 → authenticated browser verification completed for the reconstructed Adport shell and native Analytics, Commerce and Attribution routes. The existing local owner account and disposable fixture runtime were used. [Evidence](../evidence/P0-014.md)
+- Native Connections and Accounts rendered their real empty/configuration states. The upstream Reports route returned HTTP 500 with no connected ad accounts and remains REVIEW. No live provider action or owner UAT was claimed.
+- Next action: isolate and fix or document the upstream Reports runtime defect, then repeat the Reports journey. Continue independent connection readiness and authorized Ads/Sales reads when owner grants are available.
+
 ### Initial task notes
 - 2026-12-03: Board seeded from planning; BOOT-01, SRC-01, AUTH-01 are READY. Owners and repository baseline TBD.
 

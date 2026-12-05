@@ -1,5 +1,14 @@
 # Current state — handoff snapshot
 
+## 2026-12-05 P0-014 integrated browser verification
+
+- Authenticated Chromium ran against reconstructed Adport `69c7b74e` at `http://localhost:3110` while MarCom Analytics ran at `http://127.0.0.1:4173`.
+- Native Analytics rendered mapped fixture reporting with spend 100m VND, net revenue 470m VND, MER 4.70x and contribution profit 80m VND.
+- Native Commerce rendered provider orders, line items, returns, products and separated reported, paid, net and unknown settled revenue.
+- Native Attribution rendered `fixture-attribution-run` with 470m allocated and 2m unattributed VND.
+- Connections and Accounts rendered explicit empty/configuration states. The upstream `/dashboard/reports` route returned HTTP 500 with no connected ad account and remains an open defect.
+- Evidence: [P0-014](../evidence/P0-014.md) and screenshots in `../evidence/P0-014-screens/`. This is automated browser verification with fixture data, not owner UAT or live verification.
+
 Last updated 2026-12-04, session P0-006 / North Star. [Task board](TASKS.md) · [Session log](SESSION_LOG.md)
 
 | Area | State |
