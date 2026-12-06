@@ -19,25 +19,41 @@ export type MarcomAnalyticsStatus = {
   detail: string;
 };
 
+export type MarcomConnectionAsset = {
+  asset_id: string;
+  source_type: string;
+  currency: string | null;
+  source_timezone: string | null;
+  live_read_verified_at: string | null;
+  sync: Array<{ resource: string; status: string; error_category: string | null; last_success_at: string | null }>;
+};
+
+export type MarcomConnectionEntry = {
+  id?: string;
+  provider: string;
+  status: string;
+  expired: boolean;
+  revoked: boolean;
+  expires_at: string | null;
+  scopes: unknown[];
+  assets: MarcomConnectionAsset[];
+};
+
 export type MarcomConnectionHealth = {
   tenant: string;
   role: string;
-  connections: Array<{
-    provider: string;
-    status: string;
-    expired: boolean;
-    revoked: boolean;
-    expires_at: string | null;
-    scopes: unknown[];
-    assets: Array<{
-      asset_id: string;
-      source_type: string;
-      currency: string | null;
-      source_timezone: string | null;
-      live_read_verified_at: string | null;
-      sync: Array<{ resource: string; status: string; error_category: string | null; last_success_at: string | null }>;
-    }>;
-  }>;
+  connections: MarcomConnectionEntry[];
+};
+
+export type MarcomConnectionAction = 'discover' | 'test' | 'products' | 'orders' | 'order' | 'disconnect';
+
+export type MarcomConnectionActionResult = {
+  provenance?: string;
+  health?: string;
+  checkedAt?: string;
+  more?: boolean;
+  reload?: boolean;
+  rows?: Array<Record<string, unknown>>;
 };
 
 export async function getMarcomConnectionHealth(origin: string | null, token: string | undefined,
@@ -49,6 +65,66 @@ export async function getMarcomConnectionHealth(origin: string | null, token: st
   });
   if (!response.ok) return null;
   return await response.json() as MarcomConnectionHealth;
+}
+
+export async function runMarcomDirectReadAction(origin: string | null, userToken: string | undefined,
+  input: {
+    tenantId: string;
+    connectionId: string;
+    assetId: string;
+    operation: MarcomConnectionAction;
+    day?: string;
+    recordId?: string;
+  }): Promise<{ ok: true; data: MarcomConnectionActionResult } | { ok: false; status: number; error: string }> {
+  if (!origin || !userToken) return { ok: false, status: 503, error: 'MarCom direct-read session is not configured.' };
+  try {
+    const login = await fetch(`${origin}/login`, {
+      method: 'POST',
+      redirect: 'manual',
+      cache: 'no-store',
+      headers: { Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: userToken }).toString(),
+    });
+    const setCookie = login.headers.get('set-cookie') ?? '';
+    const session = setCookie.match(/(?:^|,\s*)marcom_session=([^;\s]+)/)?.[1];
+    if ((login.status !== 303 && !login.ok) || !session) {
+      return { ok: false, status: 403, error: 'MarCom session authorization was denied.' };
+    }
+    try {
+      const form = new URLSearchParams({
+        tenant: input.tenantId,
+        connection: input.connectionId,
+        asset: input.assetId,
+        operation: input.operation,
+      });
+      if (input.day) form.set('day', input.day);
+      if (input.recordId) form.set('record', input.recordId);
+      const response = await fetch(`${origin}/provider-direct-read`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          Origin: origin,
+          Cookie: `marcom_session=${session}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+      });
+      const payload = await response.json().catch(() => ({})) as MarcomConnectionActionResult & { error?: string };
+      if (!response.ok) {
+        return { ok: false, status: response.status, error: payload.error ?? 'Provider operation unavailable.' };
+      }
+      return { ok: true, data: payload };
+    } finally {
+      await fetch(`${origin}/logout`, {
+        method: 'POST',
+        redirect: 'manual',
+        cache: 'no-store',
+        headers: { Origin: origin, Cookie: `marcom_session=${session}` },
+      }).catch(() => undefined);
+    }
+  } catch {
+    return { ok: false, status: 502, error: 'MarCom direct-read service is unavailable.' };
+  }
 }
 
 export function marcomTenantIdForOrganization(organizationId: string, mapping: string | undefined): string | null {

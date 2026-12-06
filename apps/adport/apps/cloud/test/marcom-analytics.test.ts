@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, getMarcomAttributionReport, getMarcomCommerceReport, getMarcomConnectionHealth, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, getMarcomAttributionReport, getMarcomCommerceReport, getMarcomConnectionHealth, marcomAnalyticsUrl, marcomTenantIdForOrganization, runMarcomDirectReadAction } from '@/lib/marcom-analytics';
 
 describe('MarCom Analytics navigation', () => {
   it.each(['http://127.0.0.1:4173', 'https://analytics.example.com'])('accepts the configured origin %s', (origin) => {
@@ -131,5 +131,80 @@ describe('MarCom Analytics navigation', () => {
       expect(request?.headers.get('authorization')).toBe('Bearer server-token');
       expect(request?.url).toContain('/reporting/attribution?tenant=tenant-a');
     } finally { globalThis.fetch = originalFetch; }
+  });
+
+  it('executes scoped direct reads through a short-lived server-side MarCom session and logs out', async () => {
+    const originalFetch = globalThis.fetch;
+    const calls: Array<{ url: string; method: string; origin: string | null; cookie: string | null; body: string }> = [];
+    globalThis.fetch = (async (input, init) => {
+      const request = new Request(input, init);
+      const body = await request.text();
+      calls.push({
+        url: request.url,
+        method: request.method,
+        origin: request.headers.get('origin'),
+        cookie: request.headers.get('cookie'),
+        body,
+      });
+      if (request.url.endsWith('/login')) {
+        return new Response('', {
+          status: 303,
+          headers: { 'set-cookie': 'marcom_session=session-abc; Path=/; HttpOnly; SameSite=Strict' },
+        });
+      }
+      if (request.url.endsWith('/provider-direct-read')) {
+        return new Response(JSON.stringify({
+          provenance: 'Provider fixture',
+          health: 'Reachable',
+          rows: [{ id: '77', name: 'Fixture KiotViet Branch' }],
+        }), { status: 200 });
+      }
+      if (request.url.endsWith('/logout')) {
+        return new Response('', { status: 303 });
+      }
+      throw new Error('Unexpected fetch URL: ' + request.url);
+    }) as typeof fetch;
+    try {
+      const result = await runMarcomDirectReadAction('http://127.0.0.1:4173', 'user-jwt', {
+        tenantId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        connectionId: '00000000-0000-0000-0000-000000001006',
+        assetId: '77',
+        operation: 'test',
+      });
+      expect(result).toEqual({
+        ok: true,
+        data: { provenance: 'Provider fixture', health: 'Reachable', rows: [{ id: '77', name: 'Fixture KiotViet Branch' }] },
+      });
+      expect(calls.map(item => new URL(item.url).pathname)).toEqual(['/login', '/provider-direct-read', '/logout']);
+      expect(calls[0]?.origin).toBe('http://127.0.0.1:4173');
+      expect(calls[1]?.cookie).toBe('marcom_session=session-abc');
+      expect(calls[1]?.body).toContain('operation=test');
+      expect(calls[1]?.body).toContain('asset=77');
+      expect(calls[2]?.cookie).toBe('marcom_session=session-abc');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('denies direct reads cleanly when server session login is rejected or unconfigured', async () => {
+    expect(await runMarcomDirectReadAction('http://127.0.0.1:4173', undefined, {
+      tenantId: 'tenant-a',
+      connectionId: 'conn-1',
+      assetId: '77',
+      operation: 'test',
+    })).toMatchObject({ ok: false, status: 503 });
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response('Session unavailable', { status: 401 })) as typeof fetch;
+    try {
+      expect(await runMarcomDirectReadAction('http://127.0.0.1:4173', 'expired-jwt', {
+        tenantId: 'tenant-a',
+        connectionId: 'conn-1',
+        assetId: '77',
+        operation: 'test',
+      })).toMatchObject({ ok: false, status: 403 });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

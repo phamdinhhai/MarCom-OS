@@ -25,6 +25,13 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
   const connectionHealth = analyticsStatus.state === 'ready'
     ? await getMarcomConnectionHealth(origin, process.env.MARCOM_REPORTING_TOKEN, mappedTenantId)
     : null;
+  const directActionsEnabled = Boolean(
+    analyticsStatus.state === 'ready'
+    && origin
+    && mappedTenantId
+    && process.env.MARCOM_REPORTING_TOKEN
+    && process.env.MARCOM_DIRECT_READ_TOKEN,
+  );
   return (
     <main className="page">
       <PageHeader
@@ -42,7 +49,14 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
         connections={connections.filter(connection => usesAdAccountSlot(connection.provider)).map(connectionView)}
         oauthProviders={platformOptions(tenant.organizationId, 'advertising')}
       />
-      <CommerceProviderCatalog health={connectionHealth} />
+      <CommerceProviderCatalog
+        organizationId={tenant.organizationId}
+        canManage={canAdminister(tenant)}
+        canOperate={['owner', 'admin', 'editor'].includes(tenant.role)}
+        health={connectionHealth}
+        analyticsOrigin={analyticsStatus.origin}
+        directActionsEnabled={directActionsEnabled}
+      />
     </main>
   );
 }
