@@ -47,15 +47,30 @@ function range(window, cursor, resource) {
   return { updateTimeGe: window.from, updateTimeLt: window.through + 1 };
 }
 
+const AUTH_CODES = new Set([
+  105001, 105002, 105003, 105004, 105005, 105006, 105007, 106001, 106002, 106003, 106004,
+  36004004, 36004005, 36004006,
+]);
+const RATE_LIMIT_CODES = new Set([36009002, 36009003, 105022, 105023]);
+
 async function read(request) {
   try {
     const response = await request();
-    if (response?.code !== 0 || !response.data) throw new Error('Rejected TikTok Shop response');
+    if (response?.code !== 0 || !response.data) {
+      const rejected = new Error('Rejected TikTok Shop response');
+      if (Number.isSafeInteger(response?.code)) rejected.code = response.code;
+      throw rejected;
+    }
     return response.data;
   } catch (err) {
     const error = new Error('TikTok Shop read failed');
-    if (err?.httpStatus === 429) error.category = 'rate_limit';
-    if ([401, 403].includes(err?.httpStatus)) error.code = '42501';
+    const apiCode = Number.isSafeInteger(err?.code) ? err.code : null;
+    if (err?.httpStatus === 429 || (apiCode !== null && RATE_LIMIT_CODES.has(apiCode))) {
+      error.category = 'rate_limit';
+    }
+    if ([401, 403].includes(err?.httpStatus) || (apiCode !== null && AUTH_CODES.has(apiCode))) {
+      error.code = '42501';
+    }
     throw error;
   }
 }

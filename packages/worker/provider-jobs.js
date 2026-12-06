@@ -56,13 +56,59 @@ function commerceRecord(row, a, kind) {
   };
 }
 
-async function readCommerce(reader, a, start, through) {
+const MAX_COMMERCE_PAGES = 5;
+const MAX_CURSOR_LENGTH = 16384;
+
+function parseCommerceCursor(raw, expectedResource, start, through) {
+  if (raw == null) return null;
+  if (typeof raw !== 'string' || !raw || raw.length > MAX_CURSOR_LENGTH) {
+    throw new TypeError('Invalid provider continuation cursor');
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new TypeError('Invalid provider continuation cursor');
+  }
+  return validateCommerceCursor(parsed, expectedResource, start, through);
+}
+
+function validateCommerceCursor(cursor, expectedResource, start, through) {
+  if (cursor == null || typeof cursor !== 'object' || Array.isArray(cursor)) {
+    throw new TypeError('Invalid provider continuation cursor');
+  }
+  if (cursor.resource !== expectedResource || cursor.from !== start || cursor.through !== through) {
+    throw new TypeError('Provider continuation does not match the leased window or resource');
+  }
+  const marker = cursor.marker;
+  const validMarker = (typeof marker === 'string' && marker.length > 0 && marker.length <= 4096) ||
+    (Number.isSafeInteger(marker) && marker >= 1);
+  if (!validMarker) {
+    throw new TypeError('Invalid provider continuation marker');
+  }
+  const serialized = JSON.stringify(cursor);
+  if (serialized.length > MAX_CURSOR_LENGTH) {
+    throw new TypeError('Provider continuation exceeds size limit');
+  }
+  return cursor;
+}
+
+function serializeCommerceCursor(cursor, expectedResource, start, through) {
+  validateCommerceCursor(cursor, expectedResource, start, through);
+  return JSON.stringify(cursor);
+}
+
+async function readCommerce(reader, a, start, through, initialCursor = null) {
   const kind = a.resource === 'provider.orders' ? 'order' : 'refund';
+  const cursorResource = kind === 'order' ? 'orders' : 'refunds';
   const method = kind === 'order' ? 'readOrders' : 'readRefunds';
   const records = new Map();
   const seenCursors = new Set();
-  let cursor = null;
-  for (let index = 0; index < 5; index++) {
+  let cursor = parseCommerceCursor(initialCursor, cursorResource, start, through);
+  if (cursor !== null) {
+    seenCursors.add(JSON.stringify(cursor));
+  }
+  for (let index = 0; index < MAX_COMMERCE_PAGES; index++) {
     const page = await reader[method]({ from: start, through }, cursor);
     for (const row of page.records) {
       const mapped = commerceRecord(row, a, kind);
@@ -71,13 +117,19 @@ async function readCommerce(reader, a, start, through) {
         records.set(mapped.external_id, mapped);
       }
     }
-    if (page.nextCursor === null) return { daily: [], records: [...records.values()] };
-    const key = JSON.stringify(page.nextCursor);
+    if (page.nextCursor === null) {
+      return { daily: [], records: [...records.values()], nextCursor: null };
+    }
+    const key = serializeCommerceCursor(page.nextCursor, cursorResource, start, through);
     if (seenCursors.has(key)) throw new TypeError('Repeated provider continuation');
     seenCursors.add(key);
     cursor = page.nextCursor;
   }
-  throw new TypeError('Provider window exceeds the five-page job budget');
+  return {
+    daily: [],
+    records: [...records.values()],
+    nextCursor: serializeCommerceCursor(cursor, cursorResource, start, through),
+  };
 }
 
 // db is a dedicated connected pg.Client. No raw provider payload or credential is persisted.
@@ -113,15 +165,25 @@ async function runProviderJob(db, scope, window, makeReader) {
     const prior = job.watermark?.valueOf() / 1000;
     const incrementalStart = prior < through ? Math.max(start, Math.floor(prior)) : start;
     const batch = resource === 'provider.ads'
-      ? await readAds(reader, asset, start, end)
-      : await readCommerce(reader, asset, incrementalStart, through);
+      ? { ...(await readAds(reader, asset, start, end)), nextCursor: null }
+      : await readCommerce(reader, asset, incrementalStart, through, job.cursor ?? null);
+    const nextCursor = batch.nextCursor ?? null;
     // Backfill/replay of an earlier complete window must not move the durable watermark backward.
-    const watermark = new Date(Math.max(through * 1000, job.watermark?.valueOf() ?? 0));
+    // When bounded page budget is reached with a continuation cursor, persist null watermark.
+    const watermark = nextCursor === null
+      ? new Date(Math.max(through * 1000, job.watermark?.valueOf() ?? 0))
+      : null;
     const done = await db.query(
       'select marcom_private.finish_provider_sync($1,$2,$3,$4,$5,$6) as changed',
-      [jobId, job.attempt, JSON.stringify(batch.daily), JSON.stringify(batch.records), null, watermark],
+      [jobId, job.attempt, JSON.stringify(batch.daily), JSON.stringify(batch.records), nextCursor, watermark],
     );
-    return { jobId, status: 'succeeded', changed: done.rows[0].changed };
+    return {
+      jobId,
+      status: 'succeeded',
+      changed: done.rows[0].changed,
+      hasMore: nextCursor !== null,
+      cursor: nextCursor,
+    };
   } catch (error) {
     const category = error.code === '42501' ? 'permission' : error instanceof TypeError ||
       ['22023', '23502', '23503', '23514', '21000'].includes(error.code) ? 'schema' :

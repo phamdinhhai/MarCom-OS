@@ -1,5 +1,21 @@
 const { scopedAccounts, timezone, selectedAccount, calendarDay, metric, readTransport, readFailure } = require('./read-contract');
 
+const AUTH_API_CODES = new Set([40001, 40102, 40104, 40105, 40107, 40110, 40111]);
+const RATE_LIMIT_API_CODES = new Set([40100, 40133]);
+
+function classifyTikTokFailure(error) {
+  const apiCode = Number.isSafeInteger(error?.details?.code) ? error.details.code : null;
+  if (apiCode !== null) {
+    if (RATE_LIMIT_API_CODES.has(apiCode)) {
+      return readFailure('TikTok', { category: 'rate_limit' });
+    }
+    if (AUTH_API_CODES.has(apiCode)) {
+      return readFailure('TikTok', { code: '42501' });
+    }
+  }
+  return readFailure('TikTok', error);
+}
+
 function accountId(value) {
   if (typeof value === 'number' && !Number.isSafeInteger(value)) throw new TypeError('TikTok advertiser IDs must be exact');
   const id = String(value ?? '').trim();
@@ -38,7 +54,7 @@ async function createTikTokReader(scope, credentials, fetchImpl = fetch) {
   });
   const trusted = { tenantId: scope.tenantId, connectionId: scope.connectionId };
   const read = async (operation) => { try { return await operation(); } catch (error) {
-    throw readFailure('TikTok', error);
+    throw classifyTikTokFailure(error);
   } };
 
   async function accountDetails(ids) {

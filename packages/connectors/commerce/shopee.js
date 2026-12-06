@@ -42,8 +42,19 @@ function readWindow({ from, through }, cursor, resource) {
   }
 }
 
+const AUTH_ERRORS = new Set([
+  'error_auth', 'error_permission', 'error_sign',
+  'invalid_access_token', 'invalid_acceess_token', 'invalid_refresh_token',
+]);
+const RATE_LIMIT_ERRORS = new Set(['error_rate_limit']);
+
 function resultData(result) {
-  if (result?.error || !result?.response) throw new Error('Shopee read failed');
+  if (result?.error) {
+    const error = new Error('Shopee read failed');
+    error.error = result.error;
+    throw error;
+  }
+  if (!result?.response) throw new Error('Shopee read failed');
   return result.response;
 }
 
@@ -52,8 +63,9 @@ async function call(request) {
     return resultData(await request());
   } catch (error) {
     const failure = new Error('Shopee read failed');
-    if (error?.status === 429 || error?.error === 'error_rate_limit') failure.category = 'rate_limit';
-    if ([401, 403].includes(error?.status)) failure.code = '42501';
+    const apiError = typeof error?.error === 'string' ? error.error : error?.data?.error;
+    if (error?.status === 429 || RATE_LIMIT_ERRORS.has(apiError)) failure.category = 'rate_limit';
+    if ([401, 403].includes(error?.status) || AUTH_ERRORS.has(apiError)) failure.code = '42501';
     throw failure;
   }
 }
