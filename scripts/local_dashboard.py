@@ -63,7 +63,7 @@ def wait_http(url):
         except HTTPError as exc:
             if exc.code < 500:
                 return
-        except (URLError, TimeoutError):
+        except (URLError, TimeoutError, ConnectionError, OSError):
             pass
         time.sleep(0.5)
     raise RuntimeError("Local HTTP service did not become ready")

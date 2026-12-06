@@ -42,6 +42,13 @@
 - Verification from the actual integrated source: `npm.cmd test` passed 22/22; `python -u -B scripts/local_dashboard.py --test --browser` passed; imported Adport package build, Cloud typecheck and Cloud production build passed from `apps/adport`.
 - Runtime boundaries remain separate: the imported Adport application and the root MarCom Data Engine use independent manifests, dependency trees, authentication and runtime services. Authenticated cross-application UAT and live provider verification remain open.
 
+## 2026-12-06 Commerce lifecycle and MCP operations
+
+- Root commit `af95a6a` extends existing Shopee and TikTok Shop adapters with server-side authorization URL/code exchange, scoped refresh-token rotation, bounded shop discovery, endpoint validation, API error classification and TikTok Shop product reads. Existing adapter/worker contracts remain compatible.
+- Root commit `15d56d2` adds the approved MCP operational boundary in imported Adport: fail-closed endpoint registry, server-side credential indirection, explicit read tool allowlist, account scope filtering, deterministic daily-row mapping and tenant/role/origin checks.
+- Fixture verification: root `npm.cmd test` passed 34/34; root Chromium/vertical suite passed. Commerce lifecycle tests use deterministic local SDK transports only; MCP tests use local HTTP/InMemory fixtures only. No live credentials or provider writes were used.
+- QA verified two-runtime fixture startup, health, wrong-bearer/wrong-tenant and action denial paths. Authenticated direct-read action remains blocked because disposable infrastructure has no legitimate token issuance/export path; no JWT was forged. Cloud production build remains environmentally unstable at Windows Next static generation exit `3221226505` after compile/typecheck.
+
 ## 2026-12-06 Connection Center health bridge
 
 - Root `apps/web/server.py` now exposes a server-to-server read-only `/reporting/connections` contract using the existing bearer token and mapped tenant scope. The payload contains sanitized stable connection IDs, provider status, expiry/revocation, scopes, assets and sync health; credentials and `auth_ref` are never returned.

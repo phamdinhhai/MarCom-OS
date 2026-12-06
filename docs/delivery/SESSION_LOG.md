@@ -7,6 +7,13 @@
 - Integrated verification: root `npm.cmd test` 22/22; root disposable browser/vertical test passed; imported workspace package build, `@adport/cloud` typecheck and production build passed. The migrated Cloud build generated 45 static pages including Connections, OAuth, MCP and native MarCom routes.
 - Remaining: authenticated cross-application UAT, live provider verification, and worker/Connection Center operational slices. Subagent API retries remained unavailable due to `ENOTFOUND`; continue in direct execution mode.
 
+## P0-023 — 2026-12-06
+
+- Integrated Shopee/TikTok Shop lifecycle/read parity at `af95a6a`: authorization URL, code exchange, scoped shop discovery, refresh rotation, error classification and TikTok Shop products using existing SDKs and local fixtures.
+- Integrated approved MCP operations at `15d56d2`: endpoint registry, credential indirection, explicit read allowlist, account scope and worker daily-row mapper with route-level auth/origin/org checks.
+- Authenticated QA started actual imported Adport and MarCom runtimes. Health, reporting scope and action denial paths passed; direct-read positive execution remains blocked because the disposable MarCom stack has no legitimate user-token issuance/export path and no interactive admin seed. No token forging or unauthorized credentials used.
+- Root `npm.cmd test` passed 34/34; root browser/vertical passed. Added `wait_http` handling for transient `RemoteDisconnected`/socket `OSError` readiness flakes. Cloud typecheck/focused tests pass; production build still hits Windows Next worker exit `3221226505` during static generation.
+
 ## P0-022 — 2026-12-06
 
 - Integrated Connection Center operational extension at `0d6bd04`: multi-connection/provenance aggregation, truthful future/live/fixture/revoked/expired states, corrected server profile field names, and guarded KiotViet fixture actions through `/api/marcom/connections/action`.
