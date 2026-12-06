@@ -108,6 +108,9 @@ function tikTokShopTransport(input, options) {
   if (route.pathname === '/order/202309/orders/search' && options.method === 'POST') {
     return Response.json({ code: 0, data: { orders: [{ id: orderId }] } });
   }
+  if (route.pathname === '/product/202309/products/search' && options.method === 'POST') {
+    return Response.json({ code: 0, data: { products: [{ id: 'fixture-product-1', title: 'Fixture TikTok Product', status: 'AVAILABLE' }] } });
+  }
   if (route.pathname === '/order/202507/orders' && options.method === 'GET') {
     return Response.json({ code: 0, data: { orders: [{
       id: orderId, status: 'COMPLETED', create_time: DAY_START + 50, update_time: DAY_START + 200,

@@ -88,7 +88,7 @@ export async function POST(request: Request) {
     }
 
     const principal = await sessionPrincipal(input.organizationId);
-    if (!['owner', 'admin', 'editor'].includes(principal.role ?? '')) {
+    if (!['owner', 'admin', 'member'].includes(principal.role ?? '')) {
       return noStoreJson({ error: 'Operator or admin access is required for provider reads.' }, 403);
     }
     if (input.operation === 'disconnect' && !['owner', 'admin'].includes(principal.role ?? '')) {

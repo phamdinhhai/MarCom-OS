@@ -82,7 +82,7 @@ def available(tenant, role, connection, asset):
     if provider == "shopee":
         reads += ["discover", "order", "products"]
     if provider == "tiktok_shop":
-        reads += ["discover", "order"]
+        reads += ["discover", "order", "products"]
     if provider == "kiotviet":
         reads += ["discover", "order", "products"]
     verified = timestamp(asset["live_read_verified_at"])

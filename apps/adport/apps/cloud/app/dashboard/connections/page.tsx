@@ -52,7 +52,7 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
       <CommerceProviderCatalog
         organizationId={tenant.organizationId}
         canManage={canAdminister(tenant)}
-        canOperate={['owner', 'admin', 'editor'].includes(tenant.role)}
+        canOperate={['owner', 'admin', 'member'].includes(tenant.role)}
         health={connectionHealth}
         analyticsOrigin={analyticsStatus.origin}
         directActionsEnabled={directActionsEnabled}
