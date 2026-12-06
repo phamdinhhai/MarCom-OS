@@ -1,0 +1,87 @@
+export { AdportError, type AdportErrorCode } from './errors.js';
+export { creativeSchema, creativesOutput, creativeActionSchema, creativeFieldSchema, creativeStatusAction, type Creative, type CreativeAction } from './creatives.js';
+export { LocalMediaResolver, mediaSourceFields, mediaContentType, mediaAssetSchema, verifyMedia, mediaUploadMetadataSchema, mediaWriteSchemas, mediaListSchema, mediaPlatformSchema, MEDIA_PLATFORMS, hostFileSchema, MAX_PROJECT_MEDIA_BYTES, MAX_INLINE_MEDIA_BYTES, MEDIA_UPLOAD_PART_BYTES, PROJECT_MEDIA_TYPES, type HostFile, type ManagedMediaLibrary, type MediaAsset, type MediaListInput, type MediaLibrary, type MediaSource, type MediaResolver, type VerifiedMedia } from './media.js';
+export { MEDIA_UPLOAD_TOOLS, MEDIA_PREPARATION_TOOLS } from './tools/media-distribution.js';
+export { csvRows } from './csv.js';
+export { adportHome } from './paths.js';
+export {
+  METRICS,
+  ENTITY_LEVELS,
+  DATE_PRESETS,
+  resolveDateRange,
+  rangeDayCount,
+  type MetricName,
+  type EntityLevel,
+  type DatePreset,
+  type DateRange,
+  type NormalizedQuery,
+  type Report,
+  type ReportRow,
+} from './model.js';
+export {
+  ProviderRegistry,
+  selectConnectedProviders,
+  type Account,
+  type AdProvider,
+  type BudgetDelta,
+  type ProviderCapabilities,
+  type StandardAction,
+  type StandardActions,
+  type WriteGuard,
+  type WriteKind,
+  type WriteOperation,
+  type WritePreview,
+  type WriteResult,
+} from './provider.js';
+export {
+  type AuditFinding,
+  type FindingSeverity,
+  type FindingStatus,
+  type Rule,
+  type RuleContext,
+  type RuleFinding,
+  type RulePack,
+} from './audit/types.js';
+export { corePerformancePack } from './audit/packs/core-performance.js';
+export { FindingsStore, type FindingsRepository } from './audit/store.js';
+export { AuditRunner, type AuditRunOptions, type AuditRunResult } from './audit/runner.js';
+export { auditTools } from './audit/tools.js';
+export { CredentialStore, type CredentialRecord, type CredentialSource } from './credentials/store.js';
+export { FileResourceSecretStore, resourceSecretKey, type ResourceSecretScope, type ResourceSecretStore } from './credentials/resources.js';
+export { policySchema, loadPolicy, DEFAULT_POLICY, requiresDashboardApproval, type Policy, type LoadedPolicy } from './policy/policy.js';
+export { PendingStore, type PendingOperation, type PendingOperationStore } from './policy/pending.js';
+export { AuditLog, type AuditEntry, type AuditEntryStore } from './policy/audit.js';
+export { PolicyEngine, hashOperation, type ApplyOutcome, type ValidationOutcome } from './policy/engine.js';
+export {
+  ToolRegistry,
+  defineTool,
+  toolProvider,
+  nextPageArguments,
+  additionalAccountIds,
+  type AnyToolDefinition,
+  type ToolAnnotations,
+  type ToolContext,
+} from './tools/registry.js';
+export { gtmTools, gtmWriteSchemas, GTM_SCOPES, type GtmReader } from './tools/gtm.js';
+export { guardedWriteTool } from './tools/write.js';
+export { hostedFeedUrl } from './tools/feed-source.js';
+export { writeOutput } from './tools/outputs.js';
+export { TOOL_PROVIDERS, ANALYTICS_PROVIDERS, TOOL_CATEGORIES, TOOL_CATEGORY_IDS, isAnalyticsProvider, classifyTool, toolInSelection, type ToolProvider, type ToolProfile, type ToolCategory, type ToolSelection, type ToolCatalogMetadata } from './tools/catalog.js';
+export { reviewWrite, type ReviewField, type WriteReview } from './tools/review.js';
+export { planningViewSchema, type PlanningView } from './planning.js';
+export { builtinTools } from './tools/builtin.js';
+export { withProjectRouting, type AgentProject, type ProjectRouter } from './tools/projects.js';
+export { SyntheticProvider, syntheticTools, syntheticSeed, syntheticStateSchema, type SyntheticCampaign, type SyntheticStateStore } from './testing/synthetic-provider.js';
+export {
+  createContext,
+  createToolRegistry,
+  selectRuntimeCatalog,
+  type AdportRuntime,
+  type CreateContextOptions,
+  type ProviderModule,
+} from './context.js';
+export { CAMPAIGN_PROVIDERS, fullCampaignReplacement } from './tools/campaign-mappings.js';
+
+export { gscTools, gscReportSchema, searchConsoleSite, GA4_SCOPES, GSC_SCOPES, type GscReader, type GscReportInput } from './tools/analytics.js';
+export { analyticsTools, acquisitionInput, acquisitionRow, type AcquisitionAnalytics, type AnalyticsGoal, type AcquisitionQuery, type AcquisitionRow, type AcquisitionReport } from './tools/acquisition.js';
+export { matomoBaseUrl, normalizeMatomoUrl } from './credentials/matomo.js';

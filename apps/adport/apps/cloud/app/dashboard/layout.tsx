@@ -1,0 +1,44 @@
+import { Shell } from '@/components/shell';
+import { requireDashboardTenant } from '@/lib/cloud/dashboard';
+import { countPendingOperations } from '@/lib/cloud/repository';
+import { redirect } from 'next/navigation';
+import { ProjectSwitcher } from '@/components/project-switcher';
+import { ProductAnalytics } from '@/components/product-analytics';
+import { getOrganizationEntitlement } from '@/lib/cloud/plans';
+import { getOrganizationUsage } from '@/lib/cloud/usage';
+import { SidebarPlanUsage } from '@/components/plan-usage';
+import { headers } from 'next/headers';
+import { REQUEST_PATH_HEADER, safeDashboardReturnPath } from '@/lib/return-path';
+import { UpgradeProvider } from '@/components/upgrade-context';
+import { upgradeBillingOptions } from '@/lib/cloud/billing-options';
+import { marcomAnalyticsUrl } from '@/lib/marcom-analytics';
+
+export const dynamic = 'force-dynamic';
+
+export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
+  const tenant = await requireDashboardTenant();
+  const requestHeaders = await headers();
+  if (!tenant.onboardingCompletedAt && !tenant.onboardingSkippedAt && ['owner', 'admin'].includes(tenant.role)) {
+    const destination = safeDashboardReturnPath(requestHeaders.get(REQUEST_PATH_HEADER));
+    if (!['/dashboard/billing', '/dashboard/preferences', '/dashboard/policies', '/dashboard/projects', '/dashboard/organization', '/dashboard/developer'].includes(new URL(destination, 'https://adport.invalid').pathname)) {
+      redirect('/onboarding?return_to=' + encodeURIComponent(destination));
+    }
+  }
+  const [pendingApprovals, entitlement, usage] = await Promise.all([
+    countPendingOperations(tenant.organizationId),
+    getOrganizationEntitlement(tenant.organizationId),
+    getOrganizationUsage(tenant.organizationId),
+  ]);
+  return (
+    <UpgradeProvider value={{ planId: entitlement.plan.id, canManageBilling: tenant.organizationRole === 'owner', projectId: tenant.organizationId, billingOptions: upgradeBillingOptions(entitlement) }}>
+    <Shell tenant={{ organizationName: tenant.organizationName, userName: tenant.userName, avatarUrl: tenant.userAvatarUrl,
+      role: tenant.role, organizationRole: tenant.organizationRole,
+      projectSwitcher: <ProjectSwitcher projects={tenant.projects} currentProjectId={tenant.organizationId} />,
+      planUsage: <SidebarPlanUsage plan={entitlement.plan} usage={usage} /> }} pendingApprovals={pendingApprovals}
+      analyticsUrl={marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host'))}>
+      {children}
+      <ProductAnalytics key={`${tenant.userId}:${tenant.organizationId}`} />
+    </Shell>
+    </UpgradeProvider>
+  );
+}

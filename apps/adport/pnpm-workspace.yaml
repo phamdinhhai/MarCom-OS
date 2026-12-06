@@ -1,0 +1,7 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+allowBuilds:
+  esbuild: true
+overrides:
+  'cross-spawn@>=7.0.0 <7.1.0': 7.1.0

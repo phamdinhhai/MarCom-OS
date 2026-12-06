@@ -1,0 +1,74 @@
+{
+  "name": "@adport/mcp",
+  "version": "0.19.1",
+  "description": "MCP server for the adport paid-media control plane",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "adport-mcp": "./dist/bin.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup src/index.ts src/bin.ts --format esm --dts --sourcemap --clean",
+    "render:submission-previews": "node scripts/render-submission-previews.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@adport/core": "workspace:*",
+    "@adport/provider-apple": "workspace:*",
+    "@adport/provider-google": "workspace:*",
+    "@adport/provider-linkedin": "workspace:*",
+    "@adport/provider-meta": "workspace:*",
+    "@adport/provider-microsoft": "workspace:*",
+    "@adport/provider-pinterest": "workspace:*",
+    "@adport/provider-reddit": "workspace:*",
+    "@adport/provider-snapchat": "workspace:*",
+    "@adport/provider-spotify": "workspace:*",
+    "@adport/provider-tiktok": "workspace:*",
+    "@adport/provider-gravity": "workspace:*",
+    "@adport/provider-openai": "workspace:*",
+    "@adport/provider-x": "workspace:*",
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "zod": "^4.6.7",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@adport/provider-gtm": "workspace:*",
+    "@adport/provider-analytics": "workspace:*",
+    "@adport/provider-matomo": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^21.1.7",
+    "@types/node": "^26.6.6",
+    "jsdom": "26.1.0",
+    "tsup": "^8.3.0",
+    "typescript": "^5.8.0",
+    "vitest": "^5.1.1",
+    "@modelcontextprotocol/client": "^2.4.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ynnickw/adport.git",
+    "directory": "packages/mcp"
+  },
+  "homepage": "https://github.com/ynnickw/adport#readme",
+  "bugs": {
+    "url": "https://github.com/ynnickw/adport/issues"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

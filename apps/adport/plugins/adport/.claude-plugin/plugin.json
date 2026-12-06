@@ -1,0 +1,19 @@
+{
+  "name": "adport",
+  "version": "0.1.3",
+  "icon": "./assets/icon.svg",
+  "description": "Safely analyze and manage paid media across connected advertising platforms.",
+  "author": {
+    "name": "Adport",
+    "email": "yannick@adport.dev",
+    "url": "https://adport.dev"
+  },
+  "homepage": "https://adport.dev",
+  "privacyPolicyUrl": "https://adport.dev/privacy",
+  "termsOfServiceUrl": "https://adport.dev/terms",
+  "supportUrl": "https://adport.dev/support",
+  "documentationUrl": "https://github.com/ynnickw/adport#readme",
+  "repository": "https://github.com/ynnickw/adport",
+  "license": "Apache-2.0",
+  "keywords": ["advertising", "paid-media", "google-ads", "meta-ads", "mcp"]
+}

@@ -1,0 +1,136 @@
+import type { AcquisitionAnalytics } from './tools/acquisition.js';
+import { AdportError } from './errors.js';
+import type { NormalizedQuery, Report } from './model.js';
+import type { WriteReview } from './tools/review.js';
+
+export interface Account {
+  provider: string;
+  id: string;
+  name: string;
+  currency?: string;
+  timezone?: string;
+  status?: string;
+}
+
+export type WriteKind = 'create' | 'update' | 'remove';
+
+export interface WriteOperation {
+  /** Tool name that produced this operation for the audit trail. */
+  tool: string;
+  provider: string;
+  accountId: string;
+  /** Additional accounts affected by a cross-account action, derived by its tool. */
+  affectedAccountIds?: string[];
+  kind: WriteKind;
+  payload: Record<string, unknown>;
+}
+
+export interface BudgetDelta {
+  /** Human-readable target, e.g. "campaign c1 daily budget". */
+  target: string;
+  /** Currency reported by the provider; omit when unknown. */
+  currency?: string;
+  fromMicros?: number;
+  toMicros: number;
+}
+
+export interface WritePreview {
+  summary: string;
+  changes: string[];
+  /** Explicit values read by the provider; never inferred from freeform change text. */
+  fieldChanges?: Array<{ field: string; before: string; after: string }>;
+  /** Review context shown alongside structured fields; full changes remain in Details. */
+  notes?: string[];
+  /** Adjustments the guard forced (e.g. "status coerced to PAUSED"). Never silent. */
+  coercions: string[];
+  budgetDeltas: BudgetDelta[];
+  /** True when the platform validated the operation server-side (dry run). */
+  serverValidated: boolean;
+  /** Structured review, shared by the CLI and every graphical adapter. */
+  review?: WriteReview;
+}
+
+export interface WriteResult {
+  applied: true;
+  resourceIds: string[];
+  details?: unknown;
+  /** Safe for audit/host display; summarize partial failures without identifiers or secrets. */
+  warnings?: string[];
+}
+
+/** Policy-derived constraints handed to providers on every preview/apply. */
+export interface WriteGuard {
+  forcePausedCreation: boolean;
+}
+
+export interface ProviderCapabilities {
+  serverDryRun: boolean;
+  /** Configuration-only integrations do not participate in performance reports. */
+  reporting?: boolean;
+}
+
+/** A ready-to-call tool invocation (flows through the normal validate→apply gate). */
+export interface StandardAction {
+  tool: string;
+  input: Record<string, unknown>;
+}
+
+/**
+ * Provider-declared mappings for cross-platform actions the audit harness can
+ * propose (each provider knows its own tool names and native status values).
+ */
+export interface StandardActions {
+  pauseCampaign?: (accountId: string, campaignId: string) => StandardAction;
+}
+
+export interface AdProvider {
+  readonly acquisitionAnalytics?: AcquisitionAnalytics;
+  readonly id: string;
+  capabilities(): ProviderCapabilities;
+  listAccounts(): Promise<Account[]>;
+  /** Enrich an already-authorized account without enumerating the whole grant. */
+  accountMetadata?(accountId: string): Promise<Pick<Account, 'currency' | 'timezone'>>;
+  report(query: NormalizedQuery): Promise<Report>;
+  /** Dry-run the operation (server-side where supported, client-side diff otherwise). */
+  previewWrite(op: WriteOperation, guard: WriteGuard): Promise<WritePreview>;
+  /** Execute the operation for real. Only the policy engine may call this. */
+  applyWrite(op: WriteOperation, guard: WriteGuard): Promise<WriteResult>;
+  /** Optional cross-platform action mappings used by the recommendation harness. */
+  standardActions?(): StandardActions;
+}
+
+export class ProviderRegistry {
+  private providers = new Map<string, AdProvider>();
+
+  register(provider: AdProvider): void {
+    this.providers.set(provider.id, provider);
+  }
+
+  get(id: string): AdProvider {
+    const provider = this.providers.get(id);
+    if (!provider) {
+      throw new AdportError(
+        'NOT_CONNECTED',
+        `Provider "${id}" is not connected. Run \`adport connect ${id}\` first.`,
+      );
+    }
+    return provider;
+  }
+
+  list(): AdProvider[] {
+    return [...this.providers.values()];
+  }
+}
+
+/** Select providers for a read operation and fail clearly when none exist. */
+export function selectConnectedProviders(registry: ProviderRegistry, providerId?: string): AdProvider[] {
+  if (providerId) return [registry.get(providerId)];
+  const providers = registry.list();
+  if (providers.length === 0) {
+    throw new AdportError(
+      'NOT_CONNECTED',
+      'No ad providers are connected. Run `adport connect <provider>` or configure provider environment variables.',
+    );
+  }
+  return providers;
+}

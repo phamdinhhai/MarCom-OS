@@ -1,0 +1,4 @@
+.vercel
+.pdf-renderer/
+.env*
+!.env.example

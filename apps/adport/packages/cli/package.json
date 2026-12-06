@@ -1,0 +1,63 @@
+{
+  "name": "adport",
+  "version": "0.19.1",
+  "description": "Command-line interface for the adport paid-media control plane",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "adport": "./dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --sourcemap --clean",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@adport/core": "workspace:*",
+    "@adport/mcp": "workspace:*",
+    "@adport/provider-apple": "workspace:*",
+    "@adport/provider-google": "workspace:*",
+    "@adport/provider-meta": "workspace:*",
+    "@adport/provider-microsoft": "workspace:*",
+    "@adport/provider-reddit": "workspace:*",
+    "@adport/provider-snapchat": "workspace:*",
+    "@adport/provider-spotify": "workspace:*",
+    "@adport/provider-pinterest": "workspace:*",
+    "@adport/provider-linkedin": "workspace:*",
+    "@adport/provider-gravity": "workspace:*",
+    "@adport/provider-openai": "workspace:*",
+    "@adport/provider-x": "workspace:*",
+    "@adport/provider-tiktok": "workspace:*",
+    "commander": "^15.1.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7",
+    "@adport/provider-gtm": "workspace:*",
+    "@adport/provider-analytics": "workspace:*",
+    "@adport/provider-matomo": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "tsup": "^8.3.0",
+    "typescript": "^5.8.0",
+    "vitest": "^5.1.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ynnickw/adport.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/ynnickw/adport#readme",
+  "bugs": {
+    "url": "https://github.com/ynnickw/adport/issues"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

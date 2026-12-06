@@ -1,0 +1,86 @@
+import { describe, expect, it, vi } from 'vitest';
+import { defineTool, type AdProvider, type AnyToolDefinition, type NormalizedQuery } from '@adport/core';
+import { z } from 'zod';
+import { AccountScopedProvider, createAccountScopeAuthorizer } from '@/lib/cloud/account-scope';
+
+function provider(): AdProvider {
+  return {
+    id: 'google',
+    capabilities: () => ({ serverDryRun: true }),
+    listAccounts: vi.fn(async () => [
+      { provider: 'google', id: '1234567890', name: 'Active' },
+      { provider: 'google', id: '9999999999', name: 'Inactive' },
+    ]),
+    report: vi.fn(async (query: NormalizedQuery) => ({
+      rows: (query.accountIds ?? []).map((accountId) => ({
+        provider: 'google', accountId, entity: { level: 'campaign' as const, id: 'c1', name: 'Campaign' }, metrics: { spend: 1 },
+      })),
+    })),
+    previewWrite: vi.fn(async () => ({ summary: 'preview', changes: [], coercions: [], budgetDeltas: [], serverValidated: true })),
+    applyWrite: vi.fn(async () => ({ applied: true as const, resourceIds: ['c1'] })),
+  };
+}
+
+describe('AccountScopedProvider', () => {
+  it('enriches only authorized accounts without rediscovering the grant', async () => {
+    const raw = provider();
+    raw.accountMetadata = vi.fn(async () => ({ currency: 'EUR', timezone: 'Europe/Berlin' }));
+    const scoped = new AccountScopedProvider(raw, new Set(['1234567890']), [
+      { provider: 'google', id: '1234567890', name: 'Active' },
+      { provider: 'google', id: '9999999999', name: 'Inactive' },
+    ]);
+    await expect(scoped.listAccounts()).resolves.toEqual([{ provider: 'google', id: '1234567890', name: 'Active', currency: 'EUR', timezone: 'Europe/Berlin' }]);
+    expect(raw.accountMetadata).toHaveBeenCalledExactlyOnceWith('1234567890');
+    expect(raw.listAccounts).not.toHaveBeenCalled();
+  });
+  it('filters broad reads to active accounts', async () => {
+    const raw = provider();
+    const scoped = new AccountScopedProvider(raw, new Set(['1234567890']), [
+      { provider: 'google', id: '1234567890', name: 'Active' },
+      { provider: 'google', id: '9999999999', name: 'Inactive' },
+    ]);
+    await expect(scoped.listAccounts()).resolves.toEqual([{ provider: 'google', id: '1234567890', name: 'Active' }]);
+    expect(raw.listAccounts).not.toHaveBeenCalled();
+    await scoped.report({ level: 'campaign', metrics: ['spend'], dateRange: 'last_7_days' });
+    expect(raw.report).toHaveBeenCalledWith(expect.objectContaining({ accountIds: ['1234567890'] }));
+  });
+
+  it('rejects inactive account reads and writes before the provider call', async () => {
+    const raw = provider();
+    const scoped = new AccountScopedProvider(raw, new Set(['1234567890']));
+    await expect(scoped.report({ accountIds: ['9999999999'], level: 'campaign', metrics: ['spend'], dateRange: 'last_7_days' }))
+      .rejects.toMatchObject({ code: 'POLICY_VIOLATION' });
+    await expect(scoped.previewWrite({ tool: 'google_set_budget', provider: 'google', accountId: '9999999999', kind: 'update', payload: {} }, { forcePausedCreation: true }))
+      .rejects.toMatchObject({ code: 'POLICY_VIOLATION' });
+    expect(raw.previewWrite).not.toHaveBeenCalled();
+  });
+  it('checks every operation destination before provider preview and apply', async () => {
+    const raw = provider(), scoped = new AccountScopedProvider(raw, new Set(['1234567890'])), operation = { tool: 'google_test_share', provider: 'google', accountId: '1234567890', affectedAccountIds: ['9999999999'], kind: 'update' as const, payload: {} };
+    await expect(scoped.previewWrite(operation, { forcePausedCreation: true })).rejects.toMatchObject({ code: 'POLICY_VIOLATION' });await expect(scoped.applyWrite(operation, { forcePausedCreation: true })).rejects.toMatchObject({ code: 'POLICY_VIOLATION' });expect(raw.previewWrite).not.toHaveBeenCalled();expect(raw.applyWrite).not.toHaveBeenCalled();
+  });
+});
+
+describe('createAccountScopeAuthorizer', () => {
+  const googleTool = { name: 'google_gaql', namespace: 'google' } as AnyToolDefinition;
+
+  it('normalizes Google account ids while guarding concrete provider tools', () => {
+    const authorize = createAccountScopeAuthorizer({ google: new Set(['1234567890']) });
+    expect(() => authorize(googleTool, { customer_id: '123-456-7890' })).not.toThrow();
+    expect(() => authorize(googleTool, { customer_id: '999-999-9999' })).toThrow(/not active/);
+  });
+  it('checks the selected provider for shared campaign tools even when the account is enabled elsewhere', () => {
+    const authorize = createAccountScopeAuthorizer({ google: new Set(['1234567890']), meta: new Set(['999']) });
+    const shared = defineTool({
+      name: 'campaign_set_status', namespace: 'campaigns', sourceProviders: ['google', 'meta'],
+      description: 'Shared campaign test', input: z.object({ provider: z.string(), account_id: z.string() }),
+      handler: async () => ({}),
+    });
+    expect(() => authorize(shared, { provider: 'google', account_id: '123-456-7890' })).not.toThrow();
+    expect(() => authorize(shared, { provider: 'meta', account_id: '1234567890' })).toThrow(/not active/);
+  });
+  it('uses shared schema metadata for read/write destination authorization', () => {
+    const authorize = createAccountScopeAuthorizer({ tiktok: new Set(['111', '222']) }), tool = defineTool({ name: 'tiktok_audience_sharing_context', namespace: 'tiktok', description: 'Synthetic scope fixture', input: z.object({ account_id: z.string(), shared_advertiser_ids: z.array(z.string()).optional(), shared_advertiser_id: z.string().optional() }), additionalAccountInputs: ['shared_advertiser_ids'], annotations: { readOnly: true }, handler: async () => ({}) });
+    expect(() => authorize(tool, { account_id: '111', shared_advertiser_ids: ['222'] })).not.toThrow();expect(() => authorize(tool, { account_id: '111', shared_advertiser_ids: ['333'] })).toThrow(/not active/);
+    expect(() => authorize({ ...tool, additionalAccountInputs: ['shared_advertiser_id'] }, { account_id: '111', shared_advertiser_id: '333' })).toThrow(/not active/);
+  });
+});
