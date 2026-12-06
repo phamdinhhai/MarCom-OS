@@ -35,6 +35,13 @@
 - Two local MCP fixture tests pass. No LLM, provider credential or live endpoint is required for deterministic calls.
 - Evidence: [P0-018](../evidence/P0-018.md). Next implementation is Connection Center test action and MCP-to-worker scope mapping.
 
+## 2026-12-06 KiotViet read lifecycle parity
+
+- Root commit `4883b48` extends the existing KiotViet adapter and direct-read boundary with tenant-scoped readiness, pending/expired/revoked states, bounded branch discovery, branch selection, Test Connection, bounded product reads, single-invoice lookup and revoke enforcement.
+- Single-invoice reads reject cross-branch invoices; product inventory is filtered to the authorized branch. SDK authentication failures map to permission (`42501`) and throttling maps to `rate_limit` without exposing provider response bodies.
+- Verification: `npm.cmd test` passed 20/20; `python -u -B scripts/local_dashboard.py --test` passed disposable CSV, six-provider fixture jobs, attribution, eight dashboard screens, direct reads, pending activation, tenant/role denial and disconnect checks.
+- This is fixture-backed local verification only. Live KiotViet retailer credentials, approved branch authorization, vault enrollment, live reads and live synchronization remain blocked externally; release remains NO-GO.
+
 Last updated 2026-12-04, session P0-006 / North Star. [Task board](TASKS.md) · [Session log](SESSION_LOG.md)
 
 | Area | State |

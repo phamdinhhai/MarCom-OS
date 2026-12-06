@@ -1,5 +1,12 @@
 # Session log — append only
 
+## P0-019 — 2026-12-06
+
+- Implemented and integrated KiotViet read lifecycle parity in root commit `4883b48`, preserving the existing adapter contract while adding tenant-scoped readiness, branch discovery/selection, Test Connection, bounded products, single-invoice lookup, strict branch filtering and revoke/expiry enforcement.
+- Verification: `npm.cmd test` passed 20/20. `python -u -B scripts/local_dashboard.py --test` passed disposable provider jobs, attribution, dashboard screens, direct reads, activation/role/tenant denial and disconnect checks.
+- Evidence is fixture-backed only. Live KiotViet retailer credentials, approved branch access, vault enrollment and live read/sync verification remain blocked. Release remains NO-GO.
+- Next: integrate durable worker cursor/error classification and active Adport Connection Center health bridge when subagent service/API availability returns; do not duplicate existing MCP HTTP fixture.
+
 ## INIT-001 — 2026-12-03
 - Scope: prepared repository-ready documentation from prior research and fast-track implementation plan.
 - Decisions: adopt/adapt existing engines; one provider runtime per resource; internal BI; read-only pilot; live evidence required.

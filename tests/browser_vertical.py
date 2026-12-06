@@ -49,7 +49,7 @@ def verify(base, operator):
         assert any("661" in value for value in page.locator("dd").filter(has_text="itemId").all_text_contents())
 
         page.get_by_role("link", name="Integration center").click()
-        page.get_by_role("button", name="List products").click()
+        page.locator("#provider-shopee").get_by_role("button", name="List products").click()
         expect(page.locator("[data-operation-result]").filter(has_text="661")).to_contain_text("Provider fixture")
         page.get_by_role("button", name="Campaign performance", exact=True).click()
         expect(page.locator("[data-operation-result]").filter(has_text="72000")).to_contain_text("8877")
