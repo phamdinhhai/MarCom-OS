@@ -7,6 +7,13 @@
 - Integrated verification: root `npm.cmd test` 22/22; root disposable browser/vertical test passed; imported workspace package build, `@adport/cloud` typecheck and production build passed. The migrated Cloud build generated 45 static pages including Connections, OAuth, MCP and native MarCom routes.
 - Remaining: authenticated cross-application UAT, live provider verification, and worker/Connection Center operational slices. Subagent API retries remained unavailable due to `ENOTFOUND`; continue in direct execution mode.
 
+## P0-024 — 2026-12-06
+
+- Integrated Shopee order-status webhook code 3 at `6f23c20` through the existing event/attribution boundary: HMAC raw-body verification, replay window, tenant routing, idempotent deduplication and conflict denial. Local webhook suite 7/7, root suite 34/34, n8n 3/3 and browser/vertical fixture verification passed.
+- Integrated official Meta Ads/TikTok Business/TikTok Social MCP profile readiness at `e5453cb`: canonical endpoint identity, profile-specific read allowlists, S256 PKCE plans and explicit external blockers. Live official MCP access remains unverified.
+- Zalo evaluation rejected unofficial `zca-js` and deferred AGPL ZaloCRM service adoption; no source changes. QA identified role and TikTok Shop product parity defects, fixed and committed as `8035aa6`; root suite remains 34/34.
+- Official Google Ads MCP adapter attempt was reverted (`9e89563`) after focused tests exposed unresolved schema/dispatch conflicts with the existing official Meta/TikTok MCP registry. Rework remains READY; no false completion recorded.
+
 ## P0-023 — 2026-12-06
 
 - Integrated Shopee/TikTok Shop lifecycle/read parity at `af95a6a`: authorization URL, code exchange, scoped shop discovery, refresh rotation, error classification and TikTok Shop products using existing SDKs and local fixtures.

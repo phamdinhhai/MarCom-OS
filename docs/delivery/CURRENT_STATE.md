@@ -42,6 +42,14 @@
 - Verification from the actual integrated source: `npm.cmd test` passed 22/22; `python -u -B scripts/local_dashboard.py --test --browser` passed; imported Adport package build, Cloud typecheck and Cloud production build passed from `apps/adport`.
 - Runtime boundaries remain separate: the imported Adport application and the root MarCom Data Engine use independent manifests, dependency trees, authentication and runtime services. Authenticated cross-application UAT and live provider verification remain open.
 
+## 2026-12-06 V3 connectivity wave
+
+- Shopee Order Status Push webhook is integrated at root commit `6f23c20`: raw-body HMAC verification, bounded replay window, fail-closed shop routing, tenant/connection mapping, idempotent replay deduplication and conflicting replay rejection through the existing attribution ingestion boundary. Local webhook tests, root 34-test suite, n8n tests and browser/vertical fixture suite pass.
+- Official Meta Ads, TikTok Business and TikTok Social MCP profiles are represented in the existing approved registry at `e5453cb` with canonical endpoint identity, provider-specific read allowlists, S256 PKCE planning and explicit `BLOCKED_EXTERNAL` readiness. No live official MCP claim.
+- Zalo local audit disposition: `zca-js` rejected for unofficial browser/cookie/reverse-engineered personal-account transport; ZaloCRM deferred/blocked for AGPL-3.0 obligations, same unofficial transport dependency and missing approved official OA boundary. No source adoption.
+- QA found and root commit `8035aa6` fixed the Adport `member` role mismatch and TikTok Shop product operation/fixture parity. Root `npm.cmd test` remains 34/34.
+- Official Google Ads MCP adapter attempt was reverted because its merge with the existing Meta/TikTok MCP registry produced failing focused tests; it remains a READY rework task, not an implemented capability. Cloud production build remains unstable at Windows Next static generation exit `3221226505`.
+
 ## 2026-12-06 Commerce lifecycle and MCP operations
 
 - Root commit `af95a6a` extends existing Shopee and TikTok Shop adapters with server-side authorization URL/code exchange, scoped refresh-token rotation, bounded shop discovery, endpoint validation, API error classification and TikTok Shop product reads. Existing adapter/worker contracts remain compatible.
