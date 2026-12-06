@@ -153,4 +153,16 @@ async function createTikTokShopReader(input, credentials, fetchImpl = fetch) {
   return bindTikTokShopReads(client, { ...input, shopCipher: credentials.shopCipher });
 }
 
-module.exports = { bindTikTokShopReads, createTikTokShopReader };
+async function refreshTikTokShopCredentials(credentials, authFactory) {
+  if (!credentials?.appKey || !credentials.appSecret || !credentials.refreshToken || !credentials.serviceId) {
+    throw new TypeError('TikTok Shop refresh requires app credentials, service ID and refresh token');
+  }
+  const { TikTokShopAuth } = await import('tiktok-shop-api');
+  const auth = authFactory ? authFactory() : new TikTokShopAuth({ appKey: credentials.appKey, appSecret: credentials.appSecret, serviceId: credentials.serviceId });
+  const tokens = await auth.refresh(credentials.refreshToken);
+  if (!tokens?.accessToken || !tokens.refreshToken) throw new TypeError('TikTok Shop refresh returned incomplete credentials');
+  return { ...credentials, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken,
+    accessTokenExpireIn: tokens.accessTokenExpireIn, refreshTokenExpireIn: tokens.refreshTokenExpireIn };
+}
+
+module.exports = { bindTikTokShopReads, createTikTokShopReader, refreshTikTokShopCredentials };

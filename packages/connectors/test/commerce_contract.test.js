@@ -2,8 +2,8 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { createServer } = require('node:http');
 const test = require('node:test');
-const { bindKiotVietReads } = require('../commerce/kiotviet');
-const { createTikTokShopReader } = require('../commerce/tiktok_shop');
+const { bindKiotVietReads, discoverKiotVietBranches } = require('../commerce/kiotviet');
+const { createTikTokShopReader, refreshTikTokShopCredentials } = require('../commerce/tiktok_shop');
 
 const window = { from: 1796083200, through: 1796169599 };
 const scope = { tenantId: 'tenant-a', connectionId: 'connection-a' };
@@ -60,6 +60,12 @@ test('TikTok Shop SDK signs available read calls and continues bounded orders an
     ['POST', '/order/202309/orders/search'], ['GET', '/order/202507/orders'],
     ['POST', '/order/202309/orders/search'], ['POST', '/return_refund/202602/returns/search'],
   ]);
+});
+
+test('TikTok Shop refresh preserves the scoped credential record and rotates both tokens', async () => {
+  const refreshed = await refreshTikTokShopCredentials({ appKey: 'app', appSecret: 'secret', serviceId: 'service', refreshToken: 'old-refresh', accessToken: 'old-access' },
+    () => ({ refresh: async token => { assert.equal(token, 'old-refresh'); return { accessToken: 'new-access', refreshToken: 'new-refresh', accessTokenExpireIn: 123, refreshTokenExpireIn: 456 }; } }));
+  assert.deepEqual(refreshed, { appKey: 'app', appSecret: 'secret', serviceId: 'service', refreshToken: 'new-refresh', accessToken: 'new-access', accessTokenExpireIn: 123, refreshTokenExpireIn: 456 });
 });
 
 test('KiotViet scopes invoice and return reads to the branch and links return IDs to invoice IDs', async () => {
@@ -132,4 +138,11 @@ test('published KiotViet SDK obtains a fixture token and calls the invoice and r
   assert.equal(observed[1].authorization, 'Bearer synthetic-token');
   assert.equal(observed[1].retailer, 'fixture-retailer');
   assert.equal(new URLSearchParams(observed[1].params).get('branchIds[]'), '77');
+});
+
+test('KiotViet discovery uses the SDK branch resource after client-credential authentication', async () => {
+  assert.deepEqual(await discoverKiotVietBranches({ clientId: 'fixture-client', clientSecret: 'fixture-secret', retailerName: 'fixture-retailer' }, () => ({ branches: { list: async params => {
+    assert.equal(params.pageSize, 100);
+    return { data: [{ id: 77, branchName: 'Fixture branch', status: 'Active' }] };
+  } } })), [{ id: '77', name: 'Fixture branch', status: 'Active' }]);
 });

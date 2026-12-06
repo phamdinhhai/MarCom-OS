@@ -143,4 +143,17 @@ async function createKiotVietReader(input, credentials) {
   return bindKiotVietReads(client, input);
 }
 
-module.exports = { bindKiotVietReads, createKiotVietReader };
+async function discoverKiotVietBranches(credentials, clientFactory) {
+  if (!credentials?.clientId || !credentials.clientSecret || !credentials.retailerName) {
+    throw new TypeError('KiotViet requires authorized retailer credentials for branch discovery');
+  }
+  const { KiotVietClient } = await import('kiotviet-client-sdk');
+  const client = clientFactory ? clientFactory() : new KiotVietClient({ clientId: credentials.clientId, clientSecret: credentials.clientSecret,
+    retailerName: credentials.retailerName, timeout: 15000 });
+  const response = await client.branches.list({ pageSize: 100 });
+  if (!Array.isArray(response?.data)) throw new TypeError('Invalid KiotViet branch response');
+  return response.data.map(branch => ({ id: id(branch.id ?? branch.branchId, 'branch ID'), name: branch.branchName ?? branch.name ?? null,
+    status: branch.status ?? null }));
+}
+
+module.exports = { bindKiotVietReads, createKiotVietReader, discoverKiotVietBranches };
