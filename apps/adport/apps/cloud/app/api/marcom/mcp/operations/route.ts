@@ -2,7 +2,9 @@ import { z } from 'zod';
 import { sessionPrincipal } from '@/lib/cloud/auth';
 import {
   McpOperationalError,
+  buildOfficialMcpPkceAuthorizationPlan,
   listApprovedMcpEndpointsForOrganization,
+  listOfficialMcpProviderMethods,
   readApprovedMcpDailyReportForWorker,
   testAndDiscoverApprovedMcpEndpoint,
 } from '@/lib/cloud/mcp-operations';
@@ -13,11 +15,21 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const ENDPOINT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const PROVIDER_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const ASSET_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
+const PKCE_VERIFIER_PATTERN = /^[A-Za-z0-9._~-]{43,128}$/;
+const STATE_PATTERN = /^[A-Za-z0-9._~-]{16,256}$/;
 
 const discoverRequestSchema = z.object({
   organizationId: z.string().regex(UUID_PATTERN),
   endpointId: z.string().regex(ENDPOINT_ID_PATTERN),
   operation: z.literal('test_discover'),
+}).strict();
+
+const pkcePlanRequestSchema = z.object({
+  organizationId: z.string().regex(UUID_PATTERN),
+  endpointId: z.string().regex(ENDPOINT_ID_PATTERN),
+  operation: z.literal('pkce_authorization_plan'),
+  codeVerifier: z.string().regex(PKCE_VERIFIER_PATTERN),
+  state: z.string().regex(STATE_PATTERN),
 }).strict();
 
 const reportRequestSchema = z.object({
@@ -35,6 +47,7 @@ const reportRequestSchema = z.object({
 
 const requestSchema = z.discriminatedUnion('operation', [
   discoverRequestSchema,
+  pkcePlanRequestSchema,
   reportRequestSchema,
 ]);
 
@@ -63,7 +76,8 @@ export async function GET(request: Request) {
     const principal = await sessionPrincipal(requestedOrganizationId);
     assertOperatorRole(principal.role);
     const endpoints = listApprovedMcpEndpointsForOrganization(principal.organizationId);
-    return noStoreJson({ organizationId: principal.organizationId, endpoints }, 200);
+    const officialMethods = listOfficialMcpProviderMethods();
+    return noStoreJson({ organizationId: principal.organizationId, endpoints, officialMethods }, 200);
   } catch (error) {
     if (error instanceof McpOperationalError) {
       return noStoreJson({ error: error.message, code: error.code }, error.status);
@@ -97,6 +111,16 @@ export async function POST(request: Request) {
       const result = await testAndDiscoverApprovedMcpEndpoint({
         organizationId: principal.organizationId,
         endpointId: input.endpointId,
+      });
+      return noStoreJson(result, 200);
+    }
+
+    if (input.operation === 'pkce_authorization_plan') {
+      const result = buildOfficialMcpPkceAuthorizationPlan({
+        organizationId: principal.organizationId,
+        endpointId: input.endpointId,
+        codeVerifier: input.codeVerifier,
+        state: input.state,
       });
       return noStoreJson(result, 200);
     }
