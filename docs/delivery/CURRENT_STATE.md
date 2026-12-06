@@ -44,6 +44,11 @@
 
 ## 2026-12-06 Connection Center health bridge
 
+- Root `apps/web/server.py` now exposes a server-to-server read-only `/reporting/connections` contract using the existing bearer token and mapped tenant scope. The payload contains sanitized stable connection IDs, provider status, expiry/revocation, scopes, assets and sync health; credentials and `auth_ref` are never returned.
+- Imported Adport Connection Center now aggregates multiple Commerce connections/assets per provider and renders accurate provenance states. KiotViet fixture assets have guarded server-side actions for discovery, Test Connection, products, orders, invoice lookup and admin disconnect; missing direct-read credentials or unsupported states show explicit unavailable messaging rather than fake actions.
+- Verification: root Python syntax, Node 30/30, disposable browser/vertical suite, Cloud focused tests 39/39, Cloud typecheck and production build passed. Wrong bearer and cross-tenant bridge requests return 403.
+- This remains local/fixture verification. Live provider authorization, direct live reads, synchronization reconciliation and owner UAT remain open; release remains NO-GO.
+
 - Root `apps/web/server.py` now exposes a server-to-server read-only `/reporting/connections` contract using the existing bearer token and mapped tenant scope. The payload contains sanitized provider status, expiry/revocation, scopes, assets and sync health; credentials and `auth_ref` are never returned.
 - Imported Adport Connection Center now consumes the bridge server-side and renders accurate Commerce states: `Configuration required`, `Active · Provider fixture`, `Active · Verified live`, `Expired`, `Revoked` and `Sync error`. No unsupported mutation button was added.
 - Verification: root Python syntax, Node 22/22, disposable browser/vertical suite, Cloud bridge tests 19/19, Cloud typecheck and production build passed. Wrong bearer and cross-tenant bridge requests return 403.

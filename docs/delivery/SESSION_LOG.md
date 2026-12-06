@@ -7,6 +7,13 @@
 - Integrated verification: root `npm.cmd test` 22/22; root disposable browser/vertical test passed; imported workspace package build, `@adport/cloud` typecheck and production build passed. The migrated Cloud build generated 45 static pages including Connections, OAuth, MCP and native MarCom routes.
 - Remaining: authenticated cross-application UAT, live provider verification, and worker/Connection Center operational slices. Subagent API retries remained unavailable due to `ENOTFOUND`; continue in direct execution mode.
 
+## P0-022 — 2026-12-06
+
+- Integrated Connection Center operational extension at `0d6bd04`: multi-connection/provenance aggregation, truthful future/live/fixture/revoked/expired states, corrected server profile field names, and guarded KiotViet fixture actions through `/api/marcom/connections/action`.
+- Root `/reporting/connections` now returns a stable sanitized connection ID required by the guarded action bridge. The action route requires same-origin requests, mapped tenant scope, operator/editor read roles, owner/admin disconnect role and server-side direct-read credentials; unavailable dependencies remain explicit 503/403 states.
+- Verification: root Node suite 30/30, root Chromium/vertical suite passed, Cloud focused Connection Center/MCP/analytics tests 39/39, Cloud typecheck and production build passed (46 routes). No live provider credentials or mutations were used.
+- Remaining: provision a server-side MarCom direct-read session token and run authenticated two-runtime fixture UAT; live authorization and owner acceptance remain open.
+
 ## P0-021 — 2026-12-06
 
 - Implemented the first post-monorepo Connection Center vertical slice. Root `/reporting/connections` uses constant-time bearer validation, strict mapped tenant scope and sanitized connection/asset/sync health. Imported Adport Commerce cards consume it server-side and render truthful readiness/health states without exposing credentials or adding fake mutation actions.

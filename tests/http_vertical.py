@@ -47,6 +47,8 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     with anonymous.open(connections_request, timeout=10) as response:
         connection_health = json.loads(response.read().decode())
     assert connection_health["tenant"] == tenant
+    meta_health = next(row for row in connection_health["connections"] if row["provider"] == "meta")
+    assert meta_health["id"] == str(UUID(int=0x1001))
     assert all("auth_ref" not in row and "credentials" not in row for row in connection_health["connections"])
     wrong_token_connections = Request(base + "/reporting/connections?tenant=" + tenant,
                                       headers={"Authorization": "Bearer wrong-token"})

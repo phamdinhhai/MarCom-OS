@@ -145,7 +145,7 @@ def connection_health_report(token, tenant):
                 "live_read_verified_at": asset["live_read_verified_at"], "sync": asset_syncs,
             })
         result.append({
-            "provider": row["provider"], "status": row["status"],
+            "id": row["id"], "provider": row["provider"], "status": row["status"],
             "expired": bool(expiry and expiry <= now), "revoked": bool(row["revoked_at"]),
             "expires_at": row["expires_at"], "scopes": row.get("scopes") or [],
             "assets": sanitized_assets,
