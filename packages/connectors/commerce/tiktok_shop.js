@@ -1,5 +1,8 @@
 const DAY = 86400;
 const PAGE_SIZE = 50;
+const PRODUCT_PAGE_SIZE = 25;
+const AUTH_TYPES = new Set(['seller', 'partner', 'creator']);
+const AUTH_REGIONS = new Set(['us', 'row']);
 const STATUS = new Map([
   ['UNPAID', 'unpaid'], ['ON_HOLD', 'pending'], ['AWAITING_SHIPMENT', 'paid'],
   ['PARTIALLY_SHIPPING', 'fulfilled'], ['AWAITING_COLLECTION', 'fulfilled'],
@@ -7,8 +10,46 @@ const STATUS = new Map([
   ['CANCELLED', 'cancelled'],
 ]);
 
-function text(value, field) {
-  if (typeof value !== 'string' || value.length > 128 || !value.trim()) throw new TypeError('Missing or invalid TikTok Shop ' + field);
+function text(value, field, max = 128) {
+  if (typeof value !== 'string' || value.trim().length > max || !value.trim()) {
+    throw new TypeError('Missing or invalid TikTok Shop ' + field);
+  }
+  return value.trim();
+}
+
+function optionalText(value, max = 256) {
+  if (value == null) return null;
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed && trimmed.length <= max ? trimmed : null;
+}
+
+function validateOriginUrl(value, field) {
+  if (value == null) return undefined;
+  if (typeof value !== 'string' || !value.trim()) throw new TypeError('Invalid TikTok Shop ' + field);
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new TypeError('Invalid TikTok Shop ' + field);
+  }
+  const loopback = url.hostname === '127.0.0.1' || url.hostname === 'localhost';
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
+    throw new TypeError('TikTok Shop ' + field + ' requires HTTPS or loopback fixture HTTP');
+  }
+  if (url.username || url.password) {
+    throw new TypeError('TikTok Shop ' + field + ' must not contain embedded credentials');
+  }
+  if ((url.pathname && url.pathname !== '/') || url.search || url.hash) {
+    throw new TypeError('TikTok Shop ' + field + ' must be an origin without path or query');
+  }
+  return url.origin;
+}
+
+function validateSecret(value, field) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 4096) {
+    throw new TypeError('Missing or invalid TikTok Shop ' + field);
+  }
   return value.trim();
 }
 
@@ -53,6 +94,18 @@ const AUTH_CODES = new Set([
 ]);
 const RATE_LIMIT_CODES = new Set([36009002, 36009003, 105022, 105023]);
 
+function classifyTikTokShopError(err, message = 'TikTok Shop read failed') {
+  const error = new Error(message);
+  const apiCode = Number.isSafeInteger(err?.code) ? err.code : null;
+  if (err?.httpStatus === 429 || (apiCode !== null && RATE_LIMIT_CODES.has(apiCode))) {
+    error.category = 'rate_limit';
+  }
+  if ([401, 403].includes(err?.httpStatus) || (apiCode !== null && AUTH_CODES.has(apiCode))) {
+    error.code = '42501';
+  }
+  return error;
+}
+
 async function read(request) {
   try {
     const response = await request();
@@ -63,22 +116,23 @@ async function read(request) {
     }
     return response.data;
   } catch (err) {
-    const error = new Error('TikTok Shop read failed');
-    const apiCode = Number.isSafeInteger(err?.code) ? err.code : null;
-    if (err?.httpStatus === 429 || (apiCode !== null && RATE_LIMIT_CODES.has(apiCode))) {
-      error.category = 'rate_limit';
-    }
-    if ([401, 403].includes(err?.httpStatus) || (apiCode !== null && AUTH_CODES.has(apiCode))) {
-      error.code = '42501';
-    }
-    throw error;
+    throw classifyTikTokShopError(err, 'TikTok Shop read failed');
   }
 }
 
-function rows(result, key) {
+async function callAuth(request, message) {
+  try {
+    return await request();
+  } catch (err) {
+    if (err instanceof TypeError) throw err;
+    throw classifyTikTokShopError(err, message);
+  }
+}
+
+function rows(result, key, maxSize = PAGE_SIZE) {
   // The generated return response omits return_orders on empty pages.
   const list = result[key] ?? [];
-  if (!Array.isArray(list) || list.length > PAGE_SIZE) throw new TypeError('Invalid TikTok Shop page');
+  if (!Array.isArray(list) || list.length > maxSize) throw new TypeError('Invalid TikTok Shop page');
   return list;
 }
 
@@ -88,6 +142,25 @@ function page(records, token, cursor, window, resource) {
     throw new TypeError('Invalid TikTok Shop page token');
   }
   return { records, nextCursor: { resource, from: window.from, through: window.through, marker: token } };
+}
+
+function productRow(product) {
+  return {
+    id: text(product?.id, 'product ID'),
+    title: optionalText(product.title, 256),
+    status: text(product.status, 'product status'),
+  };
+}
+
+function shopRow(shop) {
+  return {
+    id: text(shop?.id, 'shop ID'),
+    name: optionalText(shop.name, 256),
+    region: optionalText(shop.region, 32),
+    sellerType: optionalText(shop.sellerType, 64),
+    code: optionalText(shop.code, 128),
+    cipher: text(shop.cipher, 'shop cipher', 512),
+  };
 }
 
 function orderRow(order, scope) {
@@ -124,6 +197,17 @@ function bindTikTokShopReads(client, input) {
       if (!shop) throw new TypeError('Approved TikTok Shop unavailable');
       return { id: shop.id, name: shop.name, region: shop.region, sellerType: shop.sellerType };
     },
+    async listProducts() {
+      const result = await read(() => client.products.searchProducts({
+        pageSize: PRODUCT_PAGE_SIZE,
+        searchProductsRequest: {},
+      }));
+      const list = rows(result, 'products', PRODUCT_PAGE_SIZE);
+      return {
+        rows: list.map(productRow),
+        more: typeof result.nextPageToken === 'string' && result.nextPageToken.length > 0,
+      };
+    },
     async readOrder(id) {
       const details = rows(await read(() => client.orders.getOrderDetail({ ids: [id] })), 'orders');
       if (details.length > 1 || details.some(row => row.id !== id)) throw new TypeError('Unexpected TikTok Shop order details');
@@ -153,17 +237,114 @@ function bindTikTokShopReads(client, input) {
   });
 }
 
+function safeFetch(fetchImpl = fetch) {
+  return (url, options) => fetchImpl(url, { ...options, redirect: 'error' });
+}
+
+async function createTikTokShopAuthClient(credentials, options = {}) {
+  const appKey = validateSecret(credentials?.appKey, 'appKey');
+  const appSecret = validateSecret(credentials?.appSecret, 'appSecret');
+  const serviceId = credentials?.serviceId == null ? undefined : validateSecret(credentials.serviceId, 'serviceId');
+  const baseUrl = validateOriginUrl(options.baseUrl ?? credentials?.authBaseUrl, 'authBaseUrl');
+  const timeoutMs = options.timeoutMs ?? 15000;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 30000) {
+    throw new TypeError('Invalid TikTok Shop timeout');
+  }
+  const { TikTokShopAuth } = await import('tiktok-shop-api');
+  return new TikTokShopAuth({
+    appKey,
+    appSecret,
+    ...(serviceId ? { serviceId } : {}),
+    ...(baseUrl ? { baseUrl } : {}),
+    timeoutMs,
+    fetch: safeFetch(options.fetch ?? fetch),
+  });
+}
+
+async function createTikTokShopAuthorizationUrl(credentials, options = {}) {
+  const type = options.type ?? 'seller';
+  const region = options.region ?? 'row';
+  if (!AUTH_TYPES.has(type)) throw new TypeError('Invalid TikTok Shop authorization type');
+  if (!AUTH_REGIONS.has(region)) throw new TypeError('Invalid TikTok Shop authorization region');
+  if (type !== 'creator' && (!credentials?.serviceId || typeof credentials.serviceId !== 'string' || !credentials.serviceId.trim())) {
+    throw new TypeError('TikTok Shop authorization URL requires serviceId');
+  }
+  const state = options.state === undefined ? undefined : validateSecret(options.state, 'state');
+  const auth = await createTikTokShopAuthClient(credentials, options);
+  return auth.authorizationUrl({ type, region, state });
+}
+
+async function exchangeTikTokShopCode(credentials, code, options = {}) {
+  const authCode = validateSecret(code, 'authorization code');
+  const auth = typeof options === 'function'
+    ? options()
+    : options.authFactory
+      ? options.authFactory()
+      : await createTikTokShopAuthClient(credentials, options);
+  const tokens = await callAuth(() => auth.exchangeCode(authCode), 'TikTok Shop token exchange failed');
+  if (!tokens?.accessToken || !tokens.refreshToken) {
+    throw new TypeError('TikTok Shop code exchange returned incomplete credentials');
+  }
+  return {
+    ...credentials,
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    accessTokenExpireIn: tokens.accessTokenExpireIn,
+    refreshTokenExpireIn: tokens.refreshTokenExpireIn,
+    ...(tokens.openId !== undefined ? { openId: tokens.openId } : {}),
+    ...(tokens.sellerName !== undefined ? { sellerName: tokens.sellerName } : {}),
+    ...(tokens.sellerBaseRegion !== undefined ? { sellerBaseRegion: tokens.sellerBaseRegion } : {}),
+    ...(tokens.grantedScopes !== undefined ? { grantedScopes: tokens.grantedScopes } : {}),
+  };
+}
+
+async function discoverTikTokShopShops(credentials, fetchImpl = fetch, options = {}) {
+  const appKey = validateSecret(credentials?.appKey, 'appKey');
+  const appSecret = validateSecret(credentials?.appSecret, 'appSecret');
+  const accessToken = validateSecret(credentials?.accessToken, 'accessToken');
+  const baseUrl = validateOriginUrl(options.baseUrl ?? credentials?.baseUrl, 'baseUrl');
+  const allowedStoreIds = options.allowedStoreIds == null
+    ? null
+    : new Set([...options.allowedStoreIds].map(id => text(id, 'shop ID')));
+  const { TikTokShop } = await import('tiktok-shop-api');
+  const client = new TikTokShop({
+    appKey,
+    appSecret,
+    accessToken,
+    ...(baseUrl ? { baseUrl } : {}),
+    timeoutMs: options.timeoutMs ?? 15000,
+    fetch: safeFetch(fetchImpl),
+  });
+  const data = await read(() => client.authorization.getAuthorizedShops());
+  const list = data.shops ?? [];
+  if (!Array.isArray(list) || list.length > 200) throw new TypeError('Invalid TikTok Shop shop list');
+  const seen = new Set();
+  const shops = [];
+  for (const row of list) {
+    const mapped = shopRow(row);
+    if (allowedStoreIds && !allowedStoreIds.has(mapped.id)) continue;
+    if (!seen.has(mapped.id)) {
+      seen.add(mapped.id);
+      shops.push(mapped);
+    }
+  }
+  return shops;
+}
+
 async function createTikTokShopReader(input, credentials, fetchImpl = fetch) {
   const shop = scope(input);
   if (credentials?.storeId !== shop.storeId ||
       !credentials.appKey || !credentials.appSecret || !credentials.accessToken || !credentials.shopCipher) {
     throw new TypeError('TikTok Shop requires authorized credentials bound to this shop');
   }
+  const baseUrl = validateOriginUrl(credentials.baseUrl, 'baseUrl');
   const { TikTokShop } = await import('tiktok-shop-api');
   const client = new TikTokShop({
     appKey: credentials.appKey, appSecret: credentials.appSecret,
-    accessToken: credentials.accessToken, shopCipher: credentials.shopCipher, timeoutMs: 15000,
-    fetch: (url, options) => fetchImpl(url, { ...options, redirect: 'error' }),
+    accessToken: credentials.accessToken, shopCipher: credentials.shopCipher,
+    ...(baseUrl ? { baseUrl } : {}),
+    timeoutMs: 15000,
+    fetch: safeFetch(fetchImpl),
   });
   return bindTikTokShopReads(client, { ...input, shopCipher: credentials.shopCipher });
 }
@@ -172,12 +353,20 @@ async function refreshTikTokShopCredentials(credentials, authFactory) {
   if (!credentials?.appKey || !credentials.appSecret || !credentials.refreshToken || !credentials.serviceId) {
     throw new TypeError('TikTok Shop refresh requires app credentials, service ID and refresh token');
   }
-  const { TikTokShopAuth } = await import('tiktok-shop-api');
-  const auth = authFactory ? authFactory() : new TikTokShopAuth({ appKey: credentials.appKey, appSecret: credentials.appSecret, serviceId: credentials.serviceId });
-  const tokens = await auth.refresh(credentials.refreshToken);
+  const auth = typeof authFactory === 'function'
+    ? authFactory()
+    : await createTikTokShopAuthClient(credentials, authFactory ?? {});
+  const tokens = await callAuth(() => auth.refresh(credentials.refreshToken), 'TikTok Shop token refresh failed');
   if (!tokens?.accessToken || !tokens.refreshToken) throw new TypeError('TikTok Shop refresh returned incomplete credentials');
   return { ...credentials, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken,
     accessTokenExpireIn: tokens.accessTokenExpireIn, refreshTokenExpireIn: tokens.refreshTokenExpireIn };
 }
 
-module.exports = { bindTikTokShopReads, createTikTokShopReader, refreshTikTokShopCredentials };
+module.exports = {
+  bindTikTokShopReads,
+  createTikTokShopReader,
+  createTikTokShopAuthorizationUrl,
+  exchangeTikTokShopCode,
+  refreshTikTokShopCredentials,
+  discoverTikTokShopShops,
+};

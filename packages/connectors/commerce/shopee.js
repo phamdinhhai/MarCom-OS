@@ -4,10 +4,66 @@ const STATUS = new Map([
   ['COMPLETED', 'fulfilled'],
 ]);
 const DAY = 86_400;
+const AUTH_TYPES = new Set(['seller', 'supplier', 'user']);
+const AUTH_ERRORS = new Set([
+  'error_auth', 'error_permission', 'error_sign',
+  'invalid_access_token', 'invalid_acceess_token', 'invalid_refresh_token',
+]);
+const RATE_LIMIT_ERRORS = new Set(['error_rate_limit']);
 
 function text(value, field) {
   if (typeof value !== 'string' || !value.trim()) throw new TypeError('Missing Shopee ' + field);
   return value.trim();
+}
+
+function validateEndpointUrl(value, field, allowLoopback = true) {
+  if (value == null) return undefined;
+  if (typeof value !== 'string' || !value.trim()) throw new TypeError('Invalid Shopee ' + field);
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new TypeError('Invalid Shopee ' + field);
+  }
+  const loopback = allowLoopback && (url.hostname === '127.0.0.1' || url.hostname === 'localhost');
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
+    throw new TypeError('Shopee ' + field + ' requires HTTPS' + (allowLoopback ? ' or loopback fixture HTTP' : ''));
+  }
+  if (url.username || url.password) throw new TypeError('Shopee ' + field + ' must not contain embedded credentials');
+  return url.toString().replace(/\/$/, '');
+}
+
+function validateShopId(value) {
+  if (!Number.isSafeInteger(value) || value < 1) throw new TypeError('Invalid Shopee shop ID');
+  return value;
+}
+
+function validatePartnerCredentials(credentials) {
+  if (!Number.isSafeInteger(credentials?.partnerId) || credentials.partnerId < 1 ||
+      typeof credentials.partnerKey !== 'string' || !credentials.partnerKey.trim()) {
+    throw new TypeError('Shopee requires partner credentials');
+  }
+}
+
+function validateShopeeScope(scope) {
+  if (!scope?.tenantId || !scope.connectionId || !Number.isSafeInteger(scope.shopId) || scope.shopId < 1) {
+    throw new TypeError('A scoped Shopee shop is required');
+  }
+}
+
+function validateCode(value, field) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 4096) {
+    throw new TypeError('Invalid Shopee ' + field);
+  }
+  return value.trim();
+}
+
+function classifyShopeeError(error, message = 'Shopee read failed') {
+  const failure = new Error(message);
+  const apiError = typeof error?.error === 'string' ? error.error : error?.data?.error;
+  if (error?.status === 429 || RATE_LIMIT_ERRORS.has(apiError)) failure.category = 'rate_limit';
+  if ([401, 403].includes(error?.status) || AUTH_ERRORS.has(apiError)) failure.code = '42501';
+  return failure;
 }
 
 function utc(value) {
@@ -42,12 +98,6 @@ function readWindow({ from, through }, cursor, resource) {
   }
 }
 
-const AUTH_ERRORS = new Set([
-  'error_auth', 'error_permission', 'error_sign',
-  'invalid_access_token', 'invalid_acceess_token', 'invalid_refresh_token',
-]);
-const RATE_LIMIT_ERRORS = new Set(['error_rate_limit']);
-
 function resultData(result) {
   if (result?.error) {
     const error = new Error('Shopee read failed');
@@ -62,11 +112,22 @@ async function call(request) {
   try {
     return resultData(await request());
   } catch (error) {
-    const failure = new Error('Shopee read failed');
-    const apiError = typeof error?.error === 'string' ? error.error : error?.data?.error;
-    if (error?.status === 429 || RATE_LIMIT_ERRORS.has(apiError)) failure.category = 'rate_limit';
-    if ([401, 403].includes(error?.status) || AUTH_ERRORS.has(apiError)) failure.code = '42501';
-    throw failure;
+    throw classifyShopeeError(error, 'Shopee read failed');
+  }
+}
+
+async function callAuth(request, message) {
+  try {
+    const result = await request();
+    if (result?.error) {
+      const error = new Error(message);
+      error.error = result.error;
+      throw error;
+    }
+    return result;
+  } catch (error) {
+    if (error instanceof TypeError) throw error;
+    throw classifyShopeeError(error, message);
   }
 }
 
@@ -188,18 +249,61 @@ function bindShopeeReads(sdk, scope) {
   });
 }
 
-async function createShopeeReader(scope, credentials, tokenStore) {
-  if (!scope?.tenantId || !scope.connectionId || !Number.isSafeInteger(scope.shopId) || scope.shopId < 1) {
-    throw new TypeError('A scoped Shopee shop is required');
+function tokenForShop(token, shopId) {
+  const value = token?.response ?? token;
+  if (!value || typeof value.access_token !== 'string' || !value.access_token.trim() ||
+      typeof value.refresh_token !== 'string' || !value.refresh_token.trim()) {
+    throw new TypeError('Shopee auth returned incomplete credentials');
   }
-  if (!tokenStore?.get || !tokenStore.store || !tokenStore.clear ||
-      !Number.isSafeInteger(credentials?.partnerId) || credentials.partnerId < 1 || !credentials.partnerKey) {
+  if (value.shop_id !== shopId) {
+    throw new TypeError('Shopee returned credentials outside the scoped shop');
+  }
+  if (Array.isArray(value.shop_id_list) && !value.shop_id_list.includes(shopId)) {
+    throw new TypeError('Shopee returned credentials outside the scoped shop');
+  }
+  return value;
+}
+
+function validateTimeout(timeoutMs) {
+  const timeout = timeoutMs ?? 15_000;
+  if (!Number.isSafeInteger(timeout) || timeout < 100 || timeout > 30_000) {
+    throw new TypeError('Invalid Shopee timeout');
+  }
+  return timeout;
+}
+
+async function createShopeePartnerSdk(credentials, options = {}) {
+  validatePartnerCredentials(credentials);
+  const baseUrl = validateEndpointUrl(options.baseUrl ?? credentials.baseUrl, 'baseUrl');
+  const baseAuthUrl = validateEndpointUrl(options.baseAuthUrl ?? credentials.baseAuthUrl, 'baseAuthUrl');
+  const timeoutMs = validateTimeout(options.timeoutMs);
+  const { ShopeeSDK } = await import('@congminh1254/shopee-sdk');
+  return new ShopeeSDK({
+    partner_id: credentials.partnerId,
+    partner_key: credentials.partnerKey,
+    timeout_ms: timeoutMs,
+    ...(baseUrl ? { base_url: baseUrl } : {}),
+    ...(baseAuthUrl ? { base_auth_url: baseAuthUrl } : {}),
+  });
+}
+
+async function createShopeeSdk(credentials, scope, tokenStore, options = {}) {
+  validatePartnerCredentials(credentials);
+  validateShopeeScope(scope);
+  if (!tokenStore?.get || !tokenStore.store || !tokenStore.clear) {
     throw new TypeError('Shopee requires a scoped vault-backed token store');
   }
+  const baseUrl = validateEndpointUrl(options.baseUrl ?? credentials.baseUrl, 'baseUrl');
+  const baseAuthUrl = validateEndpointUrl(options.baseAuthUrl ?? credentials.baseAuthUrl, 'baseAuthUrl');
+  const timeoutMs = validateTimeout(options.timeoutMs);
   const { ShopeeSDK } = await import('@congminh1254/shopee-sdk');
-  const sdk = new ShopeeSDK({
-    partner_id: credentials.partnerId, partner_key: credentials.partnerKey,
-    shop_id: scope.shopId, timeout_ms: 15_000,
+  return new ShopeeSDK({
+    partner_id: credentials.partnerId,
+    partner_key: credentials.partnerKey,
+    shop_id: scope.shopId,
+    timeout_ms: timeoutMs,
+    ...(baseUrl ? { base_url: baseUrl } : {}),
+    ...(baseAuthUrl ? { base_auth_url: baseAuthUrl } : {}),
   }, {
     async get() {
       const token = await tokenStore.get();
@@ -207,12 +311,102 @@ async function createShopeeReader(scope, credentials, tokenStore) {
       return token;
     },
     async store(token) {
-      if (token.shop_id !== scope.shopId) throw new Error('Shopee credential shop mismatch');
-      return tokenStore.store(token);
+      return tokenStore.store(tokenForShop(token, scope.shopId));
     },
     clear: () => tokenStore.clear(),
   });
+}
+
+async function createShopeeReader(scope, credentials, tokenStore, options = {}) {
+  const sdk = await createShopeeSdk(credentials, scope, tokenStore, options);
   return bindShopeeReads(sdk, scope);
 }
 
-module.exports = { bindShopeeReads, createShopeeReader, syncShopeePage };
+async function createShopeeAuthorizationUrl(credentials, redirectUri, options = {}) {
+  const normalizedRedirect = validateEndpointUrl(redirectUri, 'redirect URI');
+  if (!normalizedRedirect) throw new TypeError('Invalid Shopee redirect URI');
+  const authType = options.authType ?? 'seller';
+  if (!AUTH_TYPES.has(authType)) throw new TypeError('Invalid Shopee authorization type');
+  const state = options.state === undefined ? undefined : validateCode(options.state, 'state');
+  const sdk = await createShopeePartnerSdk(credentials, options);
+  return sdk.getAuthorizationUrl(normalizedRedirect, { auth_type: authType, state });
+}
+
+async function exchangeShopeeCode(scope, credentials, code, tokenStore, options = {}) {
+  const validatedCode = validateCode(code, 'authorization code');
+  const sdk = await createShopeeSdk(credentials, scope, tokenStore, options);
+  const token = await callAuth(
+    () => sdk.authenticateWithCode(validatedCode, scope.shopId),
+    'Shopee token exchange failed',
+  );
+  return tokenForShop(token, scope.shopId);
+}
+
+async function refreshShopeeCredentials(scope, credentials, tokenStore, options = {}) {
+  const sdk = await createShopeeSdk(credentials, scope, tokenStore, options);
+  const stored = await tokenStore.get();
+  if (!stored || stored.shop_id !== scope.shopId || typeof stored.refresh_token !== 'string' || !stored.refresh_token.trim()) {
+    throw new TypeError('Shopee refresh requires a stored refresh token bound to this shop');
+  }
+  const token = await callAuth(
+    () => sdk.refreshToken(scope.shopId),
+    'Shopee token refresh failed',
+  );
+  return tokenForShop(token, scope.shopId);
+}
+
+function partnerShopRow(row) {
+  const shopId = validateShopId(row?.shop_id);
+  return {
+    id: String(shopId),
+    shopId,
+    region: typeof row.region === 'string' && row.region.trim() ? row.region.trim() : null,
+    authTime: utc(row.auth_time),
+    expireTime: utc(row.expire_time),
+  };
+}
+
+async function discoverShopeeShops(credentials, options = {}) {
+  const sdk = options.sdk ?? await createShopeePartnerSdk(credentials, options);
+  const allowedShopIds = options.allowedShopIds == null
+    ? null
+    : new Set([...options.allowedShopIds].map(id => validateShopId(typeof id === 'string' ? Number(id) : id)));
+  const pageSize = 50;
+  const maxPages = 4;
+  const seen = new Set();
+  const shops = [];
+  for (let pageNo = 1; pageNo <= maxPages; pageNo++) {
+    const raw = await callAuth(
+      () => sdk.public.getShopsByPartner({ page_no: pageNo, page_size: pageSize }),
+      'Shopee read failed',
+    );
+    const response = raw?.response ?? raw;
+    const list = response?.authed_shop_list ?? [];
+    if (!Array.isArray(list) || list.length > pageSize) {
+      throw new TypeError('Invalid Shopee partner shop page');
+    }
+    if (typeof response?.more !== 'boolean') {
+      throw new TypeError('Missing Shopee partner shop pagination status');
+    }
+    for (const row of list) {
+      const mapped = partnerShopRow(row);
+      if (allowedShopIds && !allowedShopIds.has(mapped.shopId)) continue;
+      if (!seen.has(mapped.id)) {
+        seen.add(mapped.id);
+        shops.push(mapped);
+      }
+    }
+    if (!response.more) return shops;
+  }
+  throw new TypeError('Shopee shop discovery exceeds bounded page limit');
+}
+
+module.exports = {
+  bindShopeeReads,
+  createShopeeReader,
+  syncShopeePage,
+  createShopeeAuthorizationUrl,
+  exchangeShopeeCode,
+  refreshShopeeCredentials,
+  discoverShopeeShops,
+};
