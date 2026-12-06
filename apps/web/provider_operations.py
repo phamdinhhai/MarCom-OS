@@ -83,6 +83,8 @@ def available(tenant, role, connection, asset):
         reads += ["discover", "order", "products"]
     if provider == "tiktok_shop":
         reads += ["discover", "order"]
+    if provider == "kiotviet":
+        reads += ["discover", "order", "products"]
     verified = timestamp(asset["live_read_verified_at"])
     if not fixture and verified and verified <= now and os.environ.get("MARCOM_PILOT_WORKER_DB"):
         reads += ["sync_ads"] if provider in ADS else ["sync_orders", "sync_refunds"]

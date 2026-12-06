@@ -126,13 +126,40 @@ function tikTokShopTransport(input, options) {
 }
 
 function kiotVietFixture(scope, asset) {
-  const branch = { branchId: Number(asset.asset_id), status: 3, statusValue: 'Completed',
+  const branchId = Number(asset.asset_id);
+  const branch = { branchId, status: 3, statusValue: 'Completed',
     createdDate: DAY + ' 11:00:00', modifiedDate: DAY + ' 13:00:00' };
+  const invoice = { ...branch, id: '731', total: 268000,
+    invoiceDetails: [{ productId: 8, productCode: 'FIXTURE-SKU', quantity: 2 }] };
   return bindKiotVietReads({
-    invoices: { list: async ({ branchIds }) => ({
-      total: 1, data: [{ ...branch, branchId: branchIds[0], id: '731', total: 268000,
-        invoiceDetails: [{ productId: 8, productCode: 'FIXTURE-SKU', quantity: 2 }] }],
+    branches: { list: async () => ({
+      total: 2, data: [
+        { id: branchId, branchName: 'Fixture KiotViet Branch', branchCode: 'KV-77',
+          isActive: true, isMain: true, retailerId: 5001 },
+        { id: branchId + 1, branchName: 'Secondary KiotViet Branch', branchCode: 'KV-78',
+          isActive: true, isMain: false, retailerId: 5001 },
+      ],
     }) },
+    products: { list: async () => ({
+      total: 2, data: [
+        { id: 8, code: 'FIXTURE-SKU', name: 'Fixture KiotViet Item', isActive: true,
+          inventories: [{ branchId, onHand: 12 }] },
+        { id: 9, code: 'OTHER-BRANCH-SKU', name: 'Other Branch Item', isActive: true,
+          inventories: [{ branchId: branchId + 1, onHand: 5 }] },
+      ],
+    }) },
+    invoices: {
+      list: async ({ branchIds }) => ({
+        total: 1, data: [{ ...invoice, branchId: branchIds[0] }],
+      }),
+      getById: async (id) => {
+        if (String(id) === '731') return invoice;
+        const error = new Error('Not found');
+        error.name = 'NotFoundError';
+        error.status = 404;
+        throw error;
+      },
+    },
     returns: { list: async () => ({ total: 1, data: [{ ...branch, id: '732', invoiceId: '731', returnTotal: 18000 }] }) },
   }, { ...scope, storeId: asset.asset_id, currency: asset.currency, sourceTimezone: asset.source_timezone });
 }
