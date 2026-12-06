@@ -70,6 +70,11 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     assert "Use an authorized" in send(anonymous, "/")
     assert "470,000,000" not in send(anonymous, "/?tenant=" + tenant)
     client = login(operator)
+    health_body = json.loads(send(client, "/provider-connection-health?tenant=" + tenant + "&connection=" + str(UUID(int=0x1001))))
+    assert health_body["tenant"] == tenant and health_body["connections"][0]["connection"]["provider"] == "meta"
+    assert health_body["connections"][0]["assets"][0]["asset_id"] == "123"
+    assert send(login(viewer), "/provider-connection-health?tenant=" + tenant, status=403)
+    assert send(login(other_user), "/provider-connection-health?tenant=" + tenant, status=403)
     page = send(client, "/?day=2026-12-01&tenant=" + tenant)
     for value in ("CSV fixture", "100,000,000", "470,000,000", "4.70×", "80,000,000"):
         assert value in page, value

@@ -871,6 +871,39 @@ class Dashboard(BaseHTTPRequestHandler):
         path = urlsplit(self.path)
         if path.path == "/healthz":
             return self.json(200, {"service": "marcom-analytics", "status": "ok", "contract": "reporting-v1"})
+        if path.path == "/provider-connection-health":
+            try:
+                token = self.token()
+                params = parse_qs(path.query)
+                tenant = str(UUID(params["tenant"][0]))
+                connection_id = str(UUID(params["connection"][0])) if params.get("connection") else None
+                org, role = context(token, tenant)
+                if role not in ("operator", "admin"):
+                    raise AccessDenied()
+                rows = [row for row in connections(token, "eq." + org["id"])
+                        if connection_id is None or row["id"] == connection_id]
+                assets = integration_assets(token, "eq." + org["id"])
+                syncs = query_batch(token, "v_provider_sync", "connection_id,partition_key,resource,status,error_category,last_success_at",
+                                    "connection_id,resource,partition_key", tenant_id="eq." + org["id"]) or []
+                now = datetime.now(timezone.utc)
+                result = []
+                for row in rows:
+                    expiry = timestamp(row["expires_at"])
+                    linked = [asset for asset in assets if asset["connection_id"] == row["id"]]
+                    result.append({
+                        "connection": {"id": row["id"], "provider": row["provider"], "status": row["status"],
+                                        "revoked": bool(row["revoked_at"]), "expired": bool(expiry and expiry <= now),
+                                        "expires_at": row["expires_at"]},
+                        "assets": [{"asset_id": asset["asset_id"], "source_type": asset["source_type"],
+                                    "live_read_verified_at": asset["live_read_verified_at"],
+                                    "sync": [item for item in syncs if item["connection_id"] == row["id"] and item["partition_key"] == asset["asset_id"]]}
+                                   for asset in linked],
+                    })
+                return self.json(200, {"tenant": org["id"], "role": role, "connections": result})
+            except (AccessDenied, KeyError, ValueError):
+                return self.json(403, {"error": "Connection health unavailable"})
+            except (HTTPError, URLError):
+                return self.json(502, {"error": "Connection health backend unavailable"})
         if path.path == "/reporting/summary":
             expected_token = os.environ.get("MARCOM_REPORTING_TOKEN")
             read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
