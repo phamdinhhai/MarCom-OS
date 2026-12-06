@@ -9,6 +9,8 @@ import { connectionView, platformOptions } from './connection-view';
 import { isSyntheticReviewer } from '@/lib/cloud/synthetic-reviewer';
 import { SyntheticReviewer } from '@/components/synthetic-reviewer';
 import { CommerceProviderCatalog } from './commerce-provider-catalog';
+import { ZaloChannelCatalog } from './zalo-channel-catalog';
+import { listZaloCatalogForOrganization } from '@/lib/cloud/zalo-catalog';
 import { getMarcomAnalyticsStatus, getMarcomConnectionHealth, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
 
 export const metadata = { title: 'Platforms' };
@@ -32,6 +34,12 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
     && process.env.MARCOM_REPORTING_TOKEN
     && process.env.MARCOM_DIRECT_READ_TOKEN,
   );
+  let zaloCatalog;
+  try {
+    zaloCatalog = listZaloCatalogForOrganization(tenant.organizationId);
+  } catch {
+    zaloCatalog = listZaloCatalogForOrganization(tenant.organizationId, {});
+  }
   return (
     <main className="page">
       <PageHeader
@@ -56,6 +64,12 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
         health={connectionHealth}
         analyticsOrigin={analyticsStatus.origin}
         directActionsEnabled={directActionsEnabled}
+      />
+      <ZaloChannelCatalog
+        organizationId={tenant.organizationId}
+        canManage={canAdminister(tenant)}
+        canOperate={['owner', 'admin', 'member'].includes(tenant.role)}
+        catalog={zaloCatalog}
       />
     </main>
   );
