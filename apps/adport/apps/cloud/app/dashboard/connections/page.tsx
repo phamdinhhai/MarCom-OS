@@ -1,3 +1,4 @@
+import { headers } from 'next/headers';
 import { PageHeader } from '@/components/ui';
 import { SuccessToast } from '@/components/toast';
 import { canAdminister, requireDashboardTenant } from '@/lib/cloud/dashboard';
@@ -8,6 +9,7 @@ import { connectionView, platformOptions } from './connection-view';
 import { isSyntheticReviewer } from '@/lib/cloud/synthetic-reviewer';
 import { SyntheticReviewer } from '@/components/synthetic-reviewer';
 import { CommerceProviderCatalog } from './commerce-provider-catalog';
+import { getMarcomAnalyticsStatus, getMarcomConnectionHealth, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
 
 export const metadata = { title: 'Platforms' };
 
@@ -15,6 +17,14 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
   const tenant = await requireDashboardTenant();
   if (isSyntheticReviewer(tenant.organizationId)) return <SyntheticReviewer tenant={tenant} />;
   const [connections, params] = await Promise.all([listConnections(tenant.organizationId, tenant.userId), searchParams]);
+  const requestHeaders = await headers();
+  const origin = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN,
+    requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host'));
+  const mappedTenantId = marcomTenantIdForOrganization(tenant.organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
+  const analyticsStatus = await getMarcomAnalyticsStatus(origin);
+  const connectionHealth = analyticsStatus.state === 'ready'
+    ? await getMarcomConnectionHealth(origin, process.env.MARCOM_REPORTING_TOKEN, mappedTenantId)
+    : null;
   return (
     <main className="page">
       <PageHeader
@@ -32,7 +42,7 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
         connections={connections.filter(connection => usesAdAccountSlot(connection.provider)).map(connectionView)}
         oauthProviders={platformOptions(tenant.organizationId, 'advertising')}
       />
-      <CommerceProviderCatalog />
+      <CommerceProviderCatalog health={connectionHealth} />
     </main>
   );
 }

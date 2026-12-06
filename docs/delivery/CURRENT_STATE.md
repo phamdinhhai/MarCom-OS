@@ -42,6 +42,13 @@
 - Verification from the actual integrated source: `npm.cmd test` passed 22/22; `python -u -B scripts/local_dashboard.py --test --browser` passed; imported Adport package build, Cloud typecheck and Cloud production build passed from `apps/adport`.
 - Runtime boundaries remain separate: the imported Adport application and the root MarCom Data Engine use independent manifests, dependency trees, authentication and runtime services. Authenticated cross-application UAT and live provider verification remain open.
 
+## 2026-12-06 Connection Center health bridge
+
+- Root `apps/web/server.py` now exposes a server-to-server read-only `/reporting/connections` contract using the existing bearer token and mapped tenant scope. The payload contains sanitized provider status, expiry/revocation, scopes, assets and sync health; credentials and `auth_ref` are never returned.
+- Imported Adport Connection Center now consumes the bridge server-side and renders accurate Commerce states: `Configuration required`, `Active · Provider fixture`, `Active · Verified live`, `Expired`, `Revoked` and `Sync error`. No unsupported mutation button was added.
+- Verification: root Python syntax, Node 22/22, disposable browser/vertical suite, Cloud bridge tests 19/19, Cloud typecheck and production build passed. Wrong bearer and cross-tenant bridge requests return 403.
+- This remains local/fixture verification. Live provider authorization, direct live reads, synchronization reconciliation and owner UAT remain open; release remains NO-GO.
+
 ## 2026-12-06 KiotViet read lifecycle parity
 
 - Root commit `4883b48` extends the existing KiotViet adapter and direct-read boundary with tenant-scoped readiness, pending/expired/revoked states, bounded branch discovery, branch selection, Test Connection, bounded product reads, single-invoice lookup and revoke enforcement.

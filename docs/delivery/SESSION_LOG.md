@@ -7,6 +7,12 @@
 - Integrated verification: root `npm.cmd test` 22/22; root disposable browser/vertical test passed; imported workspace package build, `@adport/cloud` typecheck and production build passed. The migrated Cloud build generated 45 static pages including Connections, OAuth, MCP and native MarCom routes.
 - Remaining: authenticated cross-application UAT, live provider verification, and worker/Connection Center operational slices. Subagent API retries remained unavailable due to `ENOTFOUND`; continue in direct execution mode.
 
+## P0-021 — 2026-12-06
+
+- Implemented the first post-monorepo Connection Center vertical slice. Root `/reporting/connections` uses constant-time bearer validation, strict mapped tenant scope and sanitized connection/asset/sync health. Imported Adport Commerce cards consume it server-side and render truthful readiness/health states without exposing credentials or adding fake mutation actions.
+- Verification from `D:/AI-for-Enterprise/MarCom-OS`: `npm.cmd test` 22/22, disposable Chromium/vertical suite passed, Python syntax passed. Verification from `apps/adport`: bridge-focused Vitest 19/19, Cloud typecheck and production build passed.
+- Wrong bearer and cross-tenant requests are denied with HTTP 403. Live authorization, live reads/sync and owner UAT remain open.
+
 ## P0-019 — 2026-12-06
 
 - Implemented and integrated KiotViet read lifecycle parity in root commit `4883b48`, preserving the existing adapter contract while adding tenant-scoped readiness, branch discovery/selection, Test Connection, bounded products, single-invoice lookup, strict branch filtering and revoke/expiry enforcement.

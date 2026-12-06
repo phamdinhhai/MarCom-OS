@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, getMarcomAttributionReport, getMarcomCommerceReport, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, getMarcomAttributionReport, getMarcomCommerceReport, getMarcomConnectionHealth, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
 
 describe('MarCom Analytics navigation', () => {
   it.each(['http://127.0.0.1:4173', 'https://analytics.example.com'])('accepts the configured origin %s', (origin) => {
@@ -50,6 +50,28 @@ describe('MarCom Analytics navigation', () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async () => new Response('offline', { status: 503 })) as typeof fetch;
     try { expect(await getMarcomAnalyticsStatus('http://127.0.0.1:4173')).toMatchObject({ state: 'unavailable' }); }
+    finally { globalThis.fetch = originalFetch; }
+  });
+
+  it('requests sanitized connection health server-side with the mapped tenant and bearer token', async () => {
+    const originalFetch = globalThis.fetch;
+    let request: Request | undefined;
+    globalThis.fetch = (async (input, init) => {
+      request = new Request(input, init);
+      return new Response(JSON.stringify({ tenant: 'tenant-a', role: 'operator', connections: [{ provider: 'kiotviet', status: 'active', expired: false, revoked: false, expires_at: null, scopes: [], assets: [] }] }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const health = await getMarcomConnectionHealth('http://127.0.0.1:4173', 'server-token', 'tenant-a');
+      expect(health?.connections[0]?.provider).toBe('kiotviet');
+      expect(request?.headers.get('authorization')).toBe('Bearer server-token');
+      expect(request?.url).toContain('/reporting/connections?tenant=tenant-a');
+    } finally { globalThis.fetch = originalFetch; }
+  });
+
+  it('returns null when connection health bridge denies the request', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response('denied', { status: 403 })) as typeof fetch;
+    try { expect(await getMarcomConnectionHealth('http://127.0.0.1:4173', 'server-token', 'tenant-a')).toBeNull(); }
     finally { globalThis.fetch = originalFetch; }
   });
 

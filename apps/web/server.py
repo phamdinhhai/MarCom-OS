@@ -3,6 +3,7 @@
 import argparse
 import base64
 import csv
+import hmac
 import json
 import os
 import re
@@ -108,6 +109,46 @@ def integration_assets(token, scope, **filters):
     return query(token, "v_integration_assets",
                  "connection_id,provider,asset_id,currency,source_timezone,source_type,live_read_verified_at",
                  tenant_id=scope, order="provider,asset_id", limit=200, **filters)
+
+
+def reporting_scope(headers, params):
+    expected_token = os.environ.get("MARCOM_REPORTING_TOKEN")
+    read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
+    expected_tenant = os.environ.get("MARCOM_REPORTING_TENANT")
+    supplied = headers.get("Authorization", "")
+    tenant = params.get("tenant", [""])[0]
+    if not expected_token or not hmac.compare_digest(supplied, "Bearer " + expected_token) or tenant != expected_tenant:
+        raise AccessDenied()
+    return read_token, expected_tenant
+
+
+def connection_health_report(token, tenant):
+    org, role = context(token, tenant)
+    scope = "eq." + org["id"]
+    rows = connections(token, scope)
+    assets = integration_assets(token, scope)
+    syncs = query_batch(token, "v_provider_sync", "connection_id,partition_key,resource,status,error_category,last_success_at",
+                        "connection_id,resource,partition_key", tenant_id=scope) or []
+    now = datetime.now(timezone.utc)
+    result = []
+    for row in rows:
+        expiry = timestamp(row["expires_at"])
+        linked = [asset for asset in assets if asset["connection_id"] == row["id"]]
+        sanitized_assets = []
+        for asset in linked:
+            asset_syncs = [item for item in syncs if item["connection_id"] == row["id"] and item["partition_key"] == asset["asset_id"]]
+            sanitized_assets.append({
+                "asset_id": asset["asset_id"], "source_type": asset["source_type"],
+                "currency": asset["currency"], "source_timezone": asset["source_timezone"],
+                "live_read_verified_at": asset["live_read_verified_at"], "sync": asset_syncs,
+            })
+        result.append({
+            "provider": row["provider"], "status": row["status"],
+            "expired": bool(expiry and expiry <= now), "revoked": bool(row["revoked_at"]),
+            "expires_at": row["expires_at"], "scopes": row.get("scopes") or [],
+            "assets": sanitized_assets,
+        })
+    return {"tenant": org["id"], "role": role, "connections": result}
 
 
 def fixture_sync_available(org_id, connection, role):
@@ -902,6 +943,14 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(200, {"tenant": org["id"], "role": role, "connections": result})
             except (AccessDenied, KeyError, ValueError):
                 return self.json(403, {"error": "Connection health unavailable"})
+            except (HTTPError, URLError):
+                return self.json(502, {"error": "Connection health backend unavailable"})
+        if path.path == "/reporting/connections":
+            try:
+                reporting_token, tenant = reporting_scope(self.headers, parse_qs(path.query))
+                return self.json(200, json_safe(connection_health_report(reporting_token, tenant)))
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
             except (HTTPError, URLError):
                 return self.json(502, {"error": "Connection health backend unavailable"})
         if path.path == "/reporting/summary":

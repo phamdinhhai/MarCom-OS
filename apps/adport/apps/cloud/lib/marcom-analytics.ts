@@ -19,6 +19,38 @@ export type MarcomAnalyticsStatus = {
   detail: string;
 };
 
+export type MarcomConnectionHealth = {
+  tenant: string;
+  role: string;
+  connections: Array<{
+    provider: string;
+    status: string;
+    expired: boolean;
+    revoked: boolean;
+    expires_at: string | null;
+    scopes: unknown[];
+    assets: Array<{
+      asset_id: string;
+      source_type: string;
+      currency: string | null;
+      source_timezone: string | null;
+      live_read_verified_at: string | null;
+      sync: Array<{ resource: string; status: string; error_category: string | null; last_success_at: string | null }>;
+    }>;
+  }>;
+};
+
+export async function getMarcomConnectionHealth(origin: string | null, token: string | undefined,
+  tenantId: string | null | undefined): Promise<MarcomConnectionHealth | null> {
+  if (!origin || !token || !tenantId) return null;
+  const query = new URLSearchParams({ tenant: tenantId });
+  const response = await fetch(`${origin}/reporting/connections?${query}`, {
+    cache: 'no-store', headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) return null;
+  return await response.json() as MarcomConnectionHealth;
+}
+
 export function marcomTenantIdForOrganization(organizationId: string, mapping: string | undefined): string | null {
   if (!mapping) return null;
   try {

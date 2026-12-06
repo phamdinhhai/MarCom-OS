@@ -42,6 +42,26 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     assert report["period"]["current"]["mer"] == 4.7
     assert report["period"]["previous"] is not None
     assert report["provenance"] == "CSV fixture"
+    connections_request = Request(base + "/reporting/connections?tenant=" + tenant,
+                                   headers={"Authorization": "Bearer " + operator})
+    with anonymous.open(connections_request, timeout=10) as response:
+        connection_health = json.loads(response.read().decode())
+    assert connection_health["tenant"] == tenant
+    assert all("auth_ref" not in row and "credentials" not in row for row in connection_health["connections"])
+    wrong_token_connections = Request(base + "/reporting/connections?tenant=" + tenant,
+                                      headers={"Authorization": "Bearer wrong-token"})
+    try:
+        anonymous.open(wrong_token_connections, timeout=10)
+        raise AssertionError("connection health accepted an invalid bearer")
+    except HTTPError as exc:
+        assert exc.code == 403
+    denied_connections = Request(base + "/reporting/connections?tenant=" + other_tenant,
+                                 headers={"Authorization": "Bearer " + operator})
+    try:
+        anonymous.open(denied_connections, timeout=10)
+        raise AssertionError("connection health scope crossed tenant")
+    except HTTPError as exc:
+        assert exc.code == 403
     commerce_request = Request(base + "/reporting/commerce?tenant=" + tenant + "&from=2026-12-01&to=2026-12-01",
                                headers={"Authorization": "Bearer " + operator})
     with anonymous.open(commerce_request, timeout=10) as response:
