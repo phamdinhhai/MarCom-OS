@@ -58,6 +58,25 @@ SHOPEE_WEBHOOK_MAX_BYTES = 262_144
 SHOPEE_WEBHOOK_REPLAY_WINDOW_SECONDS = 300
 SHOPEE_ORDER_STATUS_CODE = 3
 
+ZALO_OA_WEBHOOK_MAX_BYTES = 262_144
+ZALO_OA_WEBHOOK_REPLAY_WINDOW_SECONDS = 300
+ZALO_OA_CONVERSATION_EVENTS = frozenset({
+    "user_send_text",
+    "user_send_image",
+    "user_send_link",
+    "user_send_audio",
+    "user_send_video",
+    "user_send_sticker",
+    "user_send_location",
+    "user_send_business_card",
+    "user_send_file",
+})
+ZALO_OA_LEAD_EVENTS = frozenset({"follow", "unfollow"})
+ZALO_OA_SUPPORTED_EVENTS = ZALO_OA_CONVERSATION_EVENTS | ZALO_OA_LEAD_EVENTS
+ZALO_OA_ID_PATTERN = re.compile(r"^[0-9A-Za-z_-]{1,64}$")
+ZALO_OA_TIMESTAMP_PATTERN = re.compile(r"^[1-9][0-9]{9,15}$")
+ZALO_OA_SIGNATURE_PATTERN = re.compile(r"^mac=([0-9a-fA-F]{64})$")
+
 
 def shopee_webhook_routes():
     raw = os.environ.get("MARCOM_SHOPEE_WEBHOOK_ROUTES")
@@ -205,6 +224,231 @@ def ingest_shopee_webhook(raw_body, supplied_signature, routes=None, now=None, r
         "tenant": route["tenant_id"],
         "connection": route["connection_id"],
         "event_id": event["eventId"],
+        "changed": changed,
+        "deduplicated": changed == 0,
+    }
+
+
+def _zalo_oa_id(value):
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if cleaned != value or not ZALO_OA_ID_PATTERN.fullmatch(cleaned):
+        return None
+    return cleaned
+
+
+def zalo_oa_webhook_routes():
+    raw = os.environ.get("MARCOM_ZALO_OA_WEBHOOK_ROUTES")
+    if not raw:
+        return {}
+    try:
+        entries = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(entries, list):
+        return {}
+    routes = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            oa_id = _zalo_oa_id(entry["oa_id"])
+            app_id = _zalo_oa_id(entry["app_id"])
+            if oa_id is None or app_id is None:
+                continue
+            tenant = str(UUID(entry["tenant_id"]))
+            connection = str(UUID(entry["connection_id"]))
+            oa_secret_key = entry["oa_secret_key"]
+            ingest_token = entry.get("ingest_token") or os.environ.get("MARCOM_ZALO_OA_WEBHOOK_INGEST_TOKEN") or ""
+            if (not isinstance(oa_secret_key, str) or not oa_secret_key.strip()
+                    or not isinstance(ingest_token, str) or not ingest_token.strip()):
+                continue
+            route_key = (app_id, oa_id)
+            if route_key in routes:
+                routes[route_key] = None
+                continue
+            routes[route_key] = {
+                "app_id": app_id,
+                "oa_id": oa_id,
+                "tenant_id": tenant,
+                "connection_id": connection,
+                "oa_secret_key": oa_secret_key,
+                "ingest_token": ingest_token,
+            }
+        except (KeyError, TypeError, ValueError):
+            continue
+    return {key: route for key, route in routes.items() if route is not None}
+
+
+def verify_zalo_oa_webhook_signature(app_id, raw_body, timestamp_raw, oa_secret_key, supplied_signature):
+    if not isinstance(supplied_signature, str):
+        return False
+    match = ZALO_OA_SIGNATURE_PATTERN.fullmatch(supplied_signature.strip())
+    if not match:
+        return False
+    if not isinstance(app_id, str) or not isinstance(timestamp_raw, str) or not isinstance(oa_secret_key, str):
+        return False
+    # Official Zalo OA webhook signature: X-ZEvent-Signature = "mac=" + sha256(appId + rawBody + timeStamp + OAsecretKey).
+    digest = hashlib.sha256(
+        app_id.encode("utf-8") + raw_body + timestamp_raw.encode("utf-8") + oa_secret_key.encode("utf-8")
+    ).hexdigest()
+    return hmac.compare_digest(digest, match.group(1).lower())
+
+
+def _zalo_oa_extract_oa_id(payload, event_name):
+    if event_name in ZALO_OA_CONVERSATION_EVENTS:
+        recipient = payload.get("recipient")
+        if not isinstance(recipient, dict):
+            return None
+        return _zalo_oa_id(recipient.get("id"))
+    if event_name in ZALO_OA_LEAD_EVENTS:
+        return _zalo_oa_id(payload.get("oa_id"))
+    return None
+
+
+def parse_zalo_oa_webhook_event(raw_body, supplied_signature, routes=None, now=None):
+    active_routes = zalo_oa_webhook_routes() if routes is None else routes
+    if not active_routes:
+        raise AccessDenied()
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("Invalid Zalo OA webhook payload") from None
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid Zalo OA webhook payload")
+    app_id = _zalo_oa_id(payload.get("app_id"))
+    if app_id is None:
+        raise ValueError("Invalid Zalo OA app_id")
+    event_name = payload.get("event_name")
+    if not isinstance(event_name, str) or event_name not in ZALO_OA_SUPPORTED_EVENTS:
+        raise ValueError("Unsupported Zalo OA webhook event_name")
+    oa_id = _zalo_oa_extract_oa_id(payload, event_name)
+    if oa_id is None:
+        raise ValueError("Invalid Zalo OA oa_id")
+    route = active_routes.get((app_id, oa_id))
+    if route is None:
+        raise AccessDenied()
+    timestamp_raw = payload.get("timestamp")
+    if not isinstance(timestamp_raw, str) or not ZALO_OA_TIMESTAMP_PATTERN.fullmatch(timestamp_raw):
+        raise ValueError("Invalid Zalo OA webhook timestamp")
+    if not verify_zalo_oa_webhook_signature(route["app_id"], raw_body, timestamp_raw, route["oa_secret_key"], supplied_signature):
+        raise AccessDenied()
+    ts_value = int(timestamp_raw)
+    event_ts_seconds = ts_value / 1000.0 if len(timestamp_raw) >= 13 else float(ts_value)
+    current_ts = time.time() if now is None else float(now)
+    if abs(current_ts - event_ts_seconds) > ZALO_OA_WEBHOOK_REPLAY_WINDOW_SECONDS:
+        raise ValueError("Zalo OA webhook timestamp outside replay window")
+    try:
+        occurred_at = datetime.fromtimestamp(event_ts_seconds, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    except (OverflowError, OSError, ValueError):
+        raise ValueError("Invalid Zalo OA webhook timestamp") from None
+
+    user_id_by_app = payload.get("user_id_by_app")
+    if user_id_by_app is not None and _zalo_oa_id(user_id_by_app) is None:
+        raise ValueError("Invalid Zalo OA user_id_by_app")
+
+    if event_name in ZALO_OA_CONVERSATION_EVENTS:
+        sender = payload.get("sender")
+        message = payload.get("message")
+        if not isinstance(sender, dict) or not isinstance(message, dict):
+            raise ValueError("Missing Zalo OA message fields")
+        sender_id = _zalo_oa_id(sender.get("id"))
+        msg_id = message.get("msg_id")
+        if (sender_id is None or not isinstance(msg_id, str) or not msg_id.strip()
+                or len(msg_id.strip()) > 96 or any(ord(ch) < 32 for ch in msg_id)):
+            raise ValueError("Invalid Zalo OA message fields")
+        msg_ref = msg_id.strip()
+        event_id = f"zalo_oa:{oa_id}:{msg_ref}"
+        if len(event_id) > 128:
+            digest = hashlib.sha256(event_id.encode("utf-8")).hexdigest()[:40]
+            event_id = f"zalo_oa:{oa_id}:{digest}"
+        attachments = message.get("attachments")
+        if attachments is not None and not isinstance(attachments, list):
+            raise ValueError("Invalid Zalo OA message attachments")
+        quote_msg_id = message.get("quote_msg_id")
+        if quote_msg_id is not None and (not isinstance(quote_msg_id, str) or not quote_msg_id.strip()
+                                         or len(quote_msg_id.strip()) > 96 or any(ord(ch) < 32 for ch in quote_msg_id)):
+            raise ValueError("Invalid Zalo OA quote_msg_id")
+        # Metadata-only normalization: do not store free-form message text or attachment URLs (PII minimization).
+        normalized_payload = {
+            "provider": "zalo_oa",
+            "app_id": app_id,
+            "oa_id": oa_id,
+            "event_name": event_name,
+            "sender_id": sender_id,
+            "msg_id": msg_ref,
+            "has_text": isinstance(message.get("text"), str) and bool(message["text"]),
+            "attachment_count": len(attachments) if isinstance(attachments, list) else 0,
+            "timestamp": timestamp_raw,
+        }
+        if user_id_by_app is not None:
+            normalized_payload["user_id_by_app"] = user_id_by_app
+        if quote_msg_id is not None:
+            normalized_payload["quote_msg_id"] = quote_msg_id.strip()
+        event = {
+            "schemaVersion": "1.0.0",
+            "eventId": event_id,
+            "eventType": "conversation",
+            "occurredAt": occurred_at,
+            "referenceId": f"zalo_oa:{oa_id}:user:{sender_id}",
+            "source": "zalo_oa_webhook",
+            "payload": normalized_payload,
+        }
+        return route, event
+
+    follower = payload.get("follower")
+    if not isinstance(follower, dict):
+        raise ValueError("Missing Zalo OA follower")
+    follower_id = _zalo_oa_id(follower.get("id"))
+    if follower_id is None:
+        raise ValueError("Invalid Zalo OA follower id")
+    follow_source = payload.get("source")
+    if follow_source is not None and (not isinstance(follow_source, str) or not follow_source.strip()
+                                      or len(follow_source.strip()) > 64 or any(ord(ch) < 32 for ch in follow_source)):
+        raise ValueError("Invalid Zalo OA follow source")
+    event_id = f"zalo_oa:{oa_id}:{event_name}:{follower_id}:{timestamp_raw}"
+    if len(event_id) > 128:
+        digest = hashlib.sha256(event_id.encode("utf-8")).hexdigest()[:40]
+        event_id = f"zalo_oa:{oa_id}:{event_name}:{digest}"
+    normalized_payload = {
+        "provider": "zalo_oa",
+        "app_id": app_id,
+        "oa_id": oa_id,
+        "event_name": event_name,
+        "follower_id": follower_id,
+        "timestamp": timestamp_raw,
+    }
+    if follow_source is not None:
+        normalized_payload["source"] = follow_source.strip()
+    if user_id_by_app is not None:
+        normalized_payload["user_id_by_app"] = user_id_by_app
+    event = {
+        "schemaVersion": "1.0.0",
+        "eventId": event_id,
+        "eventType": "lead",
+        "occurredAt": occurred_at,
+        "referenceId": f"zalo_oa:{oa_id}:user:{follower_id}",
+        "source": "zalo_oa_webhook",
+        "payload": normalized_payload,
+    }
+    return route, event
+
+
+def ingest_zalo_oa_webhook(raw_body, supplied_signature, routes=None, now=None, requester=None):
+    route, event = parse_zalo_oa_webhook_event(raw_body, supplied_signature, routes=routes, now=now)
+    call_rpc = supabase_request if requester is None else requester
+    changed = call_rpc(
+        "rpc/ingest_attribution_events",
+        route["ingest_token"],
+        {"p_connection_id": route["connection_id"], "p_events": [event]},
+    )
+    return {
+        "provider": "zalo_oa",
+        "tenant": route["tenant_id"],
+        "connection": route["connection_id"],
+        "event_id": event["eventId"],
+        "event_type": event["eventType"],
         "changed": changed,
         "deduplicated": changed == 0,
     }
@@ -1230,6 +1474,21 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(status, {"error": "Shopee webhook persistence unavailable"})
             except (URLError, TimeoutError):
                 return self.json(502, {"error": "Shopee webhook persistence unavailable"})
+        if path.path == "/webhooks/zalo-oa":
+            try:
+                raw_body = self.read_body(ZALO_OA_WEBHOOK_MAX_BYTES)
+                result = ingest_zalo_oa_webhook(raw_body, self.headers.get("X-ZEvent-Signature", ""))
+                return self.json(200, result)
+            except AccessDenied:
+                return self.json(403, {"error": "Zalo OA webhook unauthorized"})
+            except ValueError:
+                return self.json(400, {"error": "Invalid Zalo OA webhook payload"})
+            except HTTPError as exc:
+                status = 409 if exc.code == 400 else 403 if exc.code in (401, 403) else 502
+                exc.close()
+                return self.json(status, {"error": "Zalo OA webhook persistence unavailable"})
+            except (URLError, TimeoutError):
+                return self.json(502, {"error": "Zalo OA webhook persistence unavailable"})
         if self.headers.get("Origin") != "http://" + self.headers["Host"]:
             return self.json(403, {"error": "Invalid origin"})
         if path.path == "/attribution/events":
