@@ -35,6 +35,13 @@
 - Two local MCP fixture tests pass. No LLM, provider credential or live endpoint is required for deterministic calls.
 - Evidence: [P0-018](../evidence/P0-018.md). Next implementation is Connection Center test action and MCP-to-worker scope mapping.
 
+## 2026-12-06 Monorepo consolidation verification
+
+- Active Adport source was imported with history into `apps/adport` by root commit `28ee505`; `D:/AI-for-Enterprise/MarCom-OS` is now the authoritative development repository. ForkLab `adport-marcom` remains an unchanged rollback/reference checkout at `636d1cb6`.
+- Provenance is preserved in [ADPORT_FORK_MANIFEST](../integrations/ADPORT_FORK_MANIFEST.md): upstream `be2b4d0e`, Apache-2.0, patch series and imported source commit are recorded. No `.git`, credentials, `.env`, `node_modules` or generated build output was imported.
+- Verification from the actual integrated source: `npm.cmd test` passed 22/22; `python -u -B scripts/local_dashboard.py --test --browser` passed; imported Adport package build, Cloud typecheck and Cloud production build passed from `apps/adport`.
+- Runtime boundaries remain separate: the imported Adport application and the root MarCom Data Engine use independent manifests, dependency trees, authentication and runtime services. Authenticated cross-application UAT and live provider verification remain open.
+
 ## 2026-12-06 KiotViet read lifecycle parity
 
 - Root commit `4883b48` extends the existing KiotViet adapter and direct-read boundary with tenant-scoped readiness, pending/expired/revoked states, bounded branch discovery, branch selection, Test Connection, bounded product reads, single-invoice lookup and revoke enforcement.

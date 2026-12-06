@@ -1,5 +1,12 @@
 # Session log — append only
 
+## P0-020 — 2026-12-06
+
+- Consolidated the adopted Adport Main Application into the authoritative MarCom-OS repository with `git subtree add --prefix=apps/adport`, preserving active fork history through root commit `28ee505`. ForkLab remains a rollback/reference workspace and was not deleted or reset.
+- Imported source provenance: active fork `636d1cb6`, upstream pin `be2b4d0e`, Apache-2.0. No credentials, `.env`, `.git`, `node_modules` or generated artifacts were imported.
+- Integrated verification: root `npm.cmd test` 22/22; root disposable browser/vertical test passed; imported workspace package build, `@adport/cloud` typecheck and production build passed. The migrated Cloud build generated 45 static pages including Connections, OAuth, MCP and native MarCom routes.
+- Remaining: authenticated cross-application UAT, live provider verification, and worker/Connection Center operational slices. Subagent API retries remained unavailable due to `ENOTFOUND`; continue in direct execution mode.
+
 ## P0-019 — 2026-12-06
 
 - Implemented and integrated KiotViet read lifecycle parity in root commit `4883b48`, preserving the existing adapter contract while adding tenant-scoped readiness, branch discovery/selection, Test Connection, bounded products, single-invoice lookup, strict branch filtering and revoke/expiry enforcement.
