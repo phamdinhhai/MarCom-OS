@@ -117,13 +117,15 @@ def reporting_scope(headers, params):
     expected_tenant = os.environ.get("MARCOM_REPORTING_TENANT")
     supplied = headers.get("Authorization", "")
     tenant = params.get("tenant", [""])[0]
-    if not expected_token or not hmac.compare_digest(supplied, "Bearer " + expected_token) or tenant != expected_tenant:
+    if not expected_token or not expected_tenant or not tenant or not hmac.compare_digest(supplied, "Bearer " + expected_token) or tenant != expected_tenant:
         raise AccessDenied()
     return read_token, expected_tenant
 
 
 def connection_health_report(token, tenant):
     org, role = context(token, tenant)
+    if role not in ("operator", "admin"):
+        raise AccessDenied()
     scope = "eq." + org["id"]
     rows = connections(token, scope)
     assets = integration_assets(token, scope)

@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { Client, InMemoryTransport, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { createMcpServer } from '@adport/mcp';
 import { createMockContext } from '../../../packages/core/test/fixtures/mock-provider.js';
-import { callMcpReadTool } from '@/lib/cloud/mcp-client';
+import { callMcpReadTool, createMcpHttpTransport } from '@/lib/cloud/mcp-client';
 
 describe('deterministic MCP read client', () => {
   it('performs handshake, discovers tools and calls an allowlisted read tool without an LLM', async () => {
@@ -17,6 +17,13 @@ describe('deterministic MCP read client', () => {
     } finally {
       await server.close();
     }
+  });
+
+  it('rejects non-HTTP loopback schemes and embedded endpoint credentials', async () => {
+    expect(() => createMcpHttpTransport('ftp://127.0.0.1/mcp')).toThrow('HTTPS');
+    expect(() => createMcpHttpTransport('ws://localhost:8080/mcp')).toThrow('HTTPS');
+    expect(() => createMcpHttpTransport('https://user:secret@example.com/mcp')).toThrow('embedded credentials');
+    expect(() => createMcpHttpTransport('https://example.com/mcp?token=secret')).toThrow('query state');
   });
 
   it('rejects non-allowlisted deterministic writes before opening a transport', async () => {
