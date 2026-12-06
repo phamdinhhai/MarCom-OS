@@ -3,6 +3,7 @@
 import argparse
 import base64
 import csv
+import hashlib
 import hmac
 import json
 import os
@@ -51,6 +52,162 @@ PROVIDER_NAMES = {
 
 class AccessDenied(Exception):
     pass
+
+
+SHOPEE_WEBHOOK_MAX_BYTES = 262_144
+SHOPEE_WEBHOOK_REPLAY_WINDOW_SECONDS = 300
+SHOPEE_ORDER_STATUS_CODE = 3
+
+
+def shopee_webhook_routes():
+    raw = os.environ.get("MARCOM_SHOPEE_WEBHOOK_ROUTES")
+    if not raw:
+        return {}
+    try:
+        entries = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(entries, list):
+        return {}
+    routes = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            shop_id = entry["shop_id"]
+            if type(shop_id) is not int or shop_id < 1:
+                continue
+            tenant = str(UUID(entry["tenant_id"]))
+            connection = str(UUID(entry["connection_id"]))
+            partner_key = entry["partner_key"]
+            callback_url = entry["callback_url"]
+            ingest_token = entry.get("ingest_token") or os.environ.get("MARCOM_SHOPEE_WEBHOOK_INGEST_TOKEN") or ""
+            if (not isinstance(partner_key, str) or not partner_key.strip()
+                    or not isinstance(callback_url, str) or not callback_url.strip()
+                    or not isinstance(ingest_token, str) or not ingest_token.strip()):
+                continue
+            parsed = urlsplit(callback_url)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                continue
+            if shop_id in routes:
+                routes[shop_id] = None
+                continue
+            routes[shop_id] = {
+                "shop_id": shop_id,
+                "tenant_id": tenant,
+                "connection_id": connection,
+                "partner_key": partner_key,
+                "callback_url": callback_url,
+                "ingest_token": ingest_token,
+            }
+        except (KeyError, TypeError, ValueError):
+            continue
+    return {shop_id: route for shop_id, route in routes.items() if route is not None}
+
+
+def verify_shopee_webhook_signature(callback_url, raw_body, partner_key, supplied_signature):
+    if not isinstance(supplied_signature, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", supplied_signature.strip()):
+        return False
+    base = callback_url.encode("utf-8") + b"|" + raw_body
+    expected = hmac.new(partner_key.encode("utf-8"), base, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, supplied_signature.strip().lower())
+
+
+def parse_shopee_webhook_event(raw_body, supplied_signature, routes=None, now=None):
+    active_routes = shopee_webhook_routes() if routes is None else routes
+    if not active_routes:
+        raise AccessDenied()
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("Invalid Shopee webhook payload") from None
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid Shopee webhook payload")
+    shop_id = payload.get("shop_id")
+    if type(shop_id) is not int or shop_id < 1:
+        raise ValueError("Invalid Shopee shop_id")
+    route = active_routes.get(shop_id)
+    if route is None:
+        raise AccessDenied()
+    if not verify_shopee_webhook_signature(route["callback_url"], raw_body, route["partner_key"], supplied_signature):
+        raise AccessDenied()
+    code = payload.get("code")
+    if type(code) is not int or code != SHOPEE_ORDER_STATUS_CODE:
+        raise ValueError("Unsupported Shopee webhook event code")
+    event_ts = payload.get("timestamp")
+    if type(event_ts) is not int or event_ts < 1:
+        raise ValueError("Invalid Shopee webhook timestamp")
+    current_ts = int(time.time()) if now is None else int(now)
+    if abs(current_ts - event_ts) > SHOPEE_WEBHOOK_REPLAY_WINDOW_SECONDS:
+        raise ValueError("Shopee webhook timestamp outside replay window")
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise ValueError("Missing Shopee webhook data")
+    ordersn = data.get("ordersn")
+    status = data.get("status")
+    update_time = data.get("update_time")
+    if (not isinstance(ordersn, str) or not ordersn.strip() or len(ordersn.strip()) > 128
+            or any(ord(ch) < 32 for ch in ordersn)
+            or not isinstance(status, str) or not status.strip() or len(status.strip()) > 64
+            or any(ord(ch) < 32 for ch in status)):
+        raise ValueError("Invalid Shopee order webhook fields")
+    if update_time is not None and (type(update_time) is not int or update_time < 1):
+        raise ValueError("Invalid Shopee order update_time")
+    order_ref = ordersn.strip()
+    order_status = status.strip()
+    effective_ts = update_time if update_time is not None else event_ts
+    try:
+        occurred_at = datetime.fromtimestamp(effective_ts, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    except (OverflowError, OSError, ValueError):
+        raise ValueError("Invalid Shopee order timestamp") from None
+    msg_id = payload.get("msg_id")
+    if msg_id is not None:
+        if not isinstance(msg_id, str) or not msg_id.strip() or len(msg_id.strip()) > 96:
+            raise ValueError("Invalid Shopee msg_id")
+        if any(ord(ch) < 32 for ch in msg_id):
+            raise ValueError("Invalid Shopee msg_id")
+        event_id = "shopee:" + msg_id.strip()
+    else:
+        event_id = f"shopee:{shop_id}:order_status:{order_ref}:{order_status}:{effective_ts}"
+        if len(event_id) > 128:
+            digest = hashlib.sha256(event_id.encode("utf-8")).hexdigest()[:40]
+            event_id = f"shopee:{shop_id}:order_status:{digest}"
+    event = {
+        "schemaVersion": "1.0.0",
+        "eventId": event_id,
+        "eventType": "order",
+        "occurredAt": occurred_at,
+        "referenceId": order_ref,
+        "source": "shopee_webhook",
+        "orderReference": order_ref,
+        "payload": {
+            "provider": "shopee",
+            "shop_id": shop_id,
+            "code": code,
+            "ordersn": order_ref,
+            "status": order_status,
+            "update_time": effective_ts,
+        },
+    }
+    return route, event
+
+
+def ingest_shopee_webhook(raw_body, supplied_signature, routes=None, now=None, requester=None):
+    route, event = parse_shopee_webhook_event(raw_body, supplied_signature, routes=routes, now=now)
+    call_rpc = supabase_request if requester is None else requester
+    changed = call_rpc(
+        "rpc/ingest_attribution_events",
+        route["ingest_token"],
+        {"p_connection_id": route["connection_id"], "p_events": [event]},
+    )
+    return {
+        "provider": "shopee",
+        "tenant": route["tenant_id"],
+        "connection": route["connection_id"],
+        "event_id": event["eventId"],
+        "changed": changed,
+        "deduplicated": changed == 0,
+    }
 
 
 def field(row, key):
@@ -1055,15 +1212,32 @@ class Dashboard(BaseHTTPRequestHandler):
             return self.send(400, "Invalid workspace filter")
 
     def do_POST(self):
-        if not self.valid_host() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
+        if not self.valid_host():
             return self.json(403, {"error": "Invalid origin"})
         path = urlsplit(self.path)
+        if path.path == "/webhooks/shopee":
+            try:
+                raw_body = self.read_body(SHOPEE_WEBHOOK_MAX_BYTES)
+                result = ingest_shopee_webhook(raw_body, self.headers.get("Authorization", ""))
+                return self.json(200, result)
+            except AccessDenied:
+                return self.json(403, {"error": "Shopee webhook unauthorized"})
+            except ValueError:
+                return self.json(400, {"error": "Invalid Shopee webhook payload"})
+            except HTTPError as exc:
+                status = 409 if exc.code == 400 else 403 if exc.code in (401, 403) else 502
+                exc.close()
+                return self.json(status, {"error": "Shopee webhook persistence unavailable"})
+            except (URLError, TimeoutError):
+                return self.json(502, {"error": "Shopee webhook persistence unavailable"})
+        if self.headers.get("Origin") != "http://" + self.headers["Host"]:
+            return self.json(403, {"error": "Invalid origin"})
         if path.path == "/attribution/events":
             expected_token = os.environ.get("MARCOM_ATTRIBUTION_TOKEN")
             read_token = os.environ.get("MARCOM_ATTRIBUTION_READ_TOKEN") or expected_token
             expected_tenant = os.environ.get("MARCOM_ATTRIBUTION_TENANT")
             supplied = self.headers.get("Authorization", "")
-            if not expected_token or supplied != "Bearer " + expected_token:
+            if not expected_token or not hmac.compare_digest(supplied, "Bearer " + expected_token):
                 return self.json(403, {"error": "Attribution ingestion unavailable"})
             try:
                 payload = json.loads(self.read_body(2 * 1024 * 1024).decode("utf-8"))
