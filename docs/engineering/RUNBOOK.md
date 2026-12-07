@@ -78,7 +78,7 @@ Record deployment endpoints (nonsecret), environment names, operator contact, sy
 | Meta Ads | `accessToken` |
 | Google Ads | `clientId`, `clientSecret`, `refreshToken`, `developerToken`, optional `loginCustomerId` |
 | TikTok Ads | `appId`, `secret`, `accessToken`, optional `sandbox` |
-| Shopee | `partnerId` as a positive integer, `partnerKey`, `accessToken` |
+| Shopee | `partnerId` as a number, `partnerKey`, `accessToken` |
 | TikTok Shop | `appKey`, `appSecret`, `accessToken`, `shopCipher` |
 | KiotViet | `clientId`, `clientSecret`, `retailerName` |
 

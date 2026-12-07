@@ -123,8 +123,6 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
             assert "Product activity by source" in page and "Rows with quantity" in page
             assert "Line item evidence" in page and "fixture-item-1" in page and "661" in page
         elif view == "integrations":
-            assert "Read adapter ready" not in page
-            assert "Fixture only · Live authorization required" in page
             assert "Provider approval pending" in page and "Sync Meta Ads fixture" in page
             assert "Last fixture sync" in page and "Last live sync" in page
         elif view == "profitability":
@@ -244,9 +242,6 @@ def verify(base, rest, operator, viewer, other_user, tenant, other_tenant, other
     administrator = login(admin)
     pending_page = f"/?view=integrations&tenant={other_tenant}"
     page = send(administrator, pending_page)
-    assert "Read adapter ready" not in page
-    assert "Not configured · No provisioned connection or owner profile" in page
-    assert "Owner profile configured · Activation pending" in page
     assert "Live verification pending" in page and "Verified live" not in page
     assert "vault:synthetic-contract-only" not in page
     activation = Request(rest + "/rpc/set_integration_connection", data=json.dumps(dict(

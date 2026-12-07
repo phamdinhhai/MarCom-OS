@@ -3,6 +3,8 @@
 import argparse
 import base64
 import csv
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -27,10 +29,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from csv_import import MAX_BYTES, parse_csv, supabase_request
 from provider_fixtures import DAY, FIXTURES, run_fixture
-from provider_operations import (
-    LABELS, PROFILE_FIELD_SPECS, available, inspect_profile, profile_diagnostic_text,
-    profile_for, run as run_provider_operation, timestamp,
-)
+from provider_operations import LABELS, available, profile_diagnostic, profile_for, run as run_provider_operation, timestamp
 
 PAGES = {
     "overview": "Overview", "advertising": "Advertising performance",
@@ -53,6 +52,406 @@ PROVIDER_NAMES = {
 
 class AccessDenied(Exception):
     pass
+
+
+SHOPEE_WEBHOOK_MAX_BYTES = 262_144
+SHOPEE_WEBHOOK_REPLAY_WINDOW_SECONDS = 300
+SHOPEE_ORDER_STATUS_CODE = 3
+
+ZALO_OA_WEBHOOK_MAX_BYTES = 262_144
+ZALO_OA_WEBHOOK_REPLAY_WINDOW_SECONDS = 300
+ZALO_OA_CONVERSATION_EVENTS = frozenset({
+    "user_send_text",
+    "user_send_image",
+    "user_send_link",
+    "user_send_audio",
+    "user_send_video",
+    "user_send_sticker",
+    "user_send_location",
+    "user_send_business_card",
+    "user_send_file",
+})
+ZALO_OA_LEAD_EVENTS = frozenset({"follow", "unfollow"})
+ZALO_OA_SUPPORTED_EVENTS = ZALO_OA_CONVERSATION_EVENTS | ZALO_OA_LEAD_EVENTS
+ZALO_OA_ID_PATTERN = re.compile(r"^[0-9A-Za-z_-]{1,64}$")
+ZALO_OA_TIMESTAMP_PATTERN = re.compile(r"^[1-9][0-9]{9,15}$")
+ZALO_OA_SIGNATURE_PATTERN = re.compile(r"^mac=([0-9a-fA-F]{64})$")
+
+
+def shopee_webhook_routes():
+    raw = os.environ.get("MARCOM_SHOPEE_WEBHOOK_ROUTES")
+    if not raw:
+        return {}
+    try:
+        entries = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(entries, list):
+        return {}
+    routes = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            shop_id = entry["shop_id"]
+            if type(shop_id) is not int or shop_id < 1:
+                continue
+            tenant = str(UUID(entry["tenant_id"]))
+            connection = str(UUID(entry["connection_id"]))
+            partner_key = entry["partner_key"]
+            callback_url = entry["callback_url"]
+            ingest_token = entry.get("ingest_token") or os.environ.get("MARCOM_SHOPEE_WEBHOOK_INGEST_TOKEN") or ""
+            if (not isinstance(partner_key, str) or not partner_key.strip()
+                    or not isinstance(callback_url, str) or not callback_url.strip()
+                    or not isinstance(ingest_token, str) or not ingest_token.strip()):
+                continue
+            parsed = urlsplit(callback_url)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                continue
+            if shop_id in routes:
+                routes[shop_id] = None
+                continue
+            routes[shop_id] = {
+                "shop_id": shop_id,
+                "tenant_id": tenant,
+                "connection_id": connection,
+                "partner_key": partner_key,
+                "callback_url": callback_url,
+                "ingest_token": ingest_token,
+            }
+        except (KeyError, TypeError, ValueError):
+            continue
+    return {shop_id: route for shop_id, route in routes.items() if route is not None}
+
+
+def verify_shopee_webhook_signature(callback_url, raw_body, partner_key, supplied_signature):
+    if not isinstance(supplied_signature, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", supplied_signature.strip()):
+        return False
+    base = callback_url.encode("utf-8") + b"|" + raw_body
+    expected = hmac.new(partner_key.encode("utf-8"), base, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, supplied_signature.strip().lower())
+
+
+def parse_shopee_webhook_event(raw_body, supplied_signature, routes=None, now=None):
+    active_routes = shopee_webhook_routes() if routes is None else routes
+    if not active_routes:
+        raise AccessDenied()
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("Invalid Shopee webhook payload") from None
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid Shopee webhook payload")
+    shop_id = payload.get("shop_id")
+    if type(shop_id) is not int or shop_id < 1:
+        raise ValueError("Invalid Shopee shop_id")
+    route = active_routes.get(shop_id)
+    if route is None:
+        raise AccessDenied()
+    if not verify_shopee_webhook_signature(route["callback_url"], raw_body, route["partner_key"], supplied_signature):
+        raise AccessDenied()
+    code = payload.get("code")
+    if type(code) is not int or code != SHOPEE_ORDER_STATUS_CODE:
+        raise ValueError("Unsupported Shopee webhook event code")
+    event_ts = payload.get("timestamp")
+    if type(event_ts) is not int or event_ts < 1:
+        raise ValueError("Invalid Shopee webhook timestamp")
+    current_ts = int(time.time()) if now is None else int(now)
+    if abs(current_ts - event_ts) > SHOPEE_WEBHOOK_REPLAY_WINDOW_SECONDS:
+        raise ValueError("Shopee webhook timestamp outside replay window")
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise ValueError("Missing Shopee webhook data")
+    ordersn = data.get("ordersn")
+    status = data.get("status")
+    update_time = data.get("update_time")
+    if (not isinstance(ordersn, str) or not ordersn.strip() or len(ordersn.strip()) > 128
+            or any(ord(ch) < 32 for ch in ordersn)
+            or not isinstance(status, str) or not status.strip() or len(status.strip()) > 64
+            or any(ord(ch) < 32 for ch in status)):
+        raise ValueError("Invalid Shopee order webhook fields")
+    if update_time is not None and (type(update_time) is not int or update_time < 1):
+        raise ValueError("Invalid Shopee order update_time")
+    order_ref = ordersn.strip()
+    order_status = status.strip()
+    effective_ts = update_time if update_time is not None else event_ts
+    try:
+        occurred_at = datetime.fromtimestamp(effective_ts, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    except (OverflowError, OSError, ValueError):
+        raise ValueError("Invalid Shopee order timestamp") from None
+    msg_id = payload.get("msg_id")
+    if msg_id is not None:
+        if not isinstance(msg_id, str) or not msg_id.strip() or len(msg_id.strip()) > 96:
+            raise ValueError("Invalid Shopee msg_id")
+        if any(ord(ch) < 32 for ch in msg_id):
+            raise ValueError("Invalid Shopee msg_id")
+        event_id = "shopee:" + msg_id.strip()
+    else:
+        event_id = f"shopee:{shop_id}:order_status:{order_ref}:{order_status}:{effective_ts}"
+        if len(event_id) > 128:
+            digest = hashlib.sha256(event_id.encode("utf-8")).hexdigest()[:40]
+            event_id = f"shopee:{shop_id}:order_status:{digest}"
+    event = {
+        "schemaVersion": "1.0.0",
+        "eventId": event_id,
+        "eventType": "order",
+        "occurredAt": occurred_at,
+        "referenceId": order_ref,
+        "source": "shopee_webhook",
+        "orderReference": order_ref,
+        "payload": {
+            "provider": "shopee",
+            "shop_id": shop_id,
+            "code": code,
+            "ordersn": order_ref,
+            "status": order_status,
+            "update_time": effective_ts,
+        },
+    }
+    return route, event
+
+
+def ingest_shopee_webhook(raw_body, supplied_signature, routes=None, now=None, requester=None):
+    route, event = parse_shopee_webhook_event(raw_body, supplied_signature, routes=routes, now=now)
+    call_rpc = supabase_request if requester is None else requester
+    changed = call_rpc(
+        "rpc/ingest_attribution_events",
+        route["ingest_token"],
+        {"p_connection_id": route["connection_id"], "p_events": [event]},
+    )
+    return {
+        "provider": "shopee",
+        "tenant": route["tenant_id"],
+        "connection": route["connection_id"],
+        "event_id": event["eventId"],
+        "changed": changed,
+        "deduplicated": changed == 0,
+    }
+
+
+def _zalo_oa_id(value):
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if cleaned != value or not ZALO_OA_ID_PATTERN.fullmatch(cleaned):
+        return None
+    return cleaned
+
+
+def zalo_oa_webhook_routes():
+    raw = os.environ.get("MARCOM_ZALO_OA_WEBHOOK_ROUTES")
+    if not raw:
+        return {}
+    try:
+        entries = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(entries, list):
+        return {}
+    routes = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            oa_id = _zalo_oa_id(entry["oa_id"])
+            app_id = _zalo_oa_id(entry["app_id"])
+            if oa_id is None or app_id is None:
+                continue
+            tenant = str(UUID(entry["tenant_id"]))
+            connection = str(UUID(entry["connection_id"]))
+            oa_secret_key = entry["oa_secret_key"]
+            ingest_token = entry.get("ingest_token") or os.environ.get("MARCOM_ZALO_OA_WEBHOOK_INGEST_TOKEN") or ""
+            if (not isinstance(oa_secret_key, str) or not oa_secret_key.strip()
+                    or not isinstance(ingest_token, str) or not ingest_token.strip()):
+                continue
+            route_key = (app_id, oa_id)
+            if route_key in routes:
+                routes[route_key] = None
+                continue
+            routes[route_key] = {
+                "app_id": app_id,
+                "oa_id": oa_id,
+                "tenant_id": tenant,
+                "connection_id": connection,
+                "oa_secret_key": oa_secret_key,
+                "ingest_token": ingest_token,
+            }
+        except (KeyError, TypeError, ValueError):
+            continue
+    return {key: route for key, route in routes.items() if route is not None}
+
+
+def verify_zalo_oa_webhook_signature(app_id, raw_body, timestamp_raw, oa_secret_key, supplied_signature):
+    if not isinstance(supplied_signature, str):
+        return False
+    match = ZALO_OA_SIGNATURE_PATTERN.fullmatch(supplied_signature.strip())
+    if not match:
+        return False
+    if not isinstance(app_id, str) or not isinstance(timestamp_raw, str) or not isinstance(oa_secret_key, str):
+        return False
+    # Official Zalo OA webhook signature: X-ZEvent-Signature = "mac=" + sha256(appId + rawBody + timeStamp + OAsecretKey).
+    digest = hashlib.sha256(
+        app_id.encode("utf-8") + raw_body + timestamp_raw.encode("utf-8") + oa_secret_key.encode("utf-8")
+    ).hexdigest()
+    return hmac.compare_digest(digest, match.group(1).lower())
+
+
+def _zalo_oa_extract_oa_id(payload, event_name):
+    if event_name in ZALO_OA_CONVERSATION_EVENTS:
+        recipient = payload.get("recipient")
+        if not isinstance(recipient, dict):
+            return None
+        return _zalo_oa_id(recipient.get("id"))
+    if event_name in ZALO_OA_LEAD_EVENTS:
+        return _zalo_oa_id(payload.get("oa_id"))
+    return None
+
+
+def parse_zalo_oa_webhook_event(raw_body, supplied_signature, routes=None, now=None):
+    active_routes = zalo_oa_webhook_routes() if routes is None else routes
+    if not active_routes:
+        raise AccessDenied()
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("Invalid Zalo OA webhook payload") from None
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid Zalo OA webhook payload")
+    app_id = _zalo_oa_id(payload.get("app_id"))
+    if app_id is None:
+        raise ValueError("Invalid Zalo OA app_id")
+    event_name = payload.get("event_name")
+    if not isinstance(event_name, str) or event_name not in ZALO_OA_SUPPORTED_EVENTS:
+        raise ValueError("Unsupported Zalo OA webhook event_name")
+    oa_id = _zalo_oa_extract_oa_id(payload, event_name)
+    if oa_id is None:
+        raise ValueError("Invalid Zalo OA oa_id")
+    route = active_routes.get((app_id, oa_id))
+    if route is None:
+        raise AccessDenied()
+    timestamp_raw = payload.get("timestamp")
+    if not isinstance(timestamp_raw, str) or not ZALO_OA_TIMESTAMP_PATTERN.fullmatch(timestamp_raw):
+        raise ValueError("Invalid Zalo OA webhook timestamp")
+    if not verify_zalo_oa_webhook_signature(route["app_id"], raw_body, timestamp_raw, route["oa_secret_key"], supplied_signature):
+        raise AccessDenied()
+    ts_value = int(timestamp_raw)
+    event_ts_seconds = ts_value / 1000.0 if len(timestamp_raw) >= 13 else float(ts_value)
+    current_ts = time.time() if now is None else float(now)
+    if abs(current_ts - event_ts_seconds) > ZALO_OA_WEBHOOK_REPLAY_WINDOW_SECONDS:
+        raise ValueError("Zalo OA webhook timestamp outside replay window")
+    try:
+        occurred_at = datetime.fromtimestamp(event_ts_seconds, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    except (OverflowError, OSError, ValueError):
+        raise ValueError("Invalid Zalo OA webhook timestamp") from None
+
+    user_id_by_app = payload.get("user_id_by_app")
+    if user_id_by_app is not None and _zalo_oa_id(user_id_by_app) is None:
+        raise ValueError("Invalid Zalo OA user_id_by_app")
+
+    if event_name in ZALO_OA_CONVERSATION_EVENTS:
+        sender = payload.get("sender")
+        message = payload.get("message")
+        if not isinstance(sender, dict) or not isinstance(message, dict):
+            raise ValueError("Missing Zalo OA message fields")
+        sender_id = _zalo_oa_id(sender.get("id"))
+        msg_id = message.get("msg_id")
+        if (sender_id is None or not isinstance(msg_id, str) or not msg_id.strip()
+                or len(msg_id.strip()) > 96 or any(ord(ch) < 32 for ch in msg_id)):
+            raise ValueError("Invalid Zalo OA message fields")
+        msg_ref = msg_id.strip()
+        event_id = f"zalo_oa:{oa_id}:{msg_ref}"
+        if len(event_id) > 128:
+            digest = hashlib.sha256(event_id.encode("utf-8")).hexdigest()[:40]
+            event_id = f"zalo_oa:{oa_id}:{digest}"
+        attachments = message.get("attachments")
+        if attachments is not None and not isinstance(attachments, list):
+            raise ValueError("Invalid Zalo OA message attachments")
+        quote_msg_id = message.get("quote_msg_id")
+        if quote_msg_id is not None and (not isinstance(quote_msg_id, str) or not quote_msg_id.strip()
+                                         or len(quote_msg_id.strip()) > 96 or any(ord(ch) < 32 for ch in quote_msg_id)):
+            raise ValueError("Invalid Zalo OA quote_msg_id")
+        # Metadata-only normalization: do not store free-form message text or attachment URLs (PII minimization).
+        normalized_payload = {
+            "provider": "zalo_oa",
+            "app_id": app_id,
+            "oa_id": oa_id,
+            "event_name": event_name,
+            "sender_id": sender_id,
+            "msg_id": msg_ref,
+            "has_text": isinstance(message.get("text"), str) and bool(message["text"]),
+            "attachment_count": len(attachments) if isinstance(attachments, list) else 0,
+            "timestamp": timestamp_raw,
+        }
+        if user_id_by_app is not None:
+            normalized_payload["user_id_by_app"] = user_id_by_app
+        if quote_msg_id is not None:
+            normalized_payload["quote_msg_id"] = quote_msg_id.strip()
+        event = {
+            "schemaVersion": "1.0.0",
+            "eventId": event_id,
+            "eventType": "conversation",
+            "occurredAt": occurred_at,
+            "referenceId": f"zalo_oa:{oa_id}:user:{sender_id}",
+            "source": "zalo_oa_webhook",
+            "payload": normalized_payload,
+        }
+        return route, event
+
+    follower = payload.get("follower")
+    if not isinstance(follower, dict):
+        raise ValueError("Missing Zalo OA follower")
+    follower_id = _zalo_oa_id(follower.get("id"))
+    if follower_id is None:
+        raise ValueError("Invalid Zalo OA follower id")
+    follow_source = payload.get("source")
+    if follow_source is not None and (not isinstance(follow_source, str) or not follow_source.strip()
+                                      or len(follow_source.strip()) > 64 or any(ord(ch) < 32 for ch in follow_source)):
+        raise ValueError("Invalid Zalo OA follow source")
+    event_id = f"zalo_oa:{oa_id}:{event_name}:{follower_id}:{timestamp_raw}"
+    if len(event_id) > 128:
+        digest = hashlib.sha256(event_id.encode("utf-8")).hexdigest()[:40]
+        event_id = f"zalo_oa:{oa_id}:{event_name}:{digest}"
+    normalized_payload = {
+        "provider": "zalo_oa",
+        "app_id": app_id,
+        "oa_id": oa_id,
+        "event_name": event_name,
+        "follower_id": follower_id,
+        "timestamp": timestamp_raw,
+    }
+    if follow_source is not None:
+        normalized_payload["source"] = follow_source.strip()
+    if user_id_by_app is not None:
+        normalized_payload["user_id_by_app"] = user_id_by_app
+    event = {
+        "schemaVersion": "1.0.0",
+        "eventId": event_id,
+        "eventType": "lead",
+        "occurredAt": occurred_at,
+        "referenceId": f"zalo_oa:{oa_id}:user:{follower_id}",
+        "source": "zalo_oa_webhook",
+        "payload": normalized_payload,
+    }
+    return route, event
+
+
+def ingest_zalo_oa_webhook(raw_body, supplied_signature, routes=None, now=None, requester=None):
+    route, event = parse_zalo_oa_webhook_event(raw_body, supplied_signature, routes=routes, now=now)
+    call_rpc = supabase_request if requester is None else requester
+    changed = call_rpc(
+        "rpc/ingest_attribution_events",
+        route["ingest_token"],
+        {"p_connection_id": route["connection_id"], "p_events": [event]},
+    )
+    return {
+        "provider": "zalo_oa",
+        "tenant": route["tenant_id"],
+        "connection": route["connection_id"],
+        "event_id": event["eventId"],
+        "event_type": event["eventType"],
+        "changed": changed,
+        "deduplicated": changed == 0,
+    }
 
 
 def field(row, key):
@@ -111,6 +510,48 @@ def integration_assets(token, scope, **filters):
     return query(token, "v_integration_assets",
                  "connection_id,provider,asset_id,currency,source_timezone,source_type,live_read_verified_at",
                  tenant_id=scope, order="provider,asset_id", limit=200, **filters)
+
+
+def reporting_scope(headers, params):
+    expected_token = os.environ.get("MARCOM_REPORTING_TOKEN")
+    read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
+    expected_tenant = os.environ.get("MARCOM_REPORTING_TENANT")
+    supplied = headers.get("Authorization", "")
+    tenant = params.get("tenant", [""])[0]
+    if not expected_token or not expected_tenant or not tenant or not hmac.compare_digest(supplied, "Bearer " + expected_token) or tenant != expected_tenant:
+        raise AccessDenied()
+    return read_token, expected_tenant
+
+
+def connection_health_report(token, tenant):
+    org, role = context(token, tenant)
+    if role not in ("operator", "admin"):
+        raise AccessDenied()
+    scope = "eq." + org["id"]
+    rows = connections(token, scope)
+    assets = integration_assets(token, scope)
+    syncs = query_batch(token, "v_provider_sync", "connection_id,partition_key,resource,status,error_category,last_success_at",
+                        "connection_id,resource,partition_key", tenant_id=scope) or []
+    now = datetime.now(timezone.utc)
+    result = []
+    for row in rows:
+        expiry = timestamp(row["expires_at"])
+        linked = [asset for asset in assets if asset["connection_id"] == row["id"]]
+        sanitized_assets = []
+        for asset in linked:
+            asset_syncs = [item for item in syncs if item["connection_id"] == row["id"] and item["partition_key"] == asset["asset_id"]]
+            sanitized_assets.append({
+                "asset_id": asset["asset_id"], "source_type": asset["source_type"],
+                "currency": asset["currency"], "source_timezone": asset["source_timezone"],
+                "live_read_verified_at": asset["live_read_verified_at"], "sync": asset_syncs,
+            })
+        result.append({
+            "id": row["id"], "provider": row["provider"], "status": row["status"],
+            "expired": bool(expiry and expiry <= now), "revoked": bool(row["revoked_at"]),
+            "expires_at": row["expires_at"], "scopes": row.get("scopes") or [],
+            "assets": sanitized_assets,
+        })
+    return {"tenant": org["id"], "role": role, "connections": result}
 
 
 def fixture_sync_available(org_id, connection, role):
@@ -175,6 +616,18 @@ def breakdown_rows(token, scope, currency, start, end):
     return [{"channel": row["channel"], "value": float(row["net"]) if row["known"] else None} for row in revenue.values()]
 
 
+def parse_date_param(params, key, default=None):
+    if key not in params:
+        if default is None:
+            raise ValueError(f"Missing {key} date")
+        return date.fromisoformat(default).isoformat()
+    values = params[key]
+    raw = values[0] if values else ""
+    if not raw:
+        raise ValueError(f"Empty {key} date")
+    return date.fromisoformat(raw).isoformat()
+
+
 def reporting_summary(token, tenant, start, end, compare):
     org, _ = context(token, tenant)
     currency = org["base_currency"]
@@ -202,7 +655,10 @@ def reporting_summary(token, tenant, start, end, compare):
     spend = {}
     for row in ads:
         key = (PROVIDER_NAMES.get(row["provider"], row["provider"]), SOURCE_LABELS.get(row["source_type"], row["source_type"]))
-        spend[key] = spend.get(key, Decimal("0")) + Decimal(str(row["spend"])) if row["spend"] is not None else None
+        if row["spend"] is None or (key in spend and spend[key] is None):
+            spend[key] = None
+        else:
+            spend[key] = spend.get(key, Decimal("0")) + Decimal(str(row["spend"]))
     spend_breakdown = [{"channel": f"{key[0]} · {key[1]}", "value": float(value) if value is not None else None}
                        for key, value in spend.items()]
     connection_rows = connections(token, scope)
@@ -373,42 +829,28 @@ def integration_panel(token, tenant, scope, cfg, role, reporting_zone):
                              f'href="/?view=import&amp;tenant={tenant}">Open CSV data import</a></article>')
             continue
         details = []
-        provider_assets = [item for item in assets if item["connection_id"] in linked]
-        card_states = set()
-        for asset in provider_assets:
+        for asset in [item for item in assets if item["connection_id"] in linked]:
             connection = linked[asset["connection_id"]]
-            scoped_asset = asset | {"tenant_id": tenant}
-            operations = available(tenant, role, connection, scoped_asset)
+            operations = available(tenant, role, connection, asset | {"tenant_id": tenant})
             fixture = asset["source_type"] == "provider_fixture"
             verified_at = timestamp(asset["live_read_verified_at"])
             verified = not fixture and verified_at and verified_at <= now
             expiry = timestamp(connection["expires_at"])
             status = ("Revoked" if connection["revoked_at"] else "Expired" if expiry and expiry <= now else connection["status"].title())
             origin = "Provider fixture" if fixture else "Verified live" if verified else "Live verification pending"
-            profile, profile_code, _ = (None, "fixture", ()) if fixture else inspect_profile(scoped_asset)
-            has_profile = profile is not None
-            profile_diag = "Fixture access only" if fixture else profile_diagnostic_text(scoped_asset)
-            auth = "Fixture access only · Provider approval pending" if fixture else status + (" · Owner-managed" if has_profile else " · " + profile_diag)
-            if fixture:
-                card_states.add("fixture" if status == "Active" else "inactive")
-            elif status == "Active" and has_profile and verified:
-                card_states.add("live_verified")
-            elif status == "Active" and has_profile:
-                card_states.add("live_pending")
-            elif status == "Pending" and has_profile:
-                card_states.add("pending_activation")
-            elif status in ("Revoked", "Expired"):
-                card_states.add("inactive")
-            else:
-                card_states.add("profile_required")
+            profile_status = None if fixture else profile_diagnostic(asset | {"tenant_id": tenant})
+            auth = ("Fixture access only · Provider approval pending" if fixture
+                    else status + " · " + profile_status["summary"])
             history = [item for item in syncs if item["connection_id"] == connection["id"] and item["partition_key"] == asset["asset_id"]]
             success = max((item["last_success_at"] for item in history if item["last_success_at"]), default=None)
             when = local_time(success, reporting_zone) or "—"
             errors = ", ".join(row["error_category"] for row in history if row["error_category"]) or "—"
-            info = (("Authorization", auth), ("Profile status", profile_diag), ("Granted scopes", ", ".join(connection["scopes"]) or "—"),
+            info = (("Authorization", auth), ("Granted scopes", ", ".join(connection["scopes"]) or "—"),
                     ("Granted capabilities", ", ".join(LABELS[op] for op in operations if op not in ("connect", "disconnect")) or "—"),
                     ("Fixture verification", "Fixture tested" if fixture else "—"), ("Live verification", "—" if fixture else origin),
                     ("Last fixture sync", when if fixture else "—"), ("Last live sync", "—" if fixture else when), ("Sync error", errors))
+            if profile_status and profile_status["status"] == "invalid":
+                info = info + (("Profile validation", profile_status["summary"]),)
             body = '<dl class="connection-facts">' + "".join(
                 f'<dt>{escape(label)}</dt><dd>{escape(value)}</dd>' for label, value in info) + '</dl>'
             if operations:
@@ -442,28 +884,8 @@ def integration_panel(token, tenant, scope, cfg, role, reporting_zone):
                 body += '<p class="hint">Initial sync requires an approved live verification and worker grant.</p>'
             details.append(f'<details class="connection-detail" data-provider-card open><summary>{escape(asset["asset_id"])} '
                            f'· {escape(origin)}</summary>{body}<div data-operation-result role="status" aria-live="polite"></div></details>')
-        if not details:
-            readiness = "Not configured · No provisioned connection or owner profile"
-            required_fields = ", ".join(PROFILE_FIELD_SPECS.get(provider, ()))
-            status_body = (
-                '<p class="hint">Ask the workspace owner to authorize and provision an account or shop.</p>'
-                + (f'<p class="hint">Required server profile fields: <code>{escape(required_fields)}</code></p>' if required_fields else "")
-            )
-        else:
-            if "live_verified" in card_states:
-                readiness = "Live read verified"
-            elif "live_pending" in card_states:
-                readiness = "Owner profile configured · Live verification pending"
-            elif "pending_activation" in card_states:
-                readiness = "Owner profile configured · Activation pending"
-            elif "fixture" in card_states:
-                readiness = "Fixture only · Live authorization required"
-            elif "profile_required" in card_states:
-                readiness = "Configuration required · Owner profile incomplete or missing"
-            else:
-                readiness = "Disconnected · Reauthorization required"
-            status_body = "".join(details)
-        cards.append(f'<article id="provider-{provider}" class="panel integration-card"><h2>{escape(name)}</h2><p class="hint">{escape(readiness)}</p>{status_body}</article>')
+        status_body = "".join(details) or '<p class="hint">Ask the workspace owner to authorize and provision an account or shop.</p>'
+        cards.append(f'<article id="provider-{provider}" class="panel integration-card"><h2>{escape(name)}</h2><p class="hint">Read adapter ready</p>{status_body}</article>')
     return ('<p class="hint">Authorize with the workspace owner, discover the approved account or shop, test access and run the initial sync.</p>'
             '<h2 class="section-heading">Last successful sync by connection</h2>'
             '<div class="integration-card-grid">' + "".join(cards) + '</div>')
@@ -911,17 +1333,58 @@ class Dashboard(BaseHTTPRequestHandler):
         path = urlsplit(self.path)
         if path.path == "/healthz":
             return self.json(200, {"service": "marcom-analytics", "status": "ok", "contract": "reporting-v1"})
+        if path.path == "/provider-connection-health":
+            try:
+                token = self.token()
+                params = parse_qs(path.query)
+                tenant = str(UUID(params["tenant"][0]))
+                connection_id = str(UUID(params["connection"][0])) if params.get("connection") else None
+                org, role = context(token, tenant)
+                if role not in ("operator", "admin"):
+                    raise AccessDenied()
+                rows = [row for row in connections(token, "eq." + org["id"])
+                        if connection_id is None or row["id"] == connection_id]
+                assets = integration_assets(token, "eq." + org["id"])
+                syncs = query_batch(token, "v_provider_sync", "connection_id,partition_key,resource,status,error_category,last_success_at",
+                                    "connection_id,resource,partition_key", tenant_id="eq." + org["id"]) or []
+                now = datetime.now(timezone.utc)
+                result = []
+                for row in rows:
+                    expiry = timestamp(row["expires_at"])
+                    linked = [asset for asset in assets if asset["connection_id"] == row["id"]]
+                    result.append({
+                        "connection": {"id": row["id"], "provider": row["provider"], "status": row["status"],
+                                        "revoked": bool(row["revoked_at"]), "expired": bool(expiry and expiry <= now),
+                                        "expires_at": row["expires_at"]},
+                        "assets": [{"asset_id": asset["asset_id"], "source_type": asset["source_type"],
+                                    "live_read_verified_at": asset["live_read_verified_at"],
+                                    "sync": [item for item in syncs if item["connection_id"] == row["id"] and item["partition_key"] == asset["asset_id"]]}
+                                   for asset in linked],
+                    })
+                return self.json(200, {"tenant": org["id"], "role": role, "connections": result})
+            except (AccessDenied, KeyError, ValueError):
+                return self.json(403, {"error": "Connection health unavailable"})
+            except (HTTPError, URLError):
+                return self.json(502, {"error": "Connection health backend unavailable"})
+        if path.path == "/reporting/connections":
+            try:
+                reporting_token, tenant = reporting_scope(self.headers, parse_qs(path.query))
+                return self.json(200, json_safe(connection_health_report(reporting_token, tenant)))
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            except (HTTPError, URLError):
+                return self.json(502, {"error": "Connection health backend unavailable"})
         if path.path == "/reporting/summary":
             expected_token = os.environ.get("MARCOM_REPORTING_TOKEN")
             read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
             expected_tenant = os.environ.get("MARCOM_REPORTING_TENANT")
             supplied = self.headers.get("Authorization", "")
-            params = parse_qs(path.query)
+            params = parse_qs(path.query, keep_blank_values=True)
             if not expected_token or supplied != "Bearer " + expected_token or params.get("tenant", [""])[0] != expected_tenant:
                 return self.json(403, {"error": "Reporting scope unavailable"})
             try:
-                start = date.fromisoformat(params.get("from", [DAY])[0]).isoformat()
-                end = date.fromisoformat(params.get("to", [start])[0]).isoformat()
+                start = parse_date_param(params, "from", default=DAY)
+                end = parse_date_param(params, "to", default=start)
                 result = reporting_summary(read_token, expected_tenant, start, end, params.get("compare", [""])[0] == "1")
                 return self.json(200, json_safe(result))
             except (ValueError, AccessDenied, HTTPError):
@@ -931,12 +1394,12 @@ class Dashboard(BaseHTTPRequestHandler):
             read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
             expected_tenant = os.environ.get("MARCOM_REPORTING_TENANT")
             supplied = self.headers.get("Authorization", "")
-            params = parse_qs(path.query)
+            params = parse_qs(path.query, keep_blank_values=True)
             if not expected_token or supplied != "Bearer " + expected_token or params.get("tenant", [""])[0] != expected_tenant:
                 return self.json(403, {"error": "Reporting scope unavailable"})
             try:
-                start = date.fromisoformat(params.get("from", [DAY])[0]).isoformat()
-                end = date.fromisoformat(params.get("to", [start])[0]).isoformat()
+                start = parse_date_param(params, "from", default=DAY)
+                end = parse_date_param(params, "to", default=start)
                 return self.json(200, json_safe(commerce_report(read_token, expected_tenant, start, end)))
             except (ValueError, AccessDenied, HTTPError):
                 return self.json(400, {"error": "Invalid commerce request"})
@@ -957,13 +1420,13 @@ class Dashboard(BaseHTTPRequestHandler):
             read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
             expected_tenant = os.environ.get("MARCOM_REPORTING_TENANT")
             supplied = self.headers.get("Authorization", "")
-            params = parse_qs(path.query)
+            params = parse_qs(path.query, keep_blank_values=True)
             if not expected_token or supplied != "Bearer " + expected_token or params.get("tenant", [""])[0] != expected_tenant:
                 return self.json(403, {"error": "Reporting scope unavailable"})
             try:
                 connection_id = str(UUID(params["connection"][0]))
                 account = params["account"][0]
-                day = date.fromisoformat(params.get("day", [DAY])[0]).isoformat()
+                day = parse_date_param(params, "day", default=DAY)
                 return self.json(200, json_safe(audit_result(read_token, expected_tenant, connection_id, account, day)))
             except (KeyError, ValueError, AccessDenied, HTTPError):
                 return self.json(400, {"error": "Invalid audit request"})
@@ -1011,15 +1474,48 @@ class Dashboard(BaseHTTPRequestHandler):
             return self.send(400, "Invalid workspace filter")
 
     def do_POST(self):
-        if not self.valid_host() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
+        if not self.valid_host():
             return self.json(403, {"error": "Invalid origin"})
         path = urlsplit(self.path)
+        if path.path == "/webhooks/shopee":
+            try:
+                raw_body = self.read_body(SHOPEE_WEBHOOK_MAX_BYTES)
+                result = ingest_shopee_webhook(raw_body, self.headers.get("Authorization", ""))
+                return self.json(200, result)
+            except AccessDenied:
+                return self.json(403, {"error": "Shopee webhook unauthorized"})
+            except ValueError:
+                return self.json(400, {"error": "Invalid Shopee webhook payload"})
+            except HTTPError as exc:
+                status = 409 if exc.code == 400 else 403 if exc.code in (401, 403) else 502
+                exc.close()
+                return self.json(status, {"error": "Shopee webhook persistence unavailable"})
+            except (URLError, TimeoutError):
+                return self.json(502, {"error": "Shopee webhook persistence unavailable"})
+        if path.path == "/webhooks/zalo-oa":
+            try:
+                raw_body = self.read_body(ZALO_OA_WEBHOOK_MAX_BYTES)
+                result = ingest_zalo_oa_webhook(raw_body, self.headers.get("X-ZEvent-Signature", ""))
+                return self.json(200, result)
+            except AccessDenied:
+                return self.json(403, {"error": "Zalo OA webhook unauthorized"})
+            except ValueError:
+                return self.json(400, {"error": "Invalid Zalo OA webhook payload"})
+            except HTTPError as exc:
+                status = 409 if exc.code == 400 else 403 if exc.code in (401, 403) else 502
+                exc.close()
+                return self.json(status, {"error": "Zalo OA webhook persistence unavailable"})
+            except (URLError, TimeoutError):
+                return self.json(502, {"error": "Zalo OA webhook persistence unavailable"})
         if path.path == "/attribution/events":
+            origin = self.headers.get("Origin")
+            if origin is not None and origin != "http://" + self.headers["Host"]:
+                return self.json(403, {"error": "Invalid origin"})
             expected_token = os.environ.get("MARCOM_ATTRIBUTION_TOKEN")
             read_token = os.environ.get("MARCOM_ATTRIBUTION_READ_TOKEN") or expected_token
             expected_tenant = os.environ.get("MARCOM_ATTRIBUTION_TENANT")
             supplied = self.headers.get("Authorization", "")
-            if not expected_token or supplied != "Bearer " + expected_token:
+            if not expected_token or not hmac.compare_digest(supplied, "Bearer " + expected_token):
                 return self.json(403, {"error": "Attribution ingestion unavailable"})
             try:
                 payload = json.loads(self.read_body(2 * 1024 * 1024).decode("utf-8"))
@@ -1036,6 +1532,8 @@ class Dashboard(BaseHTTPRequestHandler):
                 status = 403 if exc.code in (401, 403) else 502
                 exc.close()
                 return self.json(status, {"error": "Attribution event persistence unavailable"})
+        if self.headers.get("Origin") != "http://" + self.headers["Host"]:
+            return self.json(403, {"error": "Invalid origin"})
         if path.path == "/logout":
             self.sessions.pop(self.session_id(), None)
             return self.send(303, Location="/", Set_Cookie="marcom_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")
@@ -1074,12 +1572,12 @@ class Dashboard(BaseHTTPRequestHandler):
         if path.path == "/provider-direct-read":
             try:
                 token = self.token()
-                form = parse_qs(self.read_body(4096).decode())
+                form = parse_qs(self.read_body(4096).decode(), keep_blank_values=True)
                 tenant = str(UUID(form["tenant"][0]))
                 connection_id = str(UUID(form["connection"][0]))
                 asset_id = form["asset"][0]
                 operation = form["operation"][0]
-                day = form.get("day", [DAY])[0]
+                day = form.get("day", [""])[0]
                 record_id = form.get("record", [""])[0]
                 if operation not in LABELS or len(asset_id) > 128:
                     raise ValueError("Invalid direct operation")
@@ -1134,15 +1632,28 @@ class Dashboard(BaseHTTPRequestHandler):
                 status = 403 if exc.code in (401, 403) else 502
                 exc.close()
                 return self.json(status, {"error": "Provider operation unavailable"})
-            except (OSError, RuntimeError):
+            except RuntimeError as exc:
+                detail = str(exc)
+                allowed_errors = {
+                    "Provider operation unavailable",
+                    "Provider operation failed",
+                    "Provider operation failed (auth)",
+                    "Provider operation failed (permission)",
+                    "Provider operation failed (rate_limit)",
+                    "Provider operation failed (schema)",
+                    "Provider operation failed (transient)",
+                    "Provider operation failed (validation)",
+                }
+                return self.json(502, {"error": detail if detail in allowed_errors else "Provider read or sync failed"})
+            except OSError:
                 return self.json(502, {"error": "Provider read or sync failed"})
         if path.path == "/marketing-audit":
             try:
                 token = self.token()
-                form = parse_qs(self.read_body(4096).decode())
+                form = parse_qs(self.read_body(4096).decode(), keep_blank_values=True)
                 tenant = str(UUID(form["tenant"][0]))
-                start = date.fromisoformat(form.get("from", [form.get("day", [DAY])[0]])[0]).isoformat()
-                end = date.fromisoformat(form.get("day", [DAY])[0]).isoformat()
+                end = parse_date_param(form, "day", default=DAY)
+                start = parse_date_param(form, "from", default=end)
                 org, role = context(token, tenant)
                 if role not in ("operator", "admin"):
                     raise AccessDenied()
