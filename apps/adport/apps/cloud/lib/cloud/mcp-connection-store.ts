@@ -10,15 +10,52 @@ export interface StoredMcpAccount {
   name: string;
   currency?: string | null;
   status?: string | null;
+  spend?: number | null;
+  impressions?: number | null;
+  clicks?: number | null;
+  conversions?: number | null;
 }
+
+export interface StoredMcpLiveTotals {
+  spend: number;
+  impressions: number;
+  clicks: number;
+  conversions: number;
+  ctr: number | null;
+  cpc: number | null;
+  cpm: number | null;
+  cpa: number | null;
+  currency: string;
+  accountsWithData: number;
+  accountsQueried: number;
+}
+
+export type LiveReportPreset = '7d' | '30d' | '90d' | 'lifetime' | 'custom';
 
 export interface StoredMcpLiveSnapshot {
   fetchedAt: string;
   advertiserId: string;
+  advertiserLabel?: string;
+  preset?: LiveReportPreset;
   from: string;
   to: string;
   tool: string;
+  totals?: StoredMcpLiveTotals;
+  accountSummaries?: StoredMcpAccount[];
   rows: Array<Record<string, unknown>>;
+}
+
+export interface StoredMcpSyncState {
+  autoSyncOnConnect: boolean;
+  intervalMinutes: number;
+  windowDays: number;
+  lastSyncAt: string | null;
+  nextSyncDueAt: string | null;
+  lastSyncStatus: 'ok' | 'partial' | 'error' | 'never';
+  lastSyncTrigger: 'on_connect' | 'scheduled_auto' | 'manual' | null;
+  lastSyncMessage: string | null;
+  accountsSynced: number;
+  rowsSynced: number;
 }
 
 export interface StoredMcpConnectionSummary {
@@ -46,6 +83,7 @@ export interface StoredMcpConnectionSummary {
   discoveredAccounts?: StoredMcpAccount[];
   selectedAccountIds?: string[];
   lastLiveReport?: StoredMcpLiveSnapshot | null;
+  syncState?: StoredMcpSyncState | null;
   hasSecret: boolean;
 }
 
@@ -187,6 +225,7 @@ export async function updateStoredMcpConnectionStatus(
     | 'discoveredAccounts'
     | 'selectedAccountIds'
     | 'lastLiveReport'
+    | 'syncState'
     | 'expiresAt'
   >>,
 ): Promise<StoredMcpConnectionSummary | null> {

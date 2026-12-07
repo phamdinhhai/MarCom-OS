@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button, Input } from '@/components/controls';
 import { Dialog } from '@/components/dialog';
@@ -13,7 +13,11 @@ import {
   type AuthFieldSpec,
   type PlatformFamilyId,
 } from '@/lib/cloud/connection-catalog';
-import type { StoredMcpAccount, StoredMcpConnectionSummary } from '@/lib/cloud/mcp-connection-store';
+import type {
+  LiveReportPreset,
+  StoredMcpAccount,
+  StoredMcpConnectionSummary,
+} from '@/lib/cloud/mcp-connection-store';
 import type { ConnectionView, OAuthProviderView } from './provider-connections';
 import { ProviderConnections } from './provider-connections';
 import { MarcomAdsOperations } from './marcom-ads-operations';
@@ -49,8 +53,8 @@ function platformTitle(platform: PlatformFamilyId): string {
 
 function defaultDates(): { from: string; to: string } {
   const now = new Date();
-  const weekAgo = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000);
-  return { from: weekAgo.toISOString().slice(0, 10), to: now.toISOString().slice(0, 10) };
+  const monthAgo = new Date(now.getTime() - 29 * 24 * 60 * 60 * 1000);
+  return { from: monthAgo.toISOString().slice(0, 10), to: now.toISOString().slice(0, 10) };
 }
 
 function buildDefaults(fields: AuthFieldSpec[]): Record<string, string | boolean> {
@@ -61,11 +65,39 @@ function buildDefaults(fields: AuthFieldSpec[]): Record<string, string | boolean
   return initial;
 }
 
-function formatCell(value: unknown): string {
-  if (value == null || value === '') return '—';
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
+function formatMoney(value: unknown, currency = 'VND'): string {
+  if (value == null || value === '') return 'Unknown';
+  const numeric = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numeric)) return 'Unknown';
+  return new Intl.NumberFormat('vi-VN', { style: 'currency', currency, maximumFractionDigits: 0 }).format(numeric);
 }
+
+function formatNumber(value: unknown): string {
+  if (value == null || value === '') return 'Unknown';
+  const numeric = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numeric)) return 'Unknown';
+  return new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(numeric);
+}
+
+function formatPercent(value: unknown): string {
+  if (value == null || value === '') return 'Unknown';
+  const numeric = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numeric)) return 'Unknown';
+  return `${numeric.toFixed(2)}%`;
+}
+
+function formatUtcTimestamp(iso: string | null | undefined): string {
+  if (!iso) return 'Never';
+  return `${iso.replace('T', ' ').slice(0, 16)} UTC`;
+}
+
+const PRESET_OPTIONS: Array<{ id: LiveReportPreset; label: string }> = [
+  { id: '7d', label: '7D' },
+  { id: '30d', label: '30D' },
+  { id: '90d', label: '90D' },
+  { id: 'lifetime', label: 'Lifetime' },
+  { id: 'custom', label: 'Custom' },
+];
 
 function LiveMcpWorkspaceCard({
   organizationId,
@@ -84,24 +116,80 @@ function LiveMcpWorkspaceCard({
 }) {
   const dates = defaultDates();
   const accounts: StoredMcpAccount[] = connection.discoveredAccounts ?? [];
+  const enabledCount = accounts.filter(a => !a.status || a.status === 'STATUS_ENABLE' || a.status === 'ACTIVE').length;
   const [selectedAdvertiser, setSelectedAdvertiser] = useState<string>(
-    connection.selectedAccountIds?.[0] ?? accounts[0]?.id ?? '',
+    connection.lastLiveReport?.advertiserId ?? 'all',
   );
-  const [fromDate, setFromDate] = useState<string>(connection.lastLiveReport?.from ?? dates.from);
-  const [toDate, setToDate] = useState<string>(connection.lastLiveReport?.to ?? dates.to);
+  const [preset, setPreset] = useState<LiveReportPreset>(connection.lastLiveReport?.preset ?? '30d');
+  const [fromDate, setFromDate] = useState<string>(
+    connection.lastLiveReport?.from && /^\d{4}-\d{2}-\d{2}$/.test(connection.lastLiveReport.from)
+      ? connection.lastLiveReport.from
+      : dates.from,
+  );
+  const [toDate, setToDate] = useState<string>(
+    connection.lastLiveReport?.to && /^\d{4}-\d{2}-\d{2}$/.test(connection.lastLiveReport.to)
+      ? connection.lastLiveReport.to
+      : dates.to,
+  );
+  const [intervalMinutes, setIntervalMinutes] = useState<number>(connection.syncState?.intervalMinutes ?? 60);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [autoSyncing, setAutoSyncing] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; message: string } | null>(null);
-  const [liveRows, setLiveRows] = useState<Array<Record<string, unknown>>>(connection.lastLiveReport?.rows ?? []);
-  const [liveRowsLabel, setLiveRowsLabel] = useState<string | null>(
-    connection.lastLiveReport ? `Live report (${connection.lastLiveReport.from} → ${connection.lastLiveReport.to})` : null,
-  );
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const autoSyncAttemptedRef = useRef(false);
 
-  const effectiveAdvertiser = selectedAdvertiser || accounts[0]?.id || '';
+  const liveSnapshot = connection.lastLiveReport ?? null;
+  const liveRows = liveSnapshot?.rows ?? [];
+  const totals = liveSnapshot?.totals ?? null;
+  const currency = totals?.currency ?? accounts.find(a => a.currency)?.currency ?? 'VND';
   const step1Done = accounts.length > 0;
-  const step2Done = liveRows.length > 0 || Boolean(connection.lastLiveReport);
+  const step2Done = Boolean(liveSnapshot && (liveRows.length > 0 || connection.syncState?.lastSyncStatus === 'ok'));
 
-  async function runExecute(action: 'discover_accounts' | 'read_report' | 'read_campaigns') {
+  // Automatic stale-while-revalidate sync on mount if data is missing or past nextSyncDueAt
+  useEffect(() => {
+    if (!canOperate || connection.status !== 'connected' || autoSyncAttemptedRef.current) return;
+    const syncState = connection.syncState;
+    if (syncState && syncState.intervalMinutes === 0) return;
+    const hasRows = Boolean(connection.lastLiveReport && connection.lastLiveReport.rows.length > 0);
+    const nextDueMs = syncState?.nextSyncDueAt ? Date.parse(syncState.nextSyncDueAt) : 0;
+    const isDue = !hasRows || !Number.isFinite(nextDueMs) || Date.now() >= nextDueMs;
+    if (!isDue) return;
+
+    autoSyncAttemptedRef.current = true;
+    setAutoSyncing(true);
+    void fetch(`/api/marcom/mcp/connections/${connection.id}/execute`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId,
+        action: 'auto_sync_if_due',
+        advertiserId: 'all',
+        preset: '30d',
+      }),
+    })
+      .then(async response => {
+        const payload = await response.json().catch(() => ({})) as {
+          ok?: boolean;
+          skipped?: boolean;
+          rows?: Array<Record<string, unknown>>;
+          connection?: StoredMcpConnectionSummary;
+          error?: string;
+        };
+        if (response.ok && payload.ok && payload.connection) {
+          onUpdated(payload.connection);
+          if (!payload.skipped) {
+            setFeedback({
+              tone: 'info',
+              message: `Auto-synced ${payload.rows?.length ?? 0} live campaign(s) across authorized accounts.`,
+            });
+          }
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => setAutoSyncing(false));
+  }, [canOperate, connection.id, connection.status, connection.syncState, connection.lastLiveReport, organizationId, onUpdated]);
+
+  async function runSync(action: 'discover_accounts' | 'sync_now') {
     if (!canOperate) return;
     setBusyAction(action);
     setFeedback(null);
@@ -112,8 +200,13 @@ function LiveMcpWorkspaceCard({
         body: JSON.stringify({
           organizationId,
           action,
-          ...(effectiveAdvertiser ? { advertiserId: effectiveAdvertiser } : {}),
-          ...(action === 'read_report' ? { from: fromDate, to: toDate } : {}),
+          ...(action === 'sync_now'
+            ? {
+                advertiserId: selectedAdvertiser || 'all',
+                preset,
+                ...(preset === 'custom' ? { from: fromDate, to: toDate } : {}),
+              }
+            : {}),
         }),
       });
       const payload = await response.json().catch(() => ({})) as {
@@ -122,10 +215,11 @@ function LiveMcpWorkspaceCard({
         tool?: string;
         accounts?: StoredMcpAccount[];
         rows?: Array<Record<string, unknown>>;
+        totals?: { accountsWithData?: number; accountsQueried?: number };
         connection?: StoredMcpConnectionSummary;
       };
       if (!response.ok || !payload.ok) {
-        setFeedback({ tone: 'error', message: payload.error ?? 'Live MCP operation failed.' });
+        setFeedback({ tone: 'error', message: payload.error ?? 'Live MCP sync failed.' });
         return;
       }
       if (payload.connection) {
@@ -133,53 +227,47 @@ function LiveMcpWorkspaceCard({
       }
       if (action === 'discover_accounts') {
         const list = payload.accounts ?? [];
-        if (list[0]?.id && !selectedAdvertiser) {
-          setSelectedAdvertiser(list[0].id);
-        }
         setFeedback({
           tone: 'info',
           message: list.length > 0
-            ? `Discovered ${list.length} authorized account(s) via ${payload.tool}. Select an account in Step 2 to pull live performance.`
+            ? `Discovered ${list.length} authorized account(s) via ${payload.tool}.`
             : `Connected via ${payload.tool}, but 0 ad accounts were returned for this login.`,
         });
       } else {
         const rows = payload.rows ?? [];
-        setLiveRows(rows);
-        setLiveRowsLabel(
-          action === 'read_report'
-            ? `Live performance (${fromDate} → ${toDate}) via ${payload.tool}`
-            : `Live campaigns via ${payload.tool}`,
-        );
+        const withData = payload.totals?.accountsWithData ?? 0;
+        const queried = payload.totals?.accountsQueried ?? 1;
         setFeedback({
           tone: 'info',
           message: rows.length > 0
-            ? `Retrieved ${rows.length} live row(s) from ${platformTitle(connection.platform)} (${payload.tool}).`
-            : `Query succeeded via ${payload.tool}, with 0 rows for ${fromDate} → ${toDate}. Try a wider date range.`,
+            ? `Synced ${rows.length} live campaign(s) across ${withData}/${queried} active account(s).`
+            : `Sync succeeded across ${queried} account(s), with 0 spend in this date range. Try 90D or Lifetime.`,
         });
       }
     } catch {
-      setFeedback({ tone: 'error', message: 'Could not reach live MCP execution endpoint.' });
+      setFeedback({ tone: 'error', message: 'Could not reach live MCP sync endpoint.' });
     } finally {
       setBusyAction(null);
     }
   }
 
-  async function saveSelectedAccount(accountId: string) {
-    setSelectedAdvertiser(accountId);
+  async function saveSyncInterval(nextMinutes: number) {
+    setIntervalMinutes(nextMinutes);
     try {
       const response = await fetch(`/api/marcom/mcp/connections/${connection.id}/execute`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           organizationId,
-          action: 'select_accounts',
-          selectedAccountIds: accountId ? [accountId] : [],
+          action: 'update_sync_config',
+          autoSyncOnConnect: true,
+          intervalMinutes: nextMinutes,
         }),
       });
       const payload = await response.json().catch(() => ({})) as { connection?: StoredMcpConnectionSummary };
       if (response.ok && payload.connection) onUpdated(payload.connection);
     } catch {
-      // Non-fatal UI selection persistence
+      // Non-fatal preference persistence
     }
   }
 
@@ -227,7 +315,7 @@ function LiveMcpWorkspaceCard({
     }
   }
 
-  const columns = liveRows.length > 0 ? [...new Set(liveRows.flatMap(r => Object.keys(r)))].slice(0, 10) : [];
+  const hasStructuredCampaignRows = liveRows.length > 0 && ('campaign_name' in liveRows[0]! || 'spend' in liveRows[0]!);
 
   return (
     <article className="saas-conn-card" data-live-mcp-card={connection.id}>
@@ -240,18 +328,28 @@ function LiveMcpWorkspaceCard({
             <strong style={{ fontSize: '1rem' }}>{connection.label}</strong>
             <div className="saas-pill-row">
               <span className={`saas-pill ${connection.status === 'connected' ? 'live' : 'warn'}`}>
-                {connection.status === 'connected' ? '● Live connected' : '● Needs attention'}
+                {autoSyncing ? '↻ Auto-syncing…' : connection.status === 'connected' ? '● Live connected' : '● Needs attention'}
               </span>
               <span className="saas-pill">{platformTitle(connection.platform)}</span>
               <span className="saas-pill">{connection.authProfileLabel}</span>
-              {connection.serverInfo ? (
-                <span className="saas-pill">{connection.serverInfo.name} {connection.serverInfo.version}</span>
-              ) : null}
+              <span className="saas-pill accent">
+                {intervalMinutes > 0 ? `Auto-sync: every ${intervalMinutes}m` : 'Sync: Manual only'}
+              </span>
             </div>
           </div>
         </div>
 
         <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+          <Button
+            type="button"
+            className="button small"
+            pending={busyAction === 'sync_now' || autoSyncing}
+            pendingLabel="Syncing…"
+            disabled={!canOperate || busyAction !== null}
+            onClick={() => void runSync('sync_now')}
+          >
+            Sync live data now
+          </Button>
           <Button
             type="button"
             className="button secondary small"
@@ -292,25 +390,36 @@ function LiveMcpWorkspaceCard({
         <div className="saas-step" data-done={step1Done}>
           <div className="saas-step-head">
             <span className="saas-step-num">{step1Done ? '✓' : '1'}</span>
-            <span className="saas-step-title">Discover ad accounts</span>
+            <span className="saas-step-title">Authorized accounts</span>
           </div>
           <p className="saas-step-desc">
             {step1Done
-              ? `Found ${accounts.length} authorized account(s). Choose which account to query.`
-              : 'Fetch the authorized ad accounts linked to this live connection.'}
+              ? `${accounts.length} account(s) discovered (${enabledCount || accounts.length} active). Sync all accounts at once or filter one.`
+              : 'Automatically discovers authorized ad accounts on connect.'}
           </p>
           {accounts.length > 0 ? (
             <select
               className="control-input"
-              aria-label="Select authorized account"
-              value={effectiveAdvertiser}
-              onChange={event => void saveSelectedAccount(event.target.value)}
+              aria-label="Select authorized account scope"
+              value={selectedAdvertiser}
+              onChange={event => setSelectedAdvertiser(event.target.value)}
             >
-              {accounts.map(acc => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name} ({acc.id}){acc.currency ? ` · ${acc.currency}` : ''}
-                </option>
-              ))}
+              <option value="all">
+                All enabled accounts ({enabledCount || accounts.length})
+              </option>
+              {accounts.map(acc => {
+                const spendLabel = typeof acc.spend === 'number'
+                  ? ` · ${formatMoney(acc.spend, acc.currency ?? currency)}`
+                  : '';
+                const statusSuffix = acc.status && acc.status !== 'STATUS_ENABLE' && acc.status !== 'ACTIVE'
+                  ? ` [${acc.status}]`
+                  : '';
+                return (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name}{spendLabel}{statusSuffix}
+                  </option>
+                );
+              })}
             </select>
           ) : null}
           <div>
@@ -320,7 +429,7 @@ function LiveMcpWorkspaceCard({
               pending={busyAction === 'discover_accounts'}
               pendingLabel="Discovering…"
               disabled={!canOperate || busyAction !== null}
-              onClick={() => void runExecute('discover_accounts')}
+              onClick={() => void runSync('discover_accounts')}
             >
               {step1Done ? 'Refresh accounts' : 'Discover ad accounts'}
             </Button>
@@ -330,60 +439,79 @@ function LiveMcpWorkspaceCard({
         <div className="saas-step" data-done={step2Done}>
           <div className="saas-step-head">
             <span className="saas-step-num">{step2Done ? '✓' : '2'}</span>
-            <span className="saas-step-title">Pull live data</span>
+            <span className="saas-step-title">Sync schedule &amp; window</span>
           </div>
           <p className="saas-step-desc">
-            Read real campaign metrics and save a live snapshot for Campaign Explorer.
+            Runs automatically on connect &amp; refreshes on schedule. Choose a window to pull immediately:
           </p>
-          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-            <input
-              className="control-input"
-              type="date"
-              aria-label="From date"
-              value={fromDate}
-              onChange={e => setFromDate(e.target.value)}
-              style={{ flex: '1 1 7.5rem', minWidth: 0 }}
-            />
-            <input
-              className="control-input"
-              type="date"
-              aria-label="To date"
-              value={toDate}
-              onChange={e => setToDate(e.target.value)}
-              style={{ flex: '1 1 7.5rem', minWidth: 0 }}
-            />
+          <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }} role="group" aria-label="Date range preset">
+            {PRESET_OPTIONS.map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`button small ${preset === opt.id ? '' : 'secondary'}`}
+                onClick={() => setPreset(opt.id)}
+                disabled={busyAction !== null}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
-          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+          {preset === 'custom' ? (
+            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+              <input
+                className="control-input"
+                type="date"
+                aria-label="From date"
+                value={fromDate}
+                onChange={e => setFromDate(e.target.value)}
+                style={{ flex: '1 1 7.5rem', minWidth: 0 }}
+              />
+              <input
+                className="control-input"
+                type="date"
+                aria-label="To date"
+                value={toDate}
+                onChange={e => setToDate(e.target.value)}
+                style={{ flex: '1 1 7.5rem', minWidth: 0 }}
+              />
+            </div>
+          ) : null}
+          <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', flexWrap: 'wrap' }}>
+            <select
+              className="control-input"
+              aria-label="Auto-sync cadence"
+              value={String(intervalMinutes)}
+              onChange={e => void saveSyncInterval(Number(e.target.value))}
+              style={{ flex: '1 1 9rem' }}
+            >
+              <option value="15">Auto-refresh every 15m</option>
+              <option value="60">Auto-refresh every 60m</option>
+              <option value="360">Auto-refresh every 6h</option>
+              <option value="0">Manual sync only</option>
+            </select>
             <Button
               type="button"
               className={`button small ${step1Done && !step2Done ? '' : 'secondary'}`}
-              pending={busyAction === 'read_report'}
-              pendingLabel="Fetching…"
-              disabled={!canOperate || !effectiveAdvertiser || busyAction !== null}
-              onClick={() => void runExecute('read_report')}
+              pending={busyAction === 'sync_now'}
+              pendingLabel="Syncing…"
+              disabled={!canOperate || busyAction !== null}
+              onClick={() => void runSync('sync_now')}
             >
-              Fetch live report
-            </Button>
-            <Button
-              type="button"
-              className="button secondary small"
-              pending={busyAction === 'read_campaigns'}
-              pendingLabel="Reading…"
-              disabled={!canOperate || !effectiveAdvertiser || busyAction !== null}
-              onClick={() => void runExecute('read_campaigns')}
-            >
-              Read campaigns
+              Sync now
             </Button>
           </div>
         </div>
 
-        <div className="saas-step" data-done={false}>
+        <div className="saas-step" data-done={step2Done}>
           <div className="saas-step-head">
-            <span className="saas-step-num">3</span>
+            <span className="saas-step-num">{step2Done ? '✓' : '3'}</span>
             <span className="saas-step-title">View &amp; analyze</span>
           </div>
           <p className="saas-step-desc">
-            Inspect campaign spend, CTR, CPC, conversions, and cross-platform comparisons in one dashboard.
+            {connection.syncState?.lastSyncAt
+              ? `Last synced ${formatUtcTimestamp(connection.syncState.lastSyncAt)} (${connection.syncState.rowsSynced} campaigns).`
+              : 'Synced live performance appears automatically in Overview and Campaign Explorer.'}
           </p>
           <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', marginTop: 'auto' }}>
             <Link className="button small" href="/dashboard/marcom/campaigns">
@@ -402,43 +530,119 @@ function LiveMcpWorkspaceCard({
         </div>
       ) : null}
 
+      {/* Live Totals KPI Strip */}
+      {totals ? (
+        <div style={{ padding: '0 1.25rem 1rem' }}>
+          <div className="metrics" aria-label="Live synced totals">
+            <div className="metric">
+              <div className="metric-label">Live Spend</div>
+              <div className="metric-value">{formatMoney(totals.spend, currency)}</div>
+            </div>
+            <div className="metric">
+              <div className="metric-label">Impressions</div>
+              <div className="metric-value">{formatNumber(totals.impressions)}</div>
+            </div>
+            <div className="metric">
+              <div className="metric-label">Clicks</div>
+              <div className="metric-value">{formatNumber(totals.clicks)}</div>
+            </div>
+            <div className="metric">
+              <div className="metric-label">Conversions</div>
+              <div className="metric-value">{formatNumber(totals.conversions)}</div>
+            </div>
+            <div className="metric">
+              <div className="metric-label">CTR</div>
+              <div className="metric-value">{formatPercent(totals.ctr)}</div>
+            </div>
+            <div className="metric">
+              <div className="metric-label">Avg CPA</div>
+              <div className="metric-value">{formatMoney(totals.cpa, currency)}</div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Top Synced Campaigns Preview Table */}
       {liveRows.length > 0 ? (
         <div style={{ padding: '0 1.25rem 1.15rem' }} className="stack">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-            <strong style={{ fontSize: '0.85rem' }}>{liveRowsLabel ?? 'Live MCP Results'}</strong>
-            <span className="saas-pill live">Verified live · {liveRows.length} row(s)</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: '0.85rem' }}>
+              {liveSnapshot?.advertiserLabel ?? liveSnapshot?.advertiserId ?? 'Live Campaigns'} · {liveSnapshot?.from} → {liveSnapshot?.to}
+            </strong>
+            <span className="saas-pill live">● Verified live · {liveRows.length} campaign(s)</span>
           </div>
           <div style={{ overflowX: 'auto', border: '1px solid var(--line-soft)', borderRadius: '0.55rem' }}>
-            <table className="table">
-              <thead>
-                <tr>
-                  {columns.map(col => <th key={col}>{col}</th>)}
-                </tr>
-              </thead>
-              <tbody>
-                {liveRows.slice(0, 15).map((row, idx) => (
-                  <tr key={idx}>
-                    {columns.map(col => <td key={col}>{formatCell(row[col])}</td>)}
+            {hasStructuredCampaignRows ? (
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Account</th>
+                    <th>Campaign</th>
+                    <th>Spend</th>
+                    <th>Impressions</th>
+                    <th>Clicks</th>
+                    <th>CTR</th>
+                    <th>Conversions</th>
+                    <th>CPA</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {liveRows.slice(0, 12).map((row, idx) => (
+                    <tr key={`${String(row.campaign_id ?? idx)}:${idx}`}>
+                      <td>{String(row.account_name ?? row.advertiser_id ?? '—')}</td>
+                      <td>
+                        <strong style={{ fontWeight: 550 }}>{String(row.campaign_name ?? row.campaign_id ?? 'Unnamed')}</strong>
+                      </td>
+                      <td>{formatMoney(row.spend, String(row.currency ?? currency))}</td>
+                      <td>{formatNumber(row.impressions)}</td>
+                      <td>{formatNumber(row.clicks)}</td>
+                      <td>{formatPercent(row.ctr)}</td>
+                      <td>{formatNumber(row.conversion ?? row.conversions)}</td>
+                      <td>{formatMoney(row.cost_per_conversion, String(row.currency ?? currency))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <table className="table">
+                <thead>
+                  <tr>
+                    {[...new Set(liveRows.flatMap(r => Object.keys(r)))].slice(0, 8).map(col => <th key={col}>{col}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {liveRows.slice(0, 12).map((row, idx) => (
+                    <tr key={idx}>
+                      {[...new Set(liveRows.flatMap(r => Object.keys(r)))].slice(0, 8).map(col => (
+                        <td key={col}>{row[col] == null ? '—' : String(row[col])}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         </div>
       ) : null}
 
       <details style={{ borderTop: '1px solid var(--line-soft)', padding: '0.7rem 1.25rem', background: '#fbfbfc' }}>
         <summary style={{ cursor: 'pointer', fontSize: '0.8rem', color: 'var(--muted)', fontWeight: 550 }}>
-          Connection details &amp; {connection.discoveredTools.length} read-only MCP tools
+          Connection details, sync schedule &amp; {connection.discoveredTools.length} read-only MCP tools
         </summary>
         <div className="stack" style={{ marginTop: '0.65rem' }}>
           <dl className="detail-list">
             <dt>Endpoint</dt>
             <dd><code>{connection.endpointUrl}</code></dd>
-            <dt>Last verified</dt>
-            <dd>{connection.lastVerifiedAt ? connection.lastVerifiedAt.replace('T', ' ').slice(0, 19) + ' UTC' : 'Never'}</dd>
+            <dt>Last sync</dt>
+            <dd>
+              {formatUtcTimestamp(connection.syncState?.lastSyncAt)}
+              {connection.syncState?.lastSyncTrigger ? ` (${connection.syncState.lastSyncTrigger})` : ''}
+              {connection.syncState?.lastSyncMessage ? ` · ${connection.syncState.lastSyncMessage}` : ''}
+            </dd>
+            <dt>Next auto-sync</dt>
+            <dd>{intervalMinutes > 0 ? formatUtcTimestamp(connection.syncState?.nextSyncDueAt) : 'Manual sync only'}</dd>
             <dt>Token expiry</dt>
-            <dd>{connection.expiresAt ? connection.expiresAt.replace('T', ' ').slice(0, 19) + ' UTC (auto-refreshes with stored refresh token)' : connection.tokenLifespan}</dd>
+            <dd>{connection.expiresAt ? `${formatUtcTimestamp(connection.expiresAt)} (auto-refreshes via stored refresh token)` : connection.tokenLifespan}</dd>
             <dt>Read-only tools</dt>
             <dd><code>{connection.discoveredTools.join(', ') || 'None'}</code></dd>
           </dl>

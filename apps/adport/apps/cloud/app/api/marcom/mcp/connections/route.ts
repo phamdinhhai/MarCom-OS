@@ -7,6 +7,11 @@ import {
   listStoredMcpConnections,
   saveStoredMcpConnection,
 } from '@/lib/cloud/mcp-connection-store';
+import {
+  DEFAULT_SYNC_INTERVAL_MINUTES,
+  DEFAULT_SYNC_WINDOW_DAYS,
+  syncLiveMcpConnection,
+} from '@/lib/cloud/mcp-live-runner';
 import { OFFICIAL_MCP_PROFILE_SPECS } from '@/lib/cloud/mcp-operations';
 import { recordAudit } from '@/lib/cloud/repository';
 import { env } from '@/lib/env';
@@ -158,7 +163,7 @@ export async function POST(request: Request) {
       }
     }
 
-    const saved = await saveStoredMcpConnection(
+    let saved = await saveStoredMcpConnection(
       {
         organizationId: principal.organizationId,
         platform: resolved.method.platform,
@@ -179,12 +184,41 @@ export async function POST(request: Request) {
         serverInfo,
         discoveredTools,
         discoveredAccountCount,
+        syncState: {
+          autoSyncOnConnect: true,
+          intervalMinutes: DEFAULT_SYNC_INTERVAL_MINUTES,
+          windowDays: DEFAULT_SYNC_WINDOW_DAYS,
+          lastSyncAt: null,
+          nextSyncDueAt: null,
+          lastSyncStatus: 'never',
+          lastSyncTrigger: null,
+          lastSyncMessage: null,
+          accountsSynced: 0,
+          rowsSynced: 0,
+        },
       },
       {
         ...(input.accessToken ? { accessToken: input.accessToken } : {}),
         scopes: resolved.authOption.requiredScopes,
       },
     );
+
+    if (status === 'connected' && input.verifyNow !== false) {
+      try {
+        const synced = await syncLiveMcpConnection({
+          organizationId: principal.organizationId,
+          connectionId: saved.id,
+          trigger: 'on_connect',
+          preset: '30d',
+          advertiserId: 'all',
+        });
+        if (synced.connection) {
+          saved = synced.connection;
+        }
+      } catch {
+        // Non-fatal: connection remains saved and verified; user can trigger manual sync anytime
+      }
+    }
 
     await recordAudit(principal, {
       event: 'connected',

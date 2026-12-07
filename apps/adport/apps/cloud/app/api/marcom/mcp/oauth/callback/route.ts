@@ -3,6 +3,11 @@ import { sessionPrincipal } from '@/lib/cloud/auth';
 import { findAuthOption } from '@/lib/cloud/connection-catalog';
 import { createMcpHttpTransport, probeMcpServer } from '@/lib/cloud/mcp-client';
 import { consumeMcpOAuthState, saveStoredMcpConnection } from '@/lib/cloud/mcp-connection-store';
+import {
+  DEFAULT_SYNC_INTERVAL_MINUTES,
+  DEFAULT_SYNC_WINDOW_DAYS,
+  syncLiveMcpConnection,
+} from '@/lib/cloud/mcp-live-runner';
 import { OFFICIAL_MCP_PROFILE_SPECS } from '@/lib/cloud/mcp-operations';
 import { env } from '@/lib/env';
 
@@ -96,7 +101,7 @@ export async function GET(request: Request) {
       lastError = err instanceof Error ? err.message.slice(0, 280) : 'MCP server probe failed after OAuth token exchange.';
     }
 
-    await saveStoredMcpConnection(
+    const saved = await saveStoredMcpConnection(
       {
         organizationId: pending.organizationId,
         platform: resolved.method.platform,
@@ -117,6 +122,18 @@ export async function GET(request: Request) {
         serverInfo,
         discoveredTools,
         discoveredAccountCount: null,
+        syncState: {
+          autoSyncOnConnect: true,
+          intervalMinutes: DEFAULT_SYNC_INTERVAL_MINUTES,
+          windowDays: DEFAULT_SYNC_WINDOW_DAYS,
+          lastSyncAt: null,
+          nextSyncDueAt: null,
+          lastSyncStatus: 'never',
+          lastSyncTrigger: null,
+          lastSyncMessage: null,
+          accountsSynced: 0,
+          rowsSynced: 0,
+        },
       },
       {
         accessToken: tokenBody.access_token,
@@ -128,7 +145,23 @@ export async function GET(request: Request) {
       },
     );
 
-    return redirectConnections(request, { connected: resolved.method.providerKey });
+    let syncedFlag = '0';
+    if (status === 'connected') {
+      try {
+        await syncLiveMcpConnection({
+          organizationId: pending.organizationId,
+          connectionId: saved.id,
+          trigger: 'on_connect',
+          preset: '30d',
+          advertiserId: 'all',
+        });
+        syncedFlag = '1';
+      } catch {
+        // Non-fatal: connection is saved & verified; dashboard will show sync error/retry
+      }
+    }
+
+    return redirectConnections(request, { connected: resolved.method.providerKey, synced: syncedFlag });
   } catch (error) {
     return redirectConnections(request, {
       error: error instanceof Error ? error.message.slice(0, 200) : 'Official MCP OAuth callback failed.',

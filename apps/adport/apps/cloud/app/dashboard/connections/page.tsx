@@ -18,7 +18,7 @@ import { getMarcomAnalyticsStatus, getMarcomConnectionHealth, marcomAnalyticsUrl
 
 export const metadata = { title: 'Connections · MarCom OS' };
 
-export default async function ConnectionsPage({ searchParams }: { searchParams: Promise<{ connected?: string; error?: string }> }) {
+export default async function ConnectionsPage({ searchParams }: { searchParams: Promise<{ connected?: string; synced?: string; error?: string }> }) {
   const tenant = await requireDashboardTenant();
   if (isSyntheticReviewer(tenant.organizationId)) return <SyntheticReviewer tenant={tenant} />;
   const [connections, params, savedMcpConnections] = await Promise.all([
@@ -60,7 +60,13 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
   return (
     <main className="page">
       <div className="stack" style={{ marginBottom: '0.75rem' }}>
-        <SuccessToast message={params.connected ? `${providerLabel(params.connected)} connected.` : undefined} />
+        <SuccessToast
+          message={params.connected
+            ? (params.synced === '1'
+              ? `${providerLabel(params.connected)} connected and initial live data synced automatically.`
+              : `${providerLabel(params.connected)} connected.`)
+            : undefined}
+        />
         {params.error ? <div className="error-callout" role="alert" style={{ marginBottom: 0 }}>{params.error}</div> : null}
       </div>
       <ConnectionHub

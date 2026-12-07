@@ -72,7 +72,9 @@ export default async function MarcomCampaignsPage({
       : Promise.resolve(null),
     listStoredMcpConnections(tenant.organizationId).catch(() => []),
   ]);
-  const liveSnapshots = liveMcpConnections.filter(conn => conn.lastLiveReport && conn.lastLiveReport.rows.length > 0);
+  const liveSnapshots = liveMcpConnections.filter(
+    conn => conn.platform !== 'tiktok_social' && conn.lastLiveReport && conn.lastLiveReport.rows.length > 0,
+  );
 
   const currency = report?.currency ?? 'VND';
 
@@ -96,30 +98,100 @@ export default async function MarcomCampaignsPage({
           <div className="card-head">
             <div>
               <h2>Live Platform Data (Official MCP)</h2>
-              <p className="hint">Real data fetched directly from your authorized live MCP connection(s).</p>
+              <p className="hint">Real campaign performance synced directly from your authorized live MCP connection(s) — strictly separated from fixture data below.</p>
             </div>
             <span className="saas-pill live">● Verified live</span>
           </div>
           <div className="card-body stack">
             {liveSnapshots.map(conn => {
               const snap = conn.lastLiveReport!;
-              const cols = [...new Set(snap.rows.flatMap(r => Object.keys(r)))].slice(0, 10);
+              const totals = snap.totals;
+              const liveCurrency = totals?.currency ?? 'VND';
+              const hasStructured = snap.rows.length > 0 && ('campaign_name' in snap.rows[0]! || 'spend' in snap.rows[0]!);
               return (
-                <div key={conn.id} className="stack">
-                  <p className="hint" style={{ margin: 0 }}>
-                    <strong>{conn.label}</strong> · Account <code>{snap.advertiserId}</code> · {snap.from} → {snap.to} · Fetched {snap.fetchedAt.replace('T', ' ').slice(0, 19)} UTC
-                  </p>
+                <div key={conn.id} className="stack" style={{ gap: '0.85rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                      <span className="saas-platform-badge-sm" aria-hidden="true">
+                        <ProviderLogo name={conn.platform} />
+                      </span>
+                      <div>
+                        <strong>{conn.label}</strong>
+                        <p className="hint" style={{ margin: 0 }}>
+                          {snap.advertiserLabel ?? snap.advertiserId} · {snap.from} → {snap.to} · Synced {snap.fetchedAt.replace('T', ' ').slice(0, 16)} UTC
+                        </p>
+                      </div>
+                    </div>
+                    <Link className="button secondary small" href="/dashboard/connections">Manage sync</Link>
+                  </div>
+
+                  {totals ? (
+                    <div className="metrics" aria-label="Live MCP KPIs">
+                      <div className="metric"><div className="metric-label">Live Spend</div><div className="metric-value">{formatMoney(totals.spend, liveCurrency)}</div></div>
+                      <div className="metric"><div className="metric-label">Impressions</div><div className="metric-value">{formatNumber(totals.impressions)}</div></div>
+                      <div className="metric"><div className="metric-label">Clicks</div><div className="metric-value">{formatNumber(totals.clicks)}</div></div>
+                      <div className="metric"><div className="metric-label">CTR</div><div className="metric-value">{formatPercent(totals.ctr)}</div></div>
+                      <div className="metric"><div className="metric-label">CPC</div><div className="metric-value">{formatMoney(totals.cpc, liveCurrency)}</div></div>
+                      <div className="metric"><div className="metric-label">CPM</div><div className="metric-value">{formatMoney(totals.cpm, liveCurrency)}</div></div>
+                      <div className="metric"><div className="metric-label">Conversions</div><div className="metric-value">{formatNumber(totals.conversions)}</div></div>
+                      <div className="metric"><div className="metric-label">Avg CPA</div><div className="metric-value">{formatMoney(totals.cpa, liveCurrency)}</div></div>
+                    </div>
+                  ) : null}
+
+                  {snap.accountSummaries && snap.accountSummaries.length > 0 ? (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                      {snap.accountSummaries.filter(a => (a.spend ?? 0) > 0 || (a.impressions ?? 0) > 0).map(acc => (
+                        <span key={acc.id} className="saas-pill">
+                          <strong>{acc.name}</strong>: {formatMoney(acc.spend, acc.currency ?? liveCurrency)} ({formatNumber(acc.conversions)} conv.)
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+
                   <div style={{ overflowX: 'auto' }}>
-                    <table className="table">
-                      <thead>
-                        <tr>{cols.map(c => <th key={c}>{c}</th>)}</tr>
-                      </thead>
-                      <tbody>
-                        {snap.rows.slice(0, 20).map((row, i) => (
-                          <tr key={i}>{cols.map(c => <td key={c}>{row[c] == null ? '—' : String(row[c])}</td>)}</tr>
-                        ))}
-                      </tbody>
-                    </table>
+                    {hasStructured ? (
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th>Account</th>
+                            <th>Campaign Name</th>
+                            <th>Spend</th>
+                            <th>Impressions</th>
+                            <th>Clicks</th>
+                            <th>CTR</th>
+                            <th>CPC</th>
+                            <th>Conversions</th>
+                            <th>CPA</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {snap.rows.slice(0, 40).map((row, i) => (
+                            <tr key={`${String(row.campaign_id ?? i)}:${i}`}>
+                              <td>{String(row.account_name ?? row.advertiser_id ?? '—')}</td>
+                              <td><strong>{String(row.campaign_name ?? row.campaign_id ?? 'Unnamed')}</strong></td>
+                              <td>{formatMoney(row.spend as number | string | null, String(row.currency ?? liveCurrency))}</td>
+                              <td>{formatNumber(row.impressions as number | string | null)}</td>
+                              <td>{formatNumber(row.clicks as number | string | null)}</td>
+                              <td>{formatPercent(typeof row.ctr === 'number' ? row.ctr : Number(row.ctr))}</td>
+                              <td>{formatMoney(row.cpc as number | string | null, String(row.currency ?? liveCurrency))}</td>
+                              <td>{formatNumber((row.conversion ?? row.conversions) as number | string | null)}</td>
+                              <td>{formatMoney(row.cost_per_conversion as number | string | null, String(row.currency ?? liveCurrency))}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <table className="table">
+                        <thead>
+                          <tr>{[...new Set(snap.rows.flatMap(r => Object.keys(r)))].slice(0, 10).map(c => <th key={c}>{c}</th>)}</tr>
+                        </thead>
+                        <tbody>
+                          {snap.rows.slice(0, 20).map((row, i) => (
+                            <tr key={i}>{[...new Set(snap.rows.flatMap(r => Object.keys(r)))].slice(0, 10).map(c => <td key={c}>{row[c] == null ? '—' : String(row[c])}</td>)}</tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
                   </div>
                 </div>
               );

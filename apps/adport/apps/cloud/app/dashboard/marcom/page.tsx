@@ -1,7 +1,9 @@
 import { headers } from 'next/headers';
 import { DashboardLink as Link } from '@/components/dashboard-navigation';
+import { ProviderLogo } from '@/components/logos';
 import { PageHeader } from '@/components/ui';
 import { requireDashboardTenant } from '@/lib/cloud/dashboard';
+import { listStoredMcpConnections } from '@/lib/cloud/mcp-connection-store';
 import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
 
 export const metadata = { title: 'MarCom Analytics' };
@@ -18,11 +20,17 @@ export default async function MarcomAnalyticsPage({ searchParams }: { searchPara
   const to = typeof params.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(params.to) ? params.to : from;
   const compare = params.compare === '1';
   const mappedTenantId = marcomTenantIdForOrganization(tenant.organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
-  const report = status.state === 'ready' ? await getMarcomAnalyticsReport(origin, process.env.MARCOM_REPORTING_TOKEN,
-    mappedTenantId, from, to, compare) : null;
+  const [report, liveMcpConnections] = await Promise.all([
+    status.state === 'ready'
+      ? getMarcomAnalyticsReport(origin, process.env.MARCOM_REPORTING_TOKEN, mappedTenantId, from, to, compare)
+      : Promise.resolve(null),
+    listStoredMcpConnections(tenant.organizationId).catch(() => []),
+  ]);
+  const liveSnapshots = liveMcpConnections.filter(conn => conn.lastLiveReport && conn.lastLiveReport.totals);
   const audit = params.audit === '1' && status.state === 'ready' ? await getMarcomAudit(origin, process.env.MARCOM_REPORTING_TOKEN,
     mappedTenantId, process.env.MARCOM_AUDIT_CONNECTION_ID, process.env.MARCOM_AUDIT_ACCOUNT_ID, from) : null;
-  const money = (value: number | null | undefined) => value == null ? 'Unknown' : new Intl.NumberFormat('vi-VN', { style: 'currency', currency: report?.currency ?? 'VND', maximumFractionDigits: 0 }).format(value);
+  const money = (value: number | null | undefined, currency = report?.currency ?? 'VND') => value == null ? 'Unknown' : new Intl.NumberFormat('vi-VN', { style: 'currency', currency, maximumFractionDigits: 0 }).format(value);
+  const num = (value: number | null | undefined) => value == null ? 'Unknown' : new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(value);
   const metric = (key: string) => report?.period.current[key] ?? null;
   return <main className="page">
     <PageHeader title="MarCom Analytics" description="Marketing and revenue reporting for this workspace." showDescription />
@@ -33,6 +41,41 @@ export default async function MarcomAnalyticsPage({ searchParams }: { searchPara
       <Link className="button secondary small" href="/dashboard/marcom/attribution">Attribution</Link>
       <Link className="button secondary small" href="/dashboard/connections">Connections &amp; Sync</Link>
     </div>
+    {liveSnapshots.length > 0 ? (
+      <section className="card" aria-label="Live connected platforms overview" style={{ marginBottom: '1rem' }}>
+        <div className="card-head">
+          <div>
+            <h2>Live Connected Platforms (Official MCP)</h2>
+            <p className="hint">Auto-synced live metrics from your connected ad platforms, separate from Data Engine fixture reporting.</p>
+          </div>
+          <span className="saas-pill live">● Verified live</span>
+        </div>
+        <div className="card-body stack">
+          {liveSnapshots.map(conn => {
+            const snap = conn.lastLiveReport!;
+            const totals = snap.totals!;
+            return (
+              <div key={conn.id} className="stack" style={{ gap: '0.75rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                    <span className="saas-platform-badge-sm" aria-hidden="true"><ProviderLogo name={conn.platform} /></span>
+                    <strong>{conn.label}</strong>
+                    <span className="hint">{snap.advertiserLabel ?? snap.advertiserId} · {snap.from} → {snap.to}</span>
+                  </div>
+                  <Link className="button secondary small" href="/dashboard/marcom/campaigns">View campaigns →</Link>
+                </div>
+                <div className="metrics">
+                  <div className="metric"><div className="metric-label">Live Spend</div><div className="metric-value">{money(totals.spend, totals.currency)}</div></div>
+                  <div className="metric"><div className="metric-label">Impressions</div><div className="metric-value">{num(totals.impressions)}</div></div>
+                  <div className="metric"><div className="metric-label">Clicks</div><div className="metric-value">{num(totals.clicks)}</div></div>
+                  <div className="metric"><div className="metric-label">Platform Conversions</div><div className="metric-value">{num(totals.conversions)}</div></div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    ) : null}
     <section className="card" aria-label="MarCom reporting">
       <div className="card-head"><h2>Business Overview</h2><span className="card-note">{report?.provenance ?? 'No report loaded'}</span></div>
       <div className="card-body stack">

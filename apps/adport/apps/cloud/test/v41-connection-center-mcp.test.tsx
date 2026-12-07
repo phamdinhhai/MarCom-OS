@@ -24,6 +24,11 @@ import { ConnectionWizard } from '@/app/dashboard/connections/connection-wizard'
 import { DELETE as deleteMcp, GET as listMcp, POST as createMcp } from '@/app/api/marcom/mcp/connections/route';
 import { POST as testMcp } from '@/app/api/marcom/mcp/connections/[id]/test/route';
 import { POST as startMcpOAuth } from '@/app/api/marcom/mcp/oauth/start/route';
+import {
+  extractProviderApiError,
+  invokeReadOnlyToolWithRetry,
+  resolveReportWindow,
+} from '@/lib/cloud/mcp-live-runner';
 
 const ORG_ID = '11111111-1111-4111-8111-111111111111';
 const USER_ID = '22222222-2222-4222-8222-222222222222';
@@ -171,5 +176,65 @@ describe('V4.1 Connection Methods & Authentication Profiles', () => {
     }));
     expect(badMetaResp.status).toBe(400);
     expect(await badMetaResp.text()).toContain('numeric digits only');
+  });
+
+  it('detects TikTok JSON API errors with isError:false, retries QPS 40100 automatically, and validates 365-day date cap', async () => {
+    const qpsErr = extractProviderApiError({
+      code: 40100,
+      message: 'App 7654365494146318337 reaches the QPS limit 50, current QPS is 51.',
+      data: {},
+    });
+    expect(qpsErr?.retryable).toBe(true);
+    expect(qpsErr?.code).toBe(40100);
+
+    const dateErr = extractProviderApiError({
+      code: 40002,
+      message: 'Invalid start_date/end_date range.',
+    });
+    expect(dateErr?.retryable).toBe(false);
+
+    let attempts = 0;
+    const recovered = await invokeReadOnlyToolWithRetry(
+      async () => {
+        attempts += 1;
+        if (attempts < 3) {
+          return {
+            isError: false,
+            content: [{ type: 'text', text: JSON.stringify({ code: 40100, message: 'QPS limit 50 reached', data: {} }) }],
+          };
+        }
+        return {
+          isError: false,
+          content: [{ type: 'text', text: JSON.stringify({ code: 0, data: { list: [{ dimensions: { campaign_id: 'c1' }, metrics: { spend: '150000' } }] } }) }],
+        };
+      },
+      'report_integrated_get',
+      {},
+      { maxAttempts: 4, baseDelayMs: 5 },
+    );
+    expect(attempts).toBe(3);
+    expect((recovered as { code: number }).code).toBe(0);
+
+    await expect(
+      invokeReadOnlyToolWithRetry(
+        async () => ({
+          isError: false,
+          content: [{ type: 'text', text: JSON.stringify({ code: 40002, message: 'Invalid date range' }) }],
+        }),
+        'report_integrated_get',
+        {},
+        { maxAttempts: 3, baseDelayMs: 5 },
+      ),
+    ).rejects.toThrow('Invalid date range');
+
+    expect(() => resolveReportWindow({
+      preset: 'custom',
+      from: '2020-01-01',
+      to: '2026-12-07',
+      platform: 'tiktok_ads',
+    })).toThrow(/365 days/);
+
+    const lifetime = resolveReportWindow({ preset: 'lifetime', platform: 'tiktok_ads' });
+    expect(lifetime.queryLifetime).toBe(true);
   });
 });
