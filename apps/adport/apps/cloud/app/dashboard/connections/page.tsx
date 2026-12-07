@@ -9,9 +9,11 @@ import { connectionView, platformOptions } from './connection-view';
 import { isSyntheticReviewer } from '@/lib/cloud/synthetic-reviewer';
 import { SyntheticReviewer } from '@/components/synthetic-reviewer';
 import { CommerceProviderCatalog } from './commerce-provider-catalog';
+import { ConnectionWizard } from './connection-wizard';
 import { MarcomAdsOperations } from './marcom-ads-operations';
 import { McpProviderCatalog } from './mcp-provider-catalog';
 import { ZaloChannelCatalog } from './zalo-channel-catalog';
+import { listStoredMcpConnections } from '@/lib/cloud/mcp-connection-store';
 import {
   listApprovedMcpEndpointsForOrganization,
   listOfficialMcpProviderMethods,
@@ -54,23 +56,34 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
     mcpEndpoints = [];
   }
   const officialMcpMethods = listOfficialMcpProviderMethods();
+  const savedMcpConnections = await listStoredMcpConnections(tenant.organizationId).catch(() => []);
+  const adOauthProviders = platformOptions(tenant.organizationId, 'advertising');
+  const oauthMap = Object.fromEntries(adOauthProviders.map(item => [item.id, item.available]));
   const canOperate = ['owner', 'admin', 'member'].includes(tenant.role);
   return (
     <main className="page">
       <PageHeader
-        title="Ad platforms"
-        description="Connect your advertising platforms, then manage ad-account access."
+        title="Connection Center"
+        description="Connect Meta Ads, TikTok Ads, TikTok Social, Official & Community MCP servers, Commerce, and Zalo."
+        showDescription
       />
       <div className="stack" style={{ marginBottom: '0.9rem' }}>
         <SuccessToast message={params.connected ? `${providerLabel(params.connected)} connected.` : undefined} />
         {params.error ? <div className="error-callout" role="alert" style={{ marginBottom: 0 }}>{params.error}</div> : null}
       </div>
+      <ConnectionWizard
+        organizationId={tenant.organizationId}
+        canManage={canAdminister(tenant)}
+        canOperate={canOperate}
+        oauthAvailability={oauthMap}
+        initialMcpConnections={savedMcpConnections}
+      />
       <ProviderConnections
         organizationId={tenant.organizationId}
         projectName={tenant.organizationName}
         canManage={canAdminister(tenant)}
         connections={connections.filter(connection => usesAdAccountSlot(connection.provider)).map(connectionView)}
-        oauthProviders={platformOptions(tenant.organizationId, 'advertising')}
+        oauthProviders={adOauthProviders}
       />
       <MarcomAdsOperations
         organizationId={tenant.organizationId}

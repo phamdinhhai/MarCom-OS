@@ -1,4 +1,4 @@
-﻿# Resume checkpoint — update each session
+# Resume checkpoint — update each session
 
 Checkpoint: 2026-12-07, following V4.0 internal single-user product delivery (unified runtime, Meta/TikTok operations & Sync Now, Campaign Explorer, Social Analytics, simplified navigation).
 

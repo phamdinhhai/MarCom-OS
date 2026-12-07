@@ -21,6 +21,58 @@ export type McpReadWorkflow = {
   result: CallToolResult;
 };
 
+export type McpProbeResult = {
+  server: { name: string; version: string } | null;
+  tools: Array<{ name: string; description: string | null; readOnly: boolean }>;
+  discoveryTool: string | null;
+  discoveryResult: CallToolResult | null;
+};
+
+export async function probeMcpServer({
+  transport,
+  allowedTools,
+  discoveryTool,
+  discoveryArgs = {},
+}: {
+  transport: Transport;
+  allowedTools?: ReadonlySet<string>;
+  discoveryTool?: string | null;
+  discoveryArgs?: Record<string, unknown>;
+}): Promise<McpProbeResult> {
+  const client = new Client({ name: 'marcom-os', version: '1.0.0' });
+  try {
+    await client.connect(transport);
+    const catalog = await client.listTools();
+    const tools = catalog.tools.map((item: Tool) => ({
+      name: item.name,
+      description: item.description ?? null,
+      readOnly: item.annotations?.readOnlyHint !== false,
+    }));
+    const server = client.getServerVersion();
+    let executedTool: string | null = null;
+    let discoveryResult: CallToolResult | null = null;
+    if (discoveryTool) {
+      const candidate = catalog.tools.find((item: Tool) => item.name === discoveryTool);
+      const permitted = !allowedTools || allowedTools.has(discoveryTool);
+      if (candidate && permitted && candidate.annotations?.readOnlyHint !== false) {
+        const call = await client.callTool({ name: discoveryTool, arguments: discoveryArgs });
+        if (!call.isError) {
+          executedTool = discoveryTool;
+          discoveryResult = call;
+        }
+      }
+    }
+    return {
+      server: server ? { name: server.name, version: server.version } : null,
+      tools,
+      discoveryTool: executedTool,
+      discoveryResult,
+    };
+  } finally {
+    await client.close().catch(() => undefined);
+  }
+}
+
 export async function callMcpReadTool({
   transport,
   tool,

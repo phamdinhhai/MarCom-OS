@@ -1,4 +1,5 @@
 .vercel
 .pdf-renderer/
+.marcom-vault/
 .env*
 !.env.example
