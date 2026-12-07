@@ -5,6 +5,22 @@ import path from 'node:path';
 import { decryptSecret, digestState, encryptSecret } from '@/lib/crypto';
 import type { AuthProfileType, IntegrationType, PlatformFamilyId, RuntimeType } from './connection-catalog';
 
+export interface StoredMcpAccount {
+  id: string;
+  name: string;
+  currency?: string | null;
+  status?: string | null;
+}
+
+export interface StoredMcpLiveSnapshot {
+  fetchedAt: string;
+  advertiserId: string;
+  from: string;
+  to: string;
+  tool: string;
+  rows: Array<Record<string, unknown>>;
+}
+
 export interface StoredMcpConnectionSummary {
   id: string;
   organizationId: string;
@@ -27,6 +43,9 @@ export interface StoredMcpConnectionSummary {
   serverInfo: { name: string; version: string } | null;
   discoveredTools: string[];
   discoveredAccountCount: number | null;
+  discoveredAccounts?: StoredMcpAccount[];
+  selectedAccountIds?: string[];
+  lastLiveReport?: StoredMcpLiveSnapshot | null;
   hasSecret: boolean;
 }
 
@@ -159,7 +178,16 @@ export async function updateStoredMcpConnectionStatus(
   connectionId: string,
   patch: Partial<Pick<
     StoredMcpConnectionSummary,
-    'status' | 'lastVerifiedAt' | 'lastError' | 'serverInfo' | 'discoveredTools' | 'discoveredAccountCount' | 'expiresAt'
+    | 'status'
+    | 'lastVerifiedAt'
+    | 'lastError'
+    | 'serverInfo'
+    | 'discoveredTools'
+    | 'discoveredAccountCount'
+    | 'discoveredAccounts'
+    | 'selectedAccountIds'
+    | 'lastLiveReport'
+    | 'expiresAt'
   >>,
 ): Promise<StoredMcpConnectionSummary | null> {
   const vault = await readVault();
@@ -174,6 +202,33 @@ export async function updateStoredMcpConnectionStatus(
   vault.connections[index] = { ...vault.connections[index]!, summary: updated };
   await writeVault(vault);
   return updated;
+}
+
+export async function updateStoredMcpSecret(
+  organizationId: string,
+  connectionId: string,
+  secretPatch: Partial<StoredMcpSecretPayload>,
+  expiresAt?: string | null,
+): Promise<void> {
+  const vault = await readVault();
+  const index = vault.connections.findIndex(
+    item => item.summary.organizationId === organizationId && item.summary.id === connectionId,
+  );
+  if (index < 0) return;
+  const current = vault.connections[index]!;
+  const existingSecret = current.secretCiphertext
+    ? decryptSecret<StoredMcpSecretPayload>(current.secretCiphertext, connectionAad(organizationId, connectionId))
+    : {};
+  const merged: StoredMcpSecretPayload = { ...existingSecret, ...secretPatch };
+  vault.connections[index] = {
+    summary: {
+      ...current.summary,
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+      hasSecret: Boolean(merged.accessToken || merged.refreshToken || merged.clientSecret),
+    },
+    secretCiphertext: encryptSecret(merged, connectionAad(organizationId, connectionId)),
+  };
+  await writeVault(vault);
 }
 
 export async function deleteStoredMcpConnection(organizationId: string, connectionId: string): Promise<boolean> {

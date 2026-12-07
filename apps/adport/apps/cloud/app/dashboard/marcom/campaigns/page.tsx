@@ -2,6 +2,7 @@ import { headers } from 'next/headers';
 import { DashboardLink as Link } from '@/components/dashboard-navigation';
 import { PageHeader } from '@/components/ui';
 import { requireDashboardTenant } from '@/lib/cloud/dashboard';
+import { listStoredMcpConnections } from '@/lib/cloud/mcp-connection-store';
 import {
   getMarcomAdvertisingReport,
   getMarcomAnalyticsStatus,
@@ -57,16 +58,20 @@ export default async function MarcomCampaignsPage({
   const search = typeof params.search === 'string' ? params.search.trim() : '';
 
   const mappedTenantId = marcomTenantIdForOrganization(tenant.organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
-  const report = status.state === 'ready'
-    ? await getMarcomAdvertisingReport(
-        origin,
-        process.env.MARCOM_REPORTING_TOKEN,
-        mappedTenantId,
-        from,
-        to,
-        { platform, account, search },
-      )
-    : null;
+  const [report, liveMcpConnections] = await Promise.all([
+    status.state === 'ready'
+      ? getMarcomAdvertisingReport(
+          origin,
+          process.env.MARCOM_REPORTING_TOKEN,
+          mappedTenantId,
+          from,
+          to,
+          { platform, account, search },
+        )
+      : Promise.resolve(null),
+    listStoredMcpConnections(tenant.organizationId).catch(() => []),
+  ]);
+  const liveSnapshots = liveMcpConnections.filter(conn => conn.lastLiveReport && conn.lastLiveReport.rows.length > 0);
 
   const currency = report?.currency ?? 'VND';
 
@@ -79,11 +84,48 @@ export default async function MarcomCampaignsPage({
       />
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
         <Link className="button secondary small" href={`/dashboard/marcom?from=${from}&to=${to}`}>Overview</Link>
-        <Link className="button secondary small" href="/dashboard/connections">Connections &amp; Sync</Link>
+        <Link className="button secondary small" href="/dashboard/connections">Connections &amp; Live Sync</Link>
         <Link className="button secondary small" href="/dashboard/marcom/social">Social Analytics</Link>
         <Link className="button secondary small" href={`/dashboard/marcom/commerce?from=${from}&to=${to}`}>Commerce</Link>
         <Link className="button secondary small" href="/dashboard/marcom/attribution">Attribution</Link>
       </div>
+
+      {liveSnapshots.length > 0 ? (
+        <section className="card" aria-label="Live MCP campaign snapshots" style={{ marginBottom: '1.25rem' }}>
+          <div className="card-head">
+            <div>
+              <h2>Live Platform Data (Official MCP)</h2>
+              <p className="hint">Real data fetched directly from your authorized live MCP connection(s).</p>
+            </div>
+            <span className="saas-pill live">● Verified live</span>
+          </div>
+          <div className="card-body stack">
+            {liveSnapshots.map(conn => {
+              const snap = conn.lastLiveReport!;
+              const cols = [...new Set(snap.rows.flatMap(r => Object.keys(r)))].slice(0, 10);
+              return (
+                <div key={conn.id} className="stack">
+                  <p className="hint" style={{ margin: 0 }}>
+                    <strong>{conn.label}</strong> · Account <code>{snap.advertiserId}</code> · {snap.from} → {snap.to} · Fetched {snap.fetchedAt.replace('T', ' ').slice(0, 19)} UTC
+                  </p>
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className="table">
+                      <thead>
+                        <tr>{cols.map(c => <th key={c}>{c}</th>)}</tr>
+                      </thead>
+                      <tbody>
+                        {snap.rows.slice(0, 20).map((row, i) => (
+                          <tr key={i}>{cols.map(c => <td key={c}>{row[c] == null ? '—' : String(row[c])}</td>)}</tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
 
       <section className="card" aria-label="Advertising filters and overview">
         <div className="card-head">
