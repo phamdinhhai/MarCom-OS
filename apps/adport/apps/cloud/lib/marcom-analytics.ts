@@ -56,15 +56,31 @@ export type MarcomConnectionActionResult = {
   rows?: Array<Record<string, unknown>>;
 };
 
+export const MARCOM_REPORT_TIMEOUT_MS = 5000;
+
+async function fetchMarcomJson<T>(url: string, token: string, timeoutMs = MARCOM_REPORT_TIMEOUT_MS): Promise<T | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      cache: 'no-store',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    return await response.json() as T;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function getMarcomConnectionHealth(origin: string | null, token: string | undefined,
-  tenantId: string | null | undefined): Promise<MarcomConnectionHealth | null> {
+  tenantId: string | null | undefined, timeoutMs = MARCOM_REPORT_TIMEOUT_MS): Promise<MarcomConnectionHealth | null> {
   if (!origin || !token || !tenantId) return null;
   const query = new URLSearchParams({ tenant: tenantId });
-  const response = await fetch(`${origin}/reporting/connections?${query}`, {
-    cache: 'no-store', headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) return null;
-  return await response.json() as MarcomConnectionHealth;
+  return await fetchMarcomJson<MarcomConnectionHealth>(`${origin}/reporting/connections?${query}`, token, timeoutMs);
 }
 
 export async function runMarcomDirectReadAction(origin: string | null, userToken: string | undefined,
@@ -172,14 +188,10 @@ export type MarcomAnalyticsReport = {
 };
 
 export async function getMarcomAnalyticsReport(origin: string | null, token: string | undefined,
-  tenantId: string | null | undefined, from: string, to: string, compare: boolean): Promise<MarcomAnalyticsReport | null> {
+  tenantId: string | null | undefined, from: string, to: string, compare: boolean, timeoutMs = MARCOM_REPORT_TIMEOUT_MS): Promise<MarcomAnalyticsReport | null> {
   if (!origin || !token || !tenantId) return null;
   const query = new URLSearchParams({ tenant: tenantId, from, to, ...(compare ? { compare: '1' } : {}) });
-  const response = await fetch(`${origin}/reporting/summary?${query}`, {
-    cache: 'no-store', headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) return null;
-  return await response.json() as MarcomAnalyticsReport;
+  return await fetchMarcomJson<MarcomAnalyticsReport>(`${origin}/reporting/summary?${query}`, token, timeoutMs);
 }
 
 export type MarcomCommerceReport = {
@@ -195,14 +207,10 @@ export type MarcomCommerceReport = {
 };
 
 export async function getMarcomCommerceReport(origin: string | null, token: string | undefined,
-  tenantId: string | null | undefined, from: string, to: string): Promise<MarcomCommerceReport | null> {
+  tenantId: string | null | undefined, from: string, to: string, timeoutMs = MARCOM_REPORT_TIMEOUT_MS): Promise<MarcomCommerceReport | null> {
   if (!origin || !token || !tenantId) return null;
   const query = new URLSearchParams({ tenant: tenantId, from, to });
-  const response = await fetch(`${origin}/reporting/commerce?${query}`, {
-    cache: 'no-store', headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) return null;
-  return await response.json() as MarcomCommerceReport;
+  return await fetchMarcomJson<MarcomCommerceReport>(`${origin}/reporting/commerce?${query}`, token, timeoutMs);
 }
 
 export type MarcomAttributionReport = {
@@ -213,14 +221,10 @@ export type MarcomAttributionReport = {
 };
 
 export async function getMarcomAttributionReport(origin: string | null, token: string | undefined,
-  tenantId: string | null | undefined): Promise<MarcomAttributionReport | null> {
+  tenantId: string | null | undefined, timeoutMs = MARCOM_REPORT_TIMEOUT_MS): Promise<MarcomAttributionReport | null> {
   if (!origin || !token || !tenantId) return null;
   const query = new URLSearchParams({ tenant: tenantId });
-  const response = await fetch(`${origin}/reporting/attribution?${query}`, {
-    cache: 'no-store', headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) return null;
-  return await response.json() as MarcomAttributionReport;
+  return await fetchMarcomJson<MarcomAttributionReport>(`${origin}/reporting/attribution?${query}`, token, timeoutMs);
 }
 
 export type MarcomAuditResult = {
@@ -234,12 +238,8 @@ export type MarcomAuditResult = {
 };
 
 export async function getMarcomAudit(origin: string | null, token: string | undefined, tenantId: string | null | undefined,
-  connectionId: string | undefined, accountId: string | undefined, day: string): Promise<MarcomAuditResult | null> {
+  connectionId: string | undefined, accountId: string | undefined, day: string, timeoutMs = MARCOM_REPORT_TIMEOUT_MS): Promise<MarcomAuditResult | null> {
   if (!origin || !token || !tenantId || !connectionId || !accountId) return null;
   const query = new URLSearchParams({ tenant: tenantId, connection: connectionId, account: accountId, day });
-  const response = await fetch(`${origin}/reporting/audit?${query}`, {
-    cache: 'no-store', headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) return null;
-  return await response.json() as MarcomAuditResult;
+  return await fetchMarcomJson<MarcomAuditResult>(`${origin}/reporting/audit?${query}`, token, timeoutMs);
 }

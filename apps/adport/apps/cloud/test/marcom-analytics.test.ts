@@ -207,4 +207,26 @@ describe('MarCom Analytics navigation', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('aborts reporting fetches cleanly when the bounded timeout expires', async () => {
+    const originalFetch = globalThis.fetch;
+    const aborted: boolean[] = [];
+    globalThis.fetch = ((_input, init) => new Promise((_resolve, reject) => {
+      const signal = init?.signal;
+      expect(signal).toBeInstanceOf(AbortSignal);
+      signal?.addEventListener('abort', () => {
+        aborted.push(true);
+        reject(new DOMException('Timed out', 'AbortError'));
+      });
+    })) as typeof fetch;
+    try {
+      expect(await getMarcomAnalyticsReport('http://127.0.0.1:4173', 'server-token', 'tenant-a', '2026-12-01', '2026-12-01', false, 20)).toBeNull();
+      expect(await getMarcomCommerceReport('http://127.0.0.1:4173', 'server-token', 'tenant-a', '2026-12-01', '2026-12-01', 20)).toBeNull();
+      expect(await getMarcomAttributionReport('http://127.0.0.1:4173', 'server-token', 'tenant-a', 20)).toBeNull();
+      expect(await getMarcomAudit('http://127.0.0.1:4173', 'server-token', 'tenant-a', 'connection-a', '123', '2026-12-01', 20)).toBeNull();
+      expect(aborted).toHaveLength(4);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

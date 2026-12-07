@@ -37,6 +37,7 @@ export default async function MarcomAnalyticsPage({ searchParams }: { searchPara
           <label><input type="checkbox" name="compare" value="1" defaultChecked={compare} /> Previous period</label>
           <button className="button small" type="submit">Apply</button>
         </form>
+        {status.state !== 'ready' ? <div className="error-callout" role="alert">{status.detail}</div> : null}
         {status.state === 'ready' && !report ? <div className="error-callout" role="alert">Reporting data is unavailable for this server-side workspace mapping.</div> : null}
         {report ? <>
           <div className="metrics" aria-label="Business metrics">
@@ -47,12 +48,13 @@ export default async function MarcomAnalyticsPage({ searchParams }: { searchPara
           </div>
           <p className="hint">{report.period.from} → {report.period.to} · {report.currency} · {report.timezone} · {report.completeness.complete ? 'Complete period' : 'Partial or unknown inputs'}</p>
           <div className="dashboard-grid">
-            <section className="card"><div className="card-head"><h3>Revenue and spend trend</h3></div><div className="card-body"><div className="stack">{report.trends.map(point => <div key={point.date} className="connection-top"><span>{point.date}</span><span>{money(point.revenue)} · {money(point.spend)}</span></div>)}</div></div></section>
-            <section className="card"><div className="card-head"><h3>Advertising spend</h3></div><div className="card-body"><div className="stack">{report.spend_breakdown.map(item => <div key={item.channel} className="connection-top"><span>{item.channel}</span><strong>{money(item.value)}</strong></div>)}</div></div></section>
-            <section className="card"><div className="card-head"><h3>Revenue by sales channel</h3></div><div className="card-body"><div className="stack">{report.revenue_breakdown.map(item => <div key={item.channel} className="connection-top"><span>{item.channel}</span><strong>{money(item.value)}</strong></div>)}</div></div></section>
+            <section className="card"><div className="card-head"><h3>Revenue and spend trend</h3></div><div className="card-body">{report.trends.length ? <div className="stack">{report.trends.map(point => <div key={point.date} className="connection-top"><span>{point.date}</span><span>{money(point.revenue)} · {money(point.spend)}</span></div>)}</div> : <p className="empty">No daily trend rows for this period.</p>}</div></section>
+            <section className="card"><div className="card-head"><h3>Advertising spend</h3></div><div className="card-body">{report.spend_breakdown.length ? <div className="stack">{report.spend_breakdown.map(item => <div key={item.channel} className="connection-top"><span>{item.channel}</span><strong>{money(item.value)}</strong></div>)}</div> : <p className="empty">No advertising spend recorded for this period.</p>}</div></section>
+            <section className="card"><div className="card-head"><h3>Revenue by sales channel</h3></div><div className="card-body">{report.revenue_breakdown.length ? <div className="stack">{report.revenue_breakdown.map(item => <div key={item.channel} className="connection-top"><span>{item.channel}</span><strong>{money(item.value)}</strong></div>)}</div> : <p className="empty">No sales channel revenue recorded for this period.</p>}</div></section>
           </div>
           {compare && report.period.previous ? <section className="card"><div className="card-head"><h3>Previous period</h3></div><div className="card-body"><p>{report.period.previous_from} → {report.period.previous_to}</p><p>Revenue {money(report.period.previous.net_revenue)} · MER {report.period.previous.mer == null ? 'Unknown' : `${report.period.previous.mer.toFixed(2)}×`} · Contribution {money(report.period.previous.contribution_profit)}</p></div></section> : null}
           <section className="card"><div className="card-head"><h3>Marketing Audit</h3><span className="card-note">Read-only Claude Ads diagnostics</span></div><div className="card-body stack">
+            {params.audit === '1' && !audit ? <div className="error-callout" role="alert">Marketing audit data is unavailable for the configured account or date.</div> : null}
             {!audit ? <Link className="button secondary small" href={`?from=${from}&to=${to}&${compare ? 'compare=1&' : ''}audit=1`}>Run audit</Link> : <>
               <p>{audit.provenance} · Coverage {Math.round(audit.coverage * 100)}% · {audit.status.replace('_', ' ')}</p>
               <p>Health score: {audit.health_score == null ? 'Insufficient data' : audit.health_score}</p>
@@ -74,7 +76,7 @@ export default async function MarcomAnalyticsPage({ searchParams }: { searchPara
           <dt>Credentials</dt><dd>Never sent through this bridge</dd>
           <dt>Data contract</dt><dd>Reporting v1, provenance-aware</dd>
         </dl>
-        {status.origin ? <a className="button" href={status.origin} target="_blank" rel="noopener noreferrer">Open MarCom Analytics</a> : <Link className="button secondary" href="/dashboard/organization">Configure service</Link>}
+        {status.origin ? <a className="button" href={status.origin} target="_blank" rel="noopener noreferrer">Open MarCom Analytics</a> : <Link className="button secondary" href="/dashboard/connections">View connections</Link>}
       </div>
     </section>
   </main>;
