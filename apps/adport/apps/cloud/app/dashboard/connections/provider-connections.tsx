@@ -13,6 +13,7 @@ import { Provider, formatDate } from '@/components/ui';
 import { providerLabel, providerAccountsPath, providerResourceName, usesAdAccountSlot } from '@/lib/cloud/providers';
 import { acceptsProviderCredential, type CloudProvider } from '@/lib/cloud/types';
 import { CredentialConnectButton } from './credential-connect-button';
+import { DirectAdsConnectButton } from './direct-ads-connect-button';
 import { OAuthPopupLink } from '@/components/oauth-popup-link';
 import { useConfirm } from '@/components/use-confirm';
 import { InfoTooltip } from '@/components/info-tooltip';
@@ -147,11 +148,21 @@ export function ProviderConnections({ organizationId, projectName, canManage, co
         const reconnectLabel = connection?.status === 'connected' && connection.accountSelectionUnavailable ? 'Restart selection' : 'Reconnect';
         const returnQuery = '&return_to=' + encodeURIComponent(returnTo ?? (settings ? '/dashboard/connections' : providerAccountsPath(provider.id)));
         const authorizationHref = startHref + returnQuery;
+        const supportsDirectAdsToken = settings && (provider.id === 'meta' || provider.id === 'tiktok');
         const connect = canManage && provider.available ? acceptsProviderCredential(provider.id)
           ? <CredentialConnectButton organizationId={organizationId} provider={provider.id} connected={Boolean(connection)} returnTo={returnTo} />
           : connection
             ? <a className="button secondary" aria-label={reconnectLabel === 'Reconnect' ? `Reconnect ${platform}` : `Restart selection for ${platform}`} href={authorizationHref}>{reconnectLabel}</a>
-            : <OAuthPopupLink platform={platform} resourceProvider={provider.id} projectName={projectName} className="button secondary" label={`Connect ${platform}`} href={authorizationHref}>Connect</OAuthPopupLink> : null;
+            : <OAuthPopupLink platform={platform} resourceProvider={provider.id} projectName={projectName} className="button secondary" label={`Connect ${platform}`} href={authorizationHref}>Connect</OAuthPopupLink>
+          : canManage && supportsDirectAdsToken
+            ? <DirectAdsConnectButton
+                organizationId={organizationId}
+                provider={provider.id as 'meta' | 'tiktok'}
+                connected={Boolean(connection)}
+                oauthAvailable={false}
+                returnTo={returnTo}
+              />
+            : null;
         const mainAction = !canManage ? null : resumeHref
           ? <Link className="button" href={resumeHref}>Choose {resources}</Link>
           : healthy && settings ? <Link className="button secondary" href={providerAccountsPath(provider.id)}>View {resources}</Link> : connect;
@@ -163,7 +174,7 @@ export function ProviderConnections({ organizationId, projectName, canManage, co
           <li className="connection-row" data-connected={Boolean(connection)} id={'platform-' + provider.id} key={provider.id} aria-label={providerLabel(provider.id)}>
             <Provider name={provider.id} />
             <div className="connection-status">
-              <span className={`status ${healthy ? '' : connection?.status === 'error' ? 'critical' : connection ? 'warn' : 'neutral'}`}>{healthy ? 'Connected' : resumeHref ? 'Selection pending' : connection?.accountSelectionUnavailable && connection.status === 'connected' ? 'Selection expired or unavailable' : connection ? 'Reconnect needed' : !provider.available ? 'Configuration required' : 'Not connected'}</span>
+              <span className={`status ${healthy ? '' : connection?.status === 'error' ? 'critical' : connection ? 'warn' : 'neutral'}`}>{healthy ? 'Connected' : resumeHref ? 'Selection pending' : connection?.accountSelectionUnavailable && connection.status === 'connected' ? 'Selection expired or unavailable' : connection ? 'Reconnect needed' : !provider.available && !supportsDirectAdsToken ? 'Configuration required' : 'Not connected'}</span>
               {connection && settings ? <InfoTooltip label={'Connection details for ' + platform}>Last verified {formatDate(connection.lastVerifiedAt ?? connection.connectedAt)}.</InfoTooltip> : null}
             </div>
             <div className="connection-accounts">
@@ -196,7 +207,8 @@ export function ProviderConnections({ organizationId, projectName, canManage, co
               </>}
             </ActionPopover> : null}
             </div>
-            {!provider.available && !connection ? <Notice tone="info" className="connection-feedback">{configurationHint(provider.id)}</Notice> : null}
+            {!provider.available && !connection && !supportsDirectAdsToken ? <Notice tone="info" className="connection-feedback">{configurationHint(provider.id)}</Notice> : null}
+            {!provider.available && !connection && supportsDirectAdsToken ? <Notice tone="info" className="connection-feedback">Connect now with your {platform} Access Token, or configure server OAuth env vars ({provider.id === 'meta' ? 'META_APP_ID, META_APP_SECRET, META_LOGIN_CONFIG_ID' : 'TIKTOK_APP_ID, TIKTOK_APP_SECRET'}) for one-click OAuth.</Notice> : null}
             {connection?.status === 'error' && !chooser ? <Notice tone="error" className="connection-feedback">{connection.lastError ?? 'Verification failed. Reconnect to retry.'}</Notice> : null}
             {connection?.accountSelectionUnavailable && !provider.available ? <Notice tone="error" className="connection-feedback">This platform connection needs to be restarted, but new authorization is currently unavailable. Contact support.</Notice> : null}
           </li></Fragment>
