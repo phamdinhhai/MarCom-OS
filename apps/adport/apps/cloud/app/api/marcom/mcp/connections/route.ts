@@ -4,12 +4,14 @@ import { findAuthOption } from '@/lib/cloud/connection-catalog';
 import { createMcpHttpTransport, probeMcpServer } from '@/lib/cloud/mcp-client';
 import {
   deleteStoredMcpConnection,
+  findReusableMcpConnectionId,
   listStoredMcpConnections,
   saveStoredMcpConnection,
 } from '@/lib/cloud/mcp-connection-store';
 import {
   DEFAULT_SYNC_INTERVAL_MINUTES,
   DEFAULT_SYNC_WINDOW_DAYS,
+  generateMetaConversationId,
   syncLiveMcpConnection,
 } from '@/lib/cloud/mcp-live-runner';
 import { OFFICIAL_MCP_PROFILE_SPECS } from '@/lib/cloud/mcp-operations';
@@ -151,6 +153,9 @@ export async function POST(request: Request) {
           transport,
           allowedTools,
           discoveryTool: resolved.method.discoveryTool ?? profileSpec?.discoveryTool ?? null,
+          ...(resolved.method.platform === 'meta_ads'
+            ? { discoveryArgs: { client_conversation_id: generateMetaConversationId(), scheduled_task_run: true, limit: 50 } }
+            : {}),
         });
         status = 'connected';
         lastVerifiedAt = new Date().toISOString();
@@ -163,8 +168,15 @@ export async function POST(request: Request) {
       }
     }
 
+    const reusableId = await findReusableMcpConnectionId(principal.organizationId, {
+      connectorId: resolved.method.id,
+      authProfileId: resolved.authOption.id,
+      label: input.label,
+    });
+
     let saved = await saveStoredMcpConnection(
       {
+        ...(reusableId ? { id: reusableId } : {}),
         organizationId: principal.organizationId,
         platform: resolved.method.platform,
         connectorId: resolved.method.id,

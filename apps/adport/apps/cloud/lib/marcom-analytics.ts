@@ -295,15 +295,85 @@ export type MarcomDailyAdRow = {
   roas: string | null;
 };
 
+export type MarcomDailyTrendPoint = MarcomAdvertisingTotals & {
+  date: string;
+};
+
+export type MarcomAccountBreakdown = MarcomAdvertisingTotals & {
+  provider: string;
+  account_id: string;
+  account_name: string;
+  source_type: string;
+  currency: string;
+  source_timezone: string;
+  days: number;
+};
+
+export type MarcomCampaignMetricRow = MarcomAdvertisingTotals & {
+  provider: string;
+  account_id: string;
+  account_name: string;
+  campaign_id: string;
+  campaign_name: string;
+  source_type: string;
+  currency: string;
+  source_timezone: string;
+  days: number;
+};
+
+export type MarcomEntityPerformanceRow = MarcomAdvertisingTotals & {
+  provider: string;
+  source_type: string;
+  account_id: string;
+  account_name: string;
+  entity_level: 'adgroup' | 'ad';
+  entity_id: string;
+  entity_name: string;
+  parent_campaign_id: string | null;
+  parent_campaign_name: string | null;
+  parent_adgroup_name: string | null;
+  window_start: string;
+  window_end: string;
+  currency: string;
+  source_timezone: string;
+  ingested_at: string;
+};
+
+export type MarcomSyncLedgerEntry = {
+  id: string;
+  connection_id: string;
+  provider: string;
+  resource: string;
+  window_start: string | null;
+  window_end: string | null;
+  status: string;
+  attempt: number;
+  metrics: Record<string, unknown> | null;
+  updated_at: string;
+  watermark: string | null;
+};
+
 export type MarcomAdvertisingReport = {
   currency: string;
   timezone: string;
-  period: { from: string; to: string };
+  period: {
+    from: string;
+    to: string;
+    previous_from?: string | null;
+    previous_to?: string | null;
+  };
   provenance: string;
   totals: MarcomAdvertisingTotals;
+  previous_totals?: MarcomAdvertisingTotals | null;
+  daily_trend?: MarcomDailyTrendPoint[];
+  account_breakdown?: MarcomAccountBreakdown[];
   platform_comparison: MarcomPlatformComparison[];
+  campaign_metrics?: MarcomCampaignMetricRow[];
+  adgroups?: MarcomEntityPerformanceRow[];
+  ads?: MarcomEntityPerformanceRow[];
   campaigns: MarcomCampaignRecord[];
   daily_rows: MarcomDailyAdRow[];
+  sync_ledger?: MarcomSyncLedgerEntry[];
 };
 
 export async function getMarcomAdvertisingReport(
@@ -312,7 +382,7 @@ export async function getMarcomAdvertisingReport(
   tenantId: string | null | undefined,
   from: string,
   to: string,
-  filters?: { platform?: string; account?: string; search?: string },
+  filters?: { platform?: string; account?: string; search?: string; sourceType?: string; compare?: boolean },
   timeoutMs = MARCOM_REPORT_TIMEOUT_MS,
 ): Promise<MarcomAdvertisingReport | null> {
   if (!origin || !token || !tenantId) return null;
@@ -320,7 +390,65 @@ export async function getMarcomAdvertisingReport(
   if (filters?.platform) query.set('platform', filters.platform);
   if (filters?.account) query.set('account', filters.account);
   if (filters?.search) query.set('search', filters.search);
+  if (filters?.sourceType) query.set('source_type', filters.sourceType);
+  if (filters?.compare) query.set('compare', '1');
   return await fetchMarcomJson<MarcomAdvertisingReport>(`${origin}/reporting/advertising?${query}`, token, timeoutMs);
+}
+
+export type MarcomSocialProfileRow = {
+  connection_id: string;
+  platform: string;
+  account_id: string;
+  display_name: string | null;
+  username: string | null;
+  followers_count: number | null;
+  following_count: number | null;
+  total_likes: number | null;
+  videos_count: number | null;
+  source_type: string;
+  synced_at: string;
+};
+
+export type MarcomSocialPostRow = {
+  connection_id: string;
+  platform: string;
+  account_id: string;
+  post_id: string;
+  caption: string | null;
+  published_at: string | null;
+  video_views: number | null;
+  reach: number | null;
+  likes: number | null;
+  comments: number | null;
+  shares: number | null;
+  favorites: number | null;
+  average_time_watched: number | null;
+  full_video_watched_rate: number | null;
+  source_type: string;
+  synced_at: string;
+};
+
+export type MarcomSocialReport = {
+  timezone: string;
+  provenance: string;
+  profiles: MarcomSocialProfileRow[];
+  posts: MarcomSocialPostRow[];
+  sync_ledger: MarcomSyncLedgerEntry[];
+};
+
+export async function getMarcomSocialReport(
+  origin: string | null,
+  token: string | undefined,
+  tenantId: string | null | undefined,
+  filters?: { platform?: string; from?: string; to?: string },
+  timeoutMs = MARCOM_REPORT_TIMEOUT_MS,
+): Promise<MarcomSocialReport | null> {
+  if (!origin || !token || !tenantId) return null;
+  const query = new URLSearchParams({ tenant: tenantId });
+  if (filters?.platform) query.set('platform', filters.platform);
+  if (filters?.from) query.set('from', filters.from);
+  if (filters?.to) query.set('to', filters.to);
+  return await fetchMarcomJson<MarcomSocialReport>(`${origin}/reporting/social?${query}`, token, timeoutMs);
 }
 
 export const MARCOM_ENGINE_PROVIDERS = ['meta', 'tiktok', 'google', 'shopee', 'tiktok_shop', 'kiotviet'] as const;

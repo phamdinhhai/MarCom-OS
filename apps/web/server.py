@@ -760,14 +760,54 @@ def _rollup_ad_rows(rows):
     }
 
 
-def advertising_report(token, tenant, start, end, platform="", account="", search=""):
+def _aggregate_campaign_daily(rows, account_names):
+    grouped = {}
+    for row in rows:
+        key = (row["provider"], row["account_id"], row["campaign_id"], row["source_type"])
+        bucket = grouped.setdefault(key, {
+            "provider": row["provider"],
+            "account_id": row["account_id"],
+            "account_name": account_names.get((row["provider"], row["account_id"]), row["account_id"]),
+            "campaign_id": row["campaign_id"],
+            "campaign_name": row.get("campaign_name") or row["campaign_id"],
+            "source_type": row["source_type"],
+            "currency": row.get("currency") or "VND",
+            "source_timezone": row.get("source_timezone") or "Asia/Ho_Chi_Minh",
+            "rows": [],
+        })
+        if row.get("campaign_name"):
+            bucket["campaign_name"] = row["campaign_name"]
+        bucket["rows"].append(row)
+    result = []
+    for bucket in grouped.values():
+        rolled = _rollup_ad_rows(bucket["rows"])
+        result.append({
+            "provider": bucket["provider"],
+            "account_id": bucket["account_id"],
+            "account_name": bucket["account_name"],
+            "campaign_id": bucket["campaign_id"],
+            "campaign_name": bucket["campaign_name"],
+            "source_type": bucket["source_type"],
+            "currency": bucket["currency"],
+            "source_timezone": bucket["source_timezone"],
+            "days": len(bucket["rows"]),
+            **rolled,
+        })
+    result.sort(key=lambda item: (item["spend"] if item["spend"] is not None else -1.0), reverse=True)
+    return result
+
+
+def advertising_report(token, tenant, start, end, platform="", account="", search="", source_type="", compare=False):
     org, _ = context(token, tenant)
     days = (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
-    if not 1 <= days <= 31:
+    if not 1 <= days <= 365:
         raise ValueError("Invalid reporting range")
     scope = "eq." + org["id"]
     platform = (platform or "").strip()[:64]
     account = (account or "").strip()[:128]
+    source_type = (source_type or "").strip()[:32]
+    if source_type not in ("", "live", "provider_fixture"):
+        raise ValueError("Invalid source_type filter")
     cleaned_search = clean_search(search)
 
     native_columns = (
@@ -779,27 +819,154 @@ def advertising_report(token, tenant, start, end, platform="", account="", searc
         native_scope["provider"] = "eq." + platform
     if account:
         native_scope["account_id"] = "eq." + account
+    if source_type:
+        native_scope["source_type"] = "eq." + source_type
     daily_raw = query(
         token, "v_provider_ads_daily", native_columns,
         tenant_id=scope, order="report_date.desc,provider,account_id,source_type",
-        limit=200, **native_scope, **period_filter("report_date", start, end),
+        limit=2000, **native_scope, **period_filter("report_date", start, end),
     ) or []
     daily_rows = [ad_metrics(row) for row in daily_raw]
+
+    account_evidence = query(
+        token, "provider_evidence",
+        "provider,asset_id,source_label,source_status,currency,source_timezone,source_type",
+        tenant_id=scope, kind="eq.account", limit=200,
+    ) or []
+    account_names = {
+        (row["provider"], row["asset_id"]): (row.get("source_label") or row["asset_id"])
+        for row in account_evidence
+    }
 
     campaign_scope = {}
     if platform:
         campaign_scope["provider"] = "eq." + platform
     if account:
         campaign_scope["asset_id"] = "eq." + account
+    if source_type:
+        campaign_scope["source_type"] = "eq." + source_type
     if cleaned_search:
         campaign_scope["or"] = f'(source_label.ilike."*{cleaned_search}*",external_id.ilike."*{cleaned_search}*")'
     campaigns = query(
         token, "provider_evidence",
-        "provider,source_type,asset_id,external_id,source_label,source_status,source_updated_at,ingested_at",
+        "provider,source_type,asset_id,external_id,source_label,source_status,source_total,source_updated_at,ingested_at",
         tenant_id=scope, kind="eq.campaign",
-        order="provider,asset_id,source_label.asc.nullslast,external_id",
-        limit=100, **campaign_scope,
+        order="source_total.desc.nullslast,provider,asset_id,external_id",
+        limit=200, **campaign_scope,
     ) or []
+
+    # Real campaign/day rows from durable ad_campaign_daily view
+    camp_daily_scope = {}
+    if platform:
+        camp_daily_scope["provider"] = "eq." + platform
+    if account:
+        camp_daily_scope["account_id"] = "eq." + account
+    if source_type:
+        camp_daily_scope["source_type"] = "eq." + source_type
+    if cleaned_search:
+        camp_daily_scope["or"] = f'(campaign_name.ilike."*{cleaned_search}*",campaign_id.ilike."*{cleaned_search}*")'
+    try:
+        camp_daily_raw = query(
+            token, "v_provider_campaign_daily",
+            "report_date,provider,source_type,account_id,campaign_id,campaign_name,currency,source_timezone,"
+            "spend,impressions,clicks,platform_conversions,platform_value",
+            tenant_id=scope, order="report_date.desc,spend.desc.nullslast",
+            limit=5000, **camp_daily_scope, **period_filter("report_date", start, end),
+        ) or []
+    except HTTPError:
+        camp_daily_raw = []
+    campaign_metrics = _aggregate_campaign_daily(camp_daily_raw, account_names)
+
+    # Real adgroup & ad entity snapshots
+    entity_scope = {}
+    if platform:
+        entity_scope["provider"] = "eq." + platform
+    if account:
+        entity_scope["account_id"] = "eq." + account
+    if source_type:
+        entity_scope["source_type"] = "eq." + source_type
+    if cleaned_search:
+        entity_scope["or"] = f'(entity_name.ilike."*{cleaned_search}*",parent_campaign_name.ilike."*{cleaned_search}*")'
+    try:
+        entity_raw = query(
+            token, "v_provider_entity_performance",
+            "provider,source_type,account_id,entity_level,entity_id,entity_name,parent_campaign_id,"
+            "parent_campaign_name,parent_adgroup_name,window_start,window_end,currency,source_timezone,"
+            "spend,impressions,clicks,platform_conversions,platform_value,ingested_at",
+            tenant_id=scope, order="window_end.desc,spend.desc.nullslast",
+            limit=120, **entity_scope,
+        ) or []
+    except HTTPError:
+        entity_raw = []
+
+    adgroups = []
+    ads = []
+    for ent in entity_raw:
+        item = {
+            **ent,
+            "account_name": account_names.get((ent["provider"], ent["account_id"]), ent["account_id"]),
+            **_rollup_ad_rows([ent]),
+        }
+        if ent.get("entity_level") == "adgroup" and len(adgroups) < 50:
+            adgroups.append(item)
+        elif ent.get("entity_level") == "ad" and len(ads) < 50:
+            ads.append(item)
+
+    # Daily trend series from real advertiser/day rows (never fabricated!)
+    trend_buckets = {}
+    for row in daily_raw:
+        day_key = row["report_date"]
+        trend_buckets.setdefault(day_key, []).append(row)
+    daily_trend = []
+    for day_key in sorted(trend_buckets.keys()):
+        rolled = _rollup_ad_rows(trend_buckets[day_key])
+        daily_trend.append({"date": day_key, **rolled})
+
+    # Per-account breakdown
+    acct_buckets = {}
+    for row in daily_raw:
+        akey = (row["provider"], row["account_id"], row["source_type"])
+        bucket = acct_buckets.setdefault(akey, {
+            "provider": row["provider"],
+            "account_id": row["account_id"],
+            "account_name": account_names.get((row["provider"], row["account_id"]), row["account_id"]),
+            "source_type": row["source_type"],
+            "currency": row.get("currency") or org["base_currency"],
+            "source_timezone": row.get("source_timezone") or org["reporting_timezone"],
+            "rows": [],
+        })
+        bucket["rows"].append(row)
+    account_breakdown = sorted(
+        [
+            {
+                "provider": b["provider"],
+                "account_id": b["account_id"],
+                "account_name": b["account_name"],
+                "source_type": b["source_type"],
+                "currency": b["currency"],
+                "source_timezone": b["source_timezone"],
+                "days": len(b["rows"]),
+                **_rollup_ad_rows(b["rows"]),
+            }
+            for b in acct_buckets.values()
+        ],
+        key=lambda x: (x["spend"] if x["spend"] is not None else -1.0),
+        reverse=True,
+    )
+
+    # Previous period comparison when requested
+    previous = None
+    previous_from = previous_to = None
+    if compare:
+        end_dt = date.fromisoformat(end)
+        previous_from = (end_dt - timedelta(days=2 * days - 1)).isoformat()
+        previous_to = (end_dt - timedelta(days=days)).isoformat()
+        prev_raw = query(
+            token, "v_provider_ads_daily", native_columns,
+            tenant_id=scope, order="report_date.desc", limit=2000,
+            **native_scope, **period_filter("report_date", previous_from, previous_to),
+        ) or []
+        previous = _rollup_ad_rows(prev_raw)
 
     by_provider = {}
     for row in daily_raw:
@@ -833,6 +1000,15 @@ def advertising_report(token, tenant, start, end, platform="", account="", searc
             **_rollup_ad_rows(bucket["rows"]),
         })
 
+    try:
+        sync_ledger = query(
+            token, "v_live_sync_ledger",
+            "id,connection_id,provider,resource,window_start,window_end,status,attempt,metrics,updated_at,watermark",
+            tenant_id=scope, resource="eq.provider.ads", order="updated_at.desc", limit=15,
+        ) or []
+    except HTTPError:
+        sync_ledger = []
+
     source_types = {row.get("source_type") for row in daily_raw if row.get("source_type")} | {
         camp.get("source_type") for camp in campaigns if camp.get("source_type")
     }
@@ -843,20 +1019,142 @@ def advertising_report(token, tenant, start, end, platform="", account="", searc
     elif "live" in source_types and "provider_fixture" in source_types:
         provenance = "Mixed live and fixture evidence"
     elif "live" in source_types:
-        provenance = "Provider live evidence"
+        provenance = "Verified live (PostgreSQL)"
     else:
         provenance = ", ".join(SOURCE_LABELS.get(st, st) for st in sorted(source_types))
 
     return {
         "currency": org["base_currency"],
         "timezone": org["reporting_timezone"],
-        "period": {"from": start, "to": end},
+        "period": {
+            "from": start, "to": end,
+            "previous_from": previous_from, "previous_to": previous_to,
+        },
         "provenance": provenance,
         "totals": _rollup_ad_rows(daily_raw),
+        "previous_totals": previous,
+        "daily_trend": daily_trend,
+        "account_breakdown": account_breakdown,
         "platform_comparison": platform_comparison,
+        "campaign_metrics": campaign_metrics,
+        "adgroups": adgroups,
+        "ads": ads,
         "campaigns": campaigns,
         "daily_rows": daily_rows,
+        "sync_ledger": sync_ledger,
     }
+
+
+def social_report(token, tenant, platform="", start="", end=""):
+    org, _ = context(token, tenant)
+    scope = "eq." + org["id"]
+    prof_scope = {}
+    post_scope = {}
+    if platform:
+        prof_scope["platform"] = "eq." + platform.strip()[:64]
+        post_scope["platform"] = "eq." + platform.strip()[:64]
+    if start and end:
+        post_scope["published_at"] = [f"gte.{start}T00:00:00Z", f"lte.{end}T23:59:59Z"]
+    try:
+        profiles = query(
+            token, "v_social_profiles",
+            "connection_id,platform,account_id,display_name,username,followers_count,following_count,total_likes,videos_count,source_type,synced_at",
+            tenant_id=scope, order="synced_at.desc", limit=50, **prof_scope,
+        ) or []
+        posts = query(
+            token, "v_social_posts",
+            "connection_id,platform,account_id,post_id,caption,published_at,video_views,reach,likes,comments,shares,favorites,average_time_watched,full_video_watched_rate,source_type,synced_at",
+            tenant_id=scope, order="published_at.desc.nullslast,synced_at.desc", limit=200, **post_scope,
+        ) or []
+    except HTTPError:
+        profiles, posts = [], []
+    try:
+        sync_ledger = query(
+            token, "v_live_sync_ledger",
+            "id,connection_id,provider,resource,window_start,window_end,status,attempt,metrics,updated_at,watermark",
+            tenant_id=scope, resource="eq.provider.social", order="updated_at.desc", limit=15,
+        ) or []
+    except HTTPError:
+        sync_ledger = []
+    return {
+        "timezone": org["reporting_timezone"],
+        "profiles": profiles,
+        "posts": posts,
+        "sync_ledger": sync_ledger,
+        "provenance": "Verified live (PostgreSQL)" if profiles or posts else "No live social data",
+    }
+
+
+def sync_status_report(token, tenant):
+    org, _ = context(token, tenant)
+    scope = "eq." + org["id"]
+    try:
+        ledger = query(
+            token, "v_live_sync_ledger",
+            "id,connection_id,provider,resource,partition_key,window_start,window_end,status,attempt,error_category,metrics,idempotency_key,created_at,updated_at,watermark",
+            tenant_id=scope, order="updated_at.desc", limit=50,
+        ) or []
+    except HTTPError:
+        ledger = []
+    return {"tenant": org["id"], "jobs": ledger}
+
+
+def ingest_live_mcp_payload(token, tenant, payload):
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid live ingest payload")
+    connection_id = str(UUID(str(payload["connection_id"])))
+    provider = str(payload["provider"]).strip()
+    resource = str(payload["resource"]).strip()
+    window_start = date.fromisoformat(str(payload["window_start"])).isoformat()
+    window_end = date.fromisoformat(str(payload["window_end"])).isoformat()
+    idempotency_key = str(payload["idempotency_key"]).strip()[:200]
+    if not idempotency_key:
+        raise ValueError("Missing idempotency_key")
+    auth_ref = str(payload.get("auth_ref") or f"vault:mcp:{connection_id}")[:256]
+    return supabase_request("rpc/ingest_live_mcp_sync", token, {
+        "p_tenant_id": tenant,
+        "p_connection_id": connection_id,
+        "p_provider": provider,
+        "p_auth_ref": auth_ref,
+        "p_resource": resource,
+        "p_window_start": window_start,
+        "p_window_end": window_end,
+        "p_idempotency_key": idempotency_key,
+        "p_accounts": payload.get("accounts") or [],
+        "p_daily": payload.get("daily") or [],
+        "p_campaigns": payload.get("campaigns") or [],
+        "p_campaign_daily": payload.get("campaign_daily") or [],
+        "p_entities": payload.get("entities") or [],
+        "p_social_profiles": payload.get("social_profiles") or [],
+        "p_social_posts": payload.get("social_posts") or [],
+        "p_metrics": payload.get("metrics") or {},
+    })
+
+
+def advertising_report_csv(report):
+    buf = StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([
+        "record_type", "date_or_period", "platform", "account_id", "account_name",
+        "campaign_id", "campaign_name", "provenance", "currency", "timezone",
+        "spend", "impressions", "clicks", "ctr_pct", "cpc", "cpm", "platform_conversions", "cpa",
+    ])
+    for row in report.get("daily_rows", []):
+        writer.writerow([
+            "advertiser_daily", row.get("report_date"), row.get("provider"), row.get("account_id"), "",
+            "", "", row.get("source_type"), row.get("currency"), row.get("source_timezone"),
+            row.get("spend"), row.get("impressions"), row.get("clicks"),
+            row.get("ctr"), row.get("cpc"), row.get("cpm"), row.get("platform_conversions"), row.get("cpa"),
+        ])
+    period_label = f'{report["period"]["from"]}..{report["period"]["to"]}'
+    for row in report.get("campaign_metrics", []):
+        writer.writerow([
+            "campaign_summary", period_label, row.get("provider"), row.get("account_id"), row.get("account_name"),
+            row.get("campaign_id"), row.get("campaign_name"), row.get("source_type"), row.get("currency"), row.get("source_timezone"),
+            row.get("spend"), row.get("impressions"), row.get("clicks"),
+            row.get("ctr"), row.get("cpc"), row.get("cpm"), row.get("platform_conversions"), row.get("cpa"),
+        ])
+    return buf.getvalue()
 
 
 def execute_reporting_provider_action(token, tenant, payload):
@@ -1637,9 +1935,42 @@ class Dashboard(BaseHTTPRequestHandler):
                 platform = params.get("platform", [""])[0]
                 account = params.get("account", [""])[0]
                 search = params.get("search", [""])[0]
-                return self.json(200, json_safe(advertising_report(read_token, expected_tenant, start, end, platform, account, search)))
+                source_type = params.get("source_type", [""])[0]
+                compare = params.get("compare", [""])[0] == "1"
+                report = advertising_report(read_token, expected_tenant, start, end, platform, account, search, source_type, compare)
+                if params.get("download", [""])[0] == "csv":
+                    return self.send(
+                        200,
+                        advertising_report_csv(report),
+                        "text/csv; charset=utf-8",
+                        Content_Disposition=f'attachment; filename="marcom-advertising-{start}-to-{end}.csv"',
+                    )
+                return self.json(200, json_safe(report))
             except (ValueError, AccessDenied, HTTPError):
                 return self.json(400, {"error": "Invalid advertising request"})
+        if path.path == "/reporting/social":
+            params = parse_qs(path.query, keep_blank_values=True)
+            try:
+                read_token, expected_tenant = reporting_scope(self.headers, params)
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            try:
+                platform = params.get("platform", [""])[0]
+                start = parse_date_param(params, "from") if params.get("from", [""])[0] else ""
+                end = parse_date_param(params, "to") if params.get("to", [""])[0] else ""
+                return self.json(200, json_safe(social_report(read_token, expected_tenant, platform, start, end)))
+            except (ValueError, AccessDenied, HTTPError):
+                return self.json(400, {"error": "Invalid social request"})
+        if path.path == "/reporting/sync-status":
+            params = parse_qs(path.query, keep_blank_values=True)
+            try:
+                read_token, expected_tenant = reporting_scope(self.headers, params)
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            try:
+                return self.json(200, json_safe(sync_status_report(read_token, expected_tenant)))
+            except (ValueError, AccessDenied, HTTPError):
+                return self.json(400, {"error": "Invalid sync-status request"})
         if path.path == "/reporting/audit":
             expected_token = os.environ.get("MARCOM_REPORTING_TOKEN")
             read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
@@ -1732,6 +2063,33 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(status, {"error": "Zalo OA webhook persistence unavailable"})
             except (URLError, TimeoutError):
                 return self.json(502, {"error": "Zalo OA webhook persistence unavailable"})
+        if path.path == "/reporting/live-ingest":
+            origin = self.headers.get("Origin")
+            if origin is not None and origin != "http://" + self.headers["Host"]:
+                return self.json(403, {"error": "Invalid origin"})
+            try:
+                raw_body = self.read_body(8 * 1024 * 1024)
+                payload = json.loads(raw_body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid live ingest payload")
+                tenant_value = str(UUID(str(payload.get("tenant", ""))))
+                read_token, expected_tenant = reporting_scope(self.headers, {"tenant": [tenant_value]})
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+                return self.json(400, {"error": "Invalid live ingest payload"})
+            try:
+                result = ingest_live_mcp_payload(read_token, expected_tenant, payload)
+                return self.json(200, json_safe(result))
+            except (KeyError, ValueError):
+                return self.json(400, {"error": "Invalid live ingest parameters"})
+            except HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")[:200]
+                status = 403 if exc.code in (401, 403) else 400 if exc.code == 400 else 502
+                exc.close()
+                return self.json(status, {"error": f"Live ingest database rejected request: {err_body}"})
+            except (URLError, TimeoutError):
+                return self.json(502, {"error": "Live ingest database unavailable"})
         if path.path == "/reporting/provider-action":
             origin = self.headers.get("Origin")
             if origin is not None and origin != "http://" + self.headers["Host"]:

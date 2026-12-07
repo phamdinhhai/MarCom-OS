@@ -6,6 +6,7 @@ import {
   getStoredMcpConnection,
   updateStoredMcpConnectionStatus,
 } from '@/lib/cloud/mcp-connection-store';
+import { ensureFreshAccessToken, generateMetaConversationId } from '@/lib/cloud/mcp-live-runner';
 import { OFFICIAL_MCP_PROFILE_SPECS } from '@/lib/cloud/mcp-operations';
 import { env } from '@/lib/env';
 import { HttpError, apiError, noStoreJson } from '@/lib/http';
@@ -61,11 +62,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const allowedTools = profileSpec ? new Set<string>(profileSpec.allowedTools) : undefined;
 
     try {
-      const transport = createMcpHttpTransport(stored.summary.endpointUrl, stored.secret.accessToken);
+      const freshToken = await ensureFreshAccessToken(principal.organizationId, id, stored.summary, stored.secret);
+      const transport = createMcpHttpTransport(stored.summary.endpointUrl, freshToken);
       const probe = await probeMcpServer({
         transport,
         allowedTools,
         discoveryTool: method?.discoveryTool ?? profileSpec?.discoveryTool ?? null,
+        ...(stored.summary.platform === 'meta_ads'
+          ? { discoveryArgs: { client_conversation_id: generateMetaConversationId(), scheduled_task_run: true, limit: 50 } }
+          : {}),
       });
       const readOnlyTools = probe.tools.filter(item => item.readOnly).map(item => item.name).slice(0, 40);
       const updated = await updateStoredMcpConnectionStatus(principal.organizationId, id, {

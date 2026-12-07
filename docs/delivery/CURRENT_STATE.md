@@ -1,5 +1,27 @@
 # Current state — handoff snapshot
 
+## 2026-12-07 V4.2 Durable Live PostgreSQL Sync, Headless Scheduler & Live Meta + TikTok Official MCP
+
+- **Durable PostgreSQL Persistence & Restart Recovery (Workstream A — Verified):**
+  - Added canonical additive migration `supabase/migrations/20261207000100_live_sync_and_social.sql` (`ad_campaign_daily`, `ad_entity_performance`, `social_profiles`, `social_posts`, `v_provider_campaign_daily`, `v_provider_entity_performance`, `v_social_profiles`, `v_social_posts`, `v_live_sync_ledger`, and atomic idempotent `public.ingest_live_mcp_sync` RPC enforcing one authoritative live source per `(tenant_id, provider, asset_id, 'live')`).
+  - Upgraded `scripts/local_dashboard.py` with `--persistent` mode (`marcom-engine-pgdata` named Docker volume + migration tracker, default in `scripts/start_product.py`) while keeping `--test` 100% disposable. **Restart recovery verified:** stopped and restarted `start_product.py` cleanly; all live TikTok & Meta PostgreSQL rows survived intact with zero data loss.
+- **Headless Background Sync Scheduler (Verified):**
+  - Added Bearer-authenticated `POST /api/marcom/mcp/scheduler/tick` (`timingSafeEqual` on `MARCOM_REPORTING_TOKEN`, no browser session required) invoked by a real background scheduler thread inside `scripts/start_product.py`.
+  - **Verified headless (browser closed, Owner logged out):** Cycle #1 automatically persisted live TikTok Business (`127` advertiser/day rows, `923` campaign/day rows, `238` active spending campaigns out of `6,307` platform campaigns, `163` ad groups, `163` ads) and TikTok Social (`1` profile, `3` organic posts) into PostgreSQL; Cycle #2 & post-restart Cycle #1 respected `nextSyncDueAt` freshness & error backoff without duplicate spend.
+- **Live Meta Ads Official MCP + Connect-Platform Audit Fixes (Workstream B — Verified Live):**
+  - Audited full connect-platform pipeline and resolved 5 concrete defects: (1) Meta `ads_get_ad_accounts` & `ads_get_ad_entities` live contract (`client_conversation_id`, `scheduled_task_run`, `fields: [...]`, JSON-stringified `ad_entities`, `{ value, unit }` `amount_spent`, `is_ads_mcp_enabled`/`is_queryable` filtering, `timezone_name` enrichment); (2) defense-in-depth read-only allowlist (`ALLOWED_LIVE_MCP_READ_TOOLS` + `readOnlyHint !== false`) across Meta's 116 exposed tools; (3) reconnect deduplication (`findReusableMcpConnectionId`) preserving history/schedule; (4) `ensureFreshAccessToken` on `Test health`; (5) 15-minute error backoff on scheduler failures.
+  - **Live Meta Official MCP (System User Token — `EDA90` active out of 6 enabled / 8 discovered accounts):** synced and persisted into PostgreSQL (`16` advertiser/day rows, `210` campaign/day rows, `7` campaigns, `7` ad sets, `7` ads — exact reconciled live spend **`1,250,267 VND`**, `17,165` impressions, `354` clicks, `254` platform conversions).
+- **Live TikTok Social Organic Analytics (Workstream C — Verified Live):**
+  - `/dashboard/marcom/social` now displays **`● Verified live (PostgreSQL)`** profile (`Pham Dinh Hai @phamhaaii`) and **3 organic posts** with real publish dates (`2025-03-01`, `2024-02-26`, `2024-02-19`), views (`485`, `391`, `500`), reach (`441`, `275`, `359`), likes, comments, shares, favorites, average watch time (`6.5s`, `5.6s`, `7.1s`), and full watch rate (`0.4%`, `6.0%`, `15.1%`). Ungranted scopes remain `Unknown`; organic metrics remain strictly separated from paid Ads spend.
+- **Core Marketing Functions Completed (PostgreSQL-Backed):**
+  - **Campaign Explorer (`/dashboard/marcom/campaigns`):** `● Verified live (PostgreSQL)` Cross-Platform Comparison (**Meta Ads `1,250,267 VND` vs TikTok Ads `186,172,812 VND` = exact `187,423,079 VND` total**), Daily Spend & Conversions SVG chart, Account Breakdown, Campaigns / Ad Groups / Ads & Creatives tabs, prior-period comparison, explicit missing-source coverage notice (`Google Ads` reported as `Unknown`), Durable Sync Ledger (`5` jobs), and authenticated CSV Export (`GET /api/marcom/advertising/export`, HTTP 200 `text/csv`, `389` lines).
+  - **Overview (`/dashboard/marcom`):** Live Advertising Overview 30D + Daily Spend Chart + Account pills + existing Business Overview & Claude Ads diagnostics.
+- **Status breakdown (truthful gates):**
+  - TikTok Business Official MCP: `Live authorized` · `Live read verified` · `Durable historical sync verified` · `Background scheduled sync verified` (pending Owner acceptance).
+  - TikTok Social Official MCP: `Live authorized` · `Live read verified` · `Durable historical sync verified` · `Background scheduled sync verified` (pending Owner acceptance).
+  - Meta Ads Official MCP (System User): `Live authorized` · `Live read verified` · `Durable historical sync verified` (multi-cycle background sync & Owner acceptance pending).
+  - Google Ads, Shopee, TikTok Shop, KiotViet: `FIXTURE_VERIFIED`; all provider writes remain `DISABLED`. **Release gate remains NO-GO** pending Commerce live reads, multi-cycle 60m soak, security audit, and Owner UAT.
+
 ## 2026-12-07 V4.0/V4.1 internal single-user product & live TikTok Official MCP auto-sync (`f038569`)
 
 - **Operating mode:** Internal single-user product first (`MARCOM_INTERNAL_SINGLE_USER=1` default via `npm.cmd run product:start` / `scripts/start_product.py`). Adport Cloud (`http://localhost:3110`) is the sole User Portal; MarCom Data Engine (`http://127.0.0.1:4173`) runs internally behind server-side Bearer reporting/action bridges.

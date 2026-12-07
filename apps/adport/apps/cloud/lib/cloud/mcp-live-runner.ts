@@ -1,4 +1,5 @@
 import 'server-only';
+import { randomBytes } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/client';
 import { createMcpHttpTransport } from './mcp-client';
 import {
@@ -11,6 +12,7 @@ import {
   type StoredMcpLiveTotals,
   type StoredMcpSyncState,
 } from './mcp-connection-store';
+import { marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
 
 export const ALLOWED_LIVE_MCP_READ_TOOLS = new Set([
   // TikTok Business Official MCP
@@ -28,15 +30,29 @@ export const ALLOWED_LIVE_MCP_READ_TOOLS = new Set([
   'account_user_get',
   'account_user_insights_get',
   'account_user_post_list_get',
-  // Meta Official MCP
+  // Meta Official MCP (strict read-only subset of 116 exposed tools)
   'ads_get_ad_accounts',
   'ads_get_ad_entities',
+  'ads_get_field_context',
   'ads_get_opportunity_score',
   'ads_insights_advertiser_context',
+  'ads_insights_performance_trend',
+  'ads_catalog_get_businesses',
+  'ads_get_user_pages',
   // Adport / generic read-only MCP
   'accounts_list',
   'report',
 ]);
+
+export function generateMetaConversationId(): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = randomBytes(20);
+  let out = '';
+  for (let i = 0; i < 20; i += 1) {
+    out += alphabet[bytes[i]! % alphabet.length];
+  }
+  return out;
+}
 
 export const DEFAULT_SYNC_INTERVAL_MINUTES = 60;
 export const DEFAULT_SYNC_WINDOW_DAYS = 30;
@@ -51,6 +67,18 @@ export interface ProviderApiError {
   retryable: boolean;
 }
 
+export interface PostgresPersistReceipt {
+  persisted: boolean;
+  jobId: string | null;
+  dailyChanged: number;
+  campaignsChanged: number;
+  campaignDailyChanged: number;
+  entitiesChanged: number;
+  socialProfilesChanged: number;
+  socialPostsChanged: number;
+  error?: string;
+}
+
 export interface SyncLiveResult {
   skipped?: boolean;
   reason?: string;
@@ -62,6 +90,7 @@ export interface SyncLiveResult {
   accounts: StoredMcpAccount[];
   rows: Array<Record<string, unknown>>;
   totals: StoredMcpLiveTotals | null;
+  postgres?: PostgresPersistReceipt;
   connection: StoredMcpConnectionSummary | null;
 }
 
@@ -80,18 +109,54 @@ function toNumeric(value: unknown): number {
   return 0;
 }
 
+function toNullableNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const n = typeof value === 'number' ? value : Number(String(value).trim());
+  return Number.isFinite(n) ? n : null;
+}
+
+function toNullableInt(value: unknown): number | null {
+  const n = toNullableNumber(value);
+  return n === null ? null : Math.round(n);
+}
+
+function normalizeIsoDate(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const match = raw.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1]! : null;
+}
+
+function normalizeTimestamp(raw: unknown): string | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const ms = raw > 1e12 ? raw : raw * 1000;
+    const d = new Date(ms);
+    return Number.isFinite(d.getTime()) ? d.toISOString() : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^\d{9,13}$/.test(trimmed)) {
+      const n = Number(trimmed);
+      const ms = trimmed.length > 10 ? n : n * 1000;
+      const d = new Date(ms);
+      return Number.isFinite(d.getTime()) ? d.toISOString() : null;
+    }
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+  }
+  return null;
+}
+
 export function extractProviderApiError(payload: unknown): ProviderApiError | null {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   const obj = payload as Record<string, unknown>;
 
-  // TikTok Business API returns { code: 40100, message: "App ... reaches the QPS limit ...", data: {} }
   if (typeof obj.code === 'number' && obj.code !== 0) {
     const msg = String(obj.message ?? obj.msg ?? `Upstream API returned error code ${obj.code}`).trim();
     const retryable = obj.code === 40100 || obj.code === 429 || /qps limit|rate limit|too many requests/i.test(msg);
     return { code: obj.code, message: msg.slice(0, 260), retryable };
   }
 
-  // Meta Graph / generic API returns { error: { message, code } }
   if (obj.error && typeof obj.error === 'object' && !Array.isArray(obj.error)) {
     const errObj = obj.error as Record<string, unknown>;
     const msg = String(errObj.message ?? 'Upstream API error').trim();
@@ -171,6 +236,12 @@ function buildSyncState(
     lastSyncMessage: patch.lastSyncMessage !== undefined ? patch.lastSyncMessage : (existing?.lastSyncMessage ?? null),
     accountsSynced: patch.accountsSynced ?? existing?.accountsSynced ?? 0,
     rowsSynced: patch.rowsSynced ?? existing?.rowsSynced ?? 0,
+    postgresPersisted: patch.postgresPersisted ?? existing?.postgresPersisted ?? false,
+    postgresJobId: patch.postgresJobId !== undefined ? patch.postgresJobId : (existing?.postgresJobId ?? null),
+    dailyRowsPersisted: patch.dailyRowsPersisted ?? existing?.dailyRowsPersisted ?? 0,
+    campaignRowsPersisted: patch.campaignRowsPersisted ?? existing?.campaignRowsPersisted ?? 0,
+    totalCampaignsOnPlatform: patch.totalCampaignsOnPlatform ?? existing?.totalCampaignsOnPlatform,
+    completeCoverage: patch.completeCoverage ?? existing?.completeCoverage,
   };
 }
 
@@ -190,7 +261,7 @@ function computeTotals(
     spend += toNumeric(row.spend);
     impressions += toNumeric(row.impressions);
     clicks += toNumeric(row.clicks);
-    conversions += toNumeric(row.conversion ?? row.conversions);
+    conversions += toNumeric(row.conversion ?? row.conversions ?? row.platform_conversions);
     if (typeof row.currency === 'string' && row.currency.trim()) {
       currency = row.currency.trim();
     }
@@ -211,7 +282,118 @@ function computeTotals(
   };
 }
 
-async function ensureFreshAccessToken(
+export async function persistLiveSyncToEngine(input: {
+  organizationId: string;
+  connectionId: string;
+  provider: 'meta' | 'google' | 'tiktok' | 'tiktok_social' | 'facebook_pages' | 'instagram_business';
+  resource: 'provider.ads' | 'provider.social';
+  windowStart: string;
+  windowEnd: string;
+  idempotencyKey: string;
+  accounts?: Array<Record<string, unknown>>;
+  daily?: Array<Record<string, unknown>>;
+  campaigns?: Array<Record<string, unknown>>;
+  campaignDaily?: Array<Record<string, unknown>>;
+  entities?: Array<Record<string, unknown>>;
+  socialProfiles?: Array<Record<string, unknown>>;
+  socialPosts?: Array<Record<string, unknown>>;
+  metrics?: Record<string, unknown>;
+}): Promise<PostgresPersistReceipt> {
+  const origin = process.env.MARCOM_ANALYTICS_ORIGIN?.trim();
+  const token = process.env.MARCOM_REPORTING_TOKEN?.trim();
+  const tenantId = marcomTenantIdForOrganization(input.organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
+
+  if (!origin || !token || !tenantId) {
+    return {
+      persisted: false,
+      jobId: null,
+      dailyChanged: 0,
+      campaignsChanged: 0,
+      campaignDailyChanged: 0,
+      entitiesChanged: 0,
+      socialProfilesChanged: 0,
+      socialPostsChanged: 0,
+      error: 'MarCom Data Engine bridge is not configured for Postgres persistence.',
+    };
+  }
+
+  try {
+    const response = await fetch(`${origin}/reporting/live-ingest`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        tenant: tenantId,
+        connection_id: input.connectionId,
+        provider: input.provider,
+        auth_ref: `vault:mcp:${input.connectionId}`,
+        resource: input.resource,
+        window_start: input.windowStart,
+        window_end: input.windowEnd,
+        idempotency_key: input.idempotencyKey,
+        accounts: input.accounts ?? [],
+        daily: input.daily ?? [],
+        campaigns: input.campaigns ?? [],
+        campaign_daily: input.campaignDaily ?? [],
+        entities: input.entities ?? [],
+        social_profiles: input.socialProfiles ?? [],
+        social_posts: input.socialPosts ?? [],
+        metrics: input.metrics ?? {},
+      }),
+    });
+    const body = await response.json().catch(() => ({})) as {
+      ok?: boolean;
+      job_id?: string;
+      daily_changed?: number;
+      campaigns_changed?: number;
+      campaign_daily_changed?: number;
+      entities_changed?: number;
+      social_profiles_changed?: number;
+      social_posts_changed?: number;
+      error?: string;
+    };
+    if (!response.ok || !body.ok) {
+      return {
+        persisted: false,
+        jobId: null,
+        dailyChanged: 0,
+        campaignsChanged: 0,
+        campaignDailyChanged: 0,
+        entitiesChanged: 0,
+        socialProfilesChanged: 0,
+        socialPostsChanged: 0,
+        error: body.error ?? `Data Engine live ingest returned HTTP ${response.status}.`,
+      };
+    }
+    return {
+      persisted: true,
+      jobId: body.job_id ?? null,
+      dailyChanged: body.daily_changed ?? 0,
+      campaignsChanged: body.campaigns_changed ?? 0,
+      campaignDailyChanged: body.campaign_daily_changed ?? 0,
+      entitiesChanged: body.entities_changed ?? 0,
+      socialProfilesChanged: body.social_profiles_changed ?? 0,
+      socialPostsChanged: body.social_posts_changed ?? 0,
+    };
+  } catch (err) {
+    return {
+      persisted: false,
+      jobId: null,
+      dailyChanged: 0,
+      campaignsChanged: 0,
+      campaignDailyChanged: 0,
+      entitiesChanged: 0,
+      socialProfilesChanged: 0,
+      socialPostsChanged: 0,
+      error: err instanceof Error ? err.message.slice(0, 200) : 'Data Engine live ingest unreachable.',
+    };
+  }
+}
+
+export async function ensureFreshAccessToken(
   organizationId: string,
   connectionId: string,
   summary: StoredMcpConnectionSummary,
@@ -281,15 +463,36 @@ export function extractStructuredPayload(result: {
   return texts.length ? { text: texts.join('\n') } : {};
 }
 
+/** Some MCP servers (Meta) return list payloads as JSON-encoded strings. */
+function parseMaybeJson(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if (!trimmed || (trimmed[0] !== '[' && trimmed[0] !== '{')) return value;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return value;
+  }
+}
+
+function metricValue(value: unknown): unknown {
+  // Meta returns monetary metrics as { value: "123", unit: "VND" }.
+  if (value && typeof value === 'object' && !Array.isArray(value) && 'value' in value) {
+    return (value as { value: unknown }).value;
+  }
+  return value;
+}
+
 export function normalizeDiscoveredAccounts(payload: unknown): StoredMcpAccount[] {
   const candidates: Array<Record<string, unknown>> = [];
-  const collect = (node: unknown, depth = 0) => {
+  const collect = (rawNode: unknown, depth = 0) => {
+    const node = parseMaybeJson(rawNode);
     if (depth > 4 || !node) return;
     if (Array.isArray(node)) {
       for (const item of node) {
         if (item && typeof item === 'object' && !Array.isArray(item)) {
           const obj = item as Record<string, unknown>;
-          if (obj.advertiser_id || obj.account_id || obj.id || obj.bc_id) {
+          if (obj.advertiser_id || obj.ad_account_id || obj.account_id || obj.id || obj.bc_id) {
             candidates.push(obj);
           }
         }
@@ -308,22 +511,30 @@ export function normalizeDiscoveredAccounts(payload: unknown): StoredMcpAccount[
   const seen = new Set<string>();
   const normalized: StoredMcpAccount[] = [];
   for (const row of candidates) {
-    const rawId = row.advertiser_id ?? row.account_id ?? row.id ?? row.bc_id;
+    const rawId = row.advertiser_id ?? row.ad_account_id ?? row.account_id ?? row.id ?? row.bc_id;
     if (rawId === undefined || rawId === null) continue;
     const id = String(rawId).trim();
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    const name = String(row.advertiser_name ?? row.name ?? row.bc_name ?? `Account ${id}`);
+    const name = String(row.advertiser_name ?? row.ad_account_name ?? row.name ?? row.bc_name ?? `Account ${id}`);
     const currency = row.currency ? String(row.currency) : null;
-    const status = row.status ? String(row.status) : null;
-    normalized.push({ id, name, currency, status });
+    const timezone = row.timezone ? String(row.timezone) : null;
+    const status = row.status ? String(row.status) : (row.account_status ? String(row.account_status) : null);
+    const account: StoredMcpAccount = { id, name, currency, timezone, status };
+    if (typeof row.business_name === 'string' && row.business_name.trim()) account.businessName = row.business_name.trim();
+    if (typeof row.is_queryable === 'boolean') account.queryable = row.is_queryable;
+    if (typeof row.is_ads_mcp_enabled === 'boolean') account.mcpEnabled = row.is_ads_mcp_enabled;
+    const reason = row.not_queryable_reason ?? row.is_ads_mcp_disabled_reason;
+    if (typeof reason === 'string' && reason.trim()) account.unavailableReason = reason.trim().slice(0, 240);
+    normalized.push(account);
   }
   return normalized;
 }
 
-export function normalizeTabularRows(payload: unknown, limit = 100): Array<Record<string, unknown>> {
+export function normalizeTabularRows(payload: unknown, limit = 1000): Array<Record<string, unknown>> {
   const rawList: Array<Record<string, unknown>> = [];
-  const scan = (node: unknown, depth = 0) => {
+  const scan = (rawNode: unknown, depth = 0) => {
+    const node = parseMaybeJson(rawNode);
     if (depth > 4 || !node) return;
     if (Array.isArray(node)) {
       for (const item of node) {
@@ -335,7 +546,7 @@ export function normalizeTabularRows(payload: unknown, limit = 100): Array<Recor
     }
     if (typeof node === 'object') {
       const obj = node as Record<string, unknown>;
-      for (const key of ['list', 'rows', 'campaigns', 'videos', 'data', 'items', 'result']) {
+      for (const key of ['list', 'rows', 'campaigns', 'videos', 'ad_entities', 'data', 'items', 'result']) {
         if (obj[key] !== undefined && rawList.length === 0) scan(obj[key], depth + 1);
       }
     }
@@ -355,6 +566,18 @@ export function normalizeTabularRows(payload: unknown, limit = 100): Array<Recor
     }
     return flat;
   });
+}
+
+function extractTikTokPageInfo(payload: unknown): { page: number; totalPage: number; totalNumber: number } {
+  const data = payload && typeof payload === 'object' && 'data' in payload
+    ? (payload as { data?: { page_info?: { page?: number; total_page?: number; total_number?: number } } }).data
+    : undefined;
+  const info = data?.page_info;
+  return {
+    page: typeof info?.page === 'number' ? info.page : 1,
+    totalPage: typeof info?.total_page === 'number' ? info.total_page : 1,
+    totalNumber: typeof info?.total_number === 'number' ? info.total_number : 0,
+  };
 }
 
 function chunkArray<T>(items: T[], size: number): T[][] {
@@ -417,7 +640,12 @@ async function discoverAccountsWithClient(
   availableMap: Map<string, { name: string; annotations?: { readOnlyHint?: boolean } }>,
   invoke: (tool: string, args: Record<string, unknown>) => Promise<unknown>,
   readOnlyNames: string[],
-): Promise<{ tool: string; accounts: StoredMcpAccount[]; raw: unknown }> {
+): Promise<{
+  tool: string;
+  accounts: StoredMcpAccount[];
+  socialProfile?: Record<string, unknown> | null;
+  raw: unknown;
+}> {
   const discoveryCandidates = summary.platform === 'tiktok_ads'
     ? ['auth_advertiser_get', 'bc_get']
     : summary.platform === 'meta_ads'
@@ -449,14 +677,77 @@ async function discoverAccountsWithClient(
     const username = typeof root?.username === 'string' && root.username.trim()
       ? root.username.trim()
       : null;
+    const accountId = username ?? displayName ?? 'tiktok-social-profile';
     const accounts: StoredMcpAccount[] = displayName || username
       ? [{
-          id: username ?? displayName ?? 'tiktok-social-profile',
+          id: accountId,
           name: displayName && username ? `${displayName} (@${username})` : (displayName ?? `@${username}`),
           status: 'ACTIVE',
         }]
       : [];
-    return { tool: selectedTool, accounts, raw };
+    const socialProfile = accounts.length > 0
+      ? {
+          account_id: accountId,
+          display_name: displayName,
+          username,
+          followers_count: toNullableInt(root?.followers_count),
+          following_count: toNullableInt(root?.following_count),
+          total_likes: toNullableInt(root?.total_likes),
+          videos_count: toNullableInt(root?.videos_count),
+        }
+      : null;
+    return { tool: selectedTool, accounts, socialProfile, raw };
+  }
+
+  if (selectedTool === 'ads_get_ad_accounts') {
+    const allRaw: unknown[] = [];
+    const seenIds = new Set<string>();
+    const accounts: StoredMcpAccount[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 6; page += 1) {
+      const rawPage = await invoke('ads_get_ad_accounts', {
+        limit: 50,
+        ...(cursor ? { cursor } : {}),
+      });
+      allRaw.push(rawPage);
+      for (const acc of normalizeDiscoveredAccounts(rawPage)) {
+        if (!seenIds.has(acc.id)) {
+          seenIds.add(acc.id);
+          accounts.push(acc);
+        }
+      }
+      const obj = rawPage && typeof rawPage === 'object' ? (rawPage as Record<string, unknown>) : {};
+      const pag = obj.pagination && typeof obj.pagination === 'object' ? (obj.pagination as Record<string, unknown>) : {};
+      const nextCursor = typeof obj.next_cursor === 'string'
+        ? obj.next_cursor
+        : (typeof pag.next_cursor === 'string' ? pag.next_cursor : undefined);
+      if (!nextCursor || nextCursor === cursor) break;
+      cursor = nextCursor;
+    }
+
+    // Enrich IANA timezone for enabled + queryable Meta ad accounts (non-fatal)
+    if (availableMap.has('ads_get_ad_entities')) {
+      for (const acc of accounts.filter(a => a.mcpEnabled !== false && a.queryable !== false).slice(0, 12)) {
+        try {
+          const tzRaw = await invoke('ads_get_ad_entities', {
+            ad_account_id: acc.id,
+            level: 'ad_account',
+            fields: ['timezone_name', 'name'],
+            date_preset: 'last_7d',
+            limit: 1,
+          });
+          const rows = normalizeTabularRows(tzRaw, 2);
+          const tz = rows[0]?.timezone_name;
+          if (typeof tz === 'string' && tz.trim()) {
+            acc.timezone = tz.trim();
+          }
+        } catch {
+          // Non-fatal: fallback to default reporting timezone
+        }
+      }
+    }
+
+    return { tool: selectedTool, accounts, raw: allRaw.length === 1 ? allRaw[0] : allRaw };
   }
 
   const raw = await invoke(selectedTool, {});
@@ -488,20 +779,312 @@ function selectActiveTargetAccounts(accounts: StoredMcpAccount[], advertiserId?:
     const exact = accounts.find(a => a.id === advertiserId);
     return exact ? [exact] : [{ id: advertiserId, name: `Account ${advertiserId}` }];
   }
-  const enabled = accounts.filter(a => !a.status || a.status === 'STATUS_ENABLE' || a.status === 'ACTIVE');
+  const enabled = accounts.filter(
+    a => (!a.status || a.status === 'STATUS_ENABLE' || a.status === 'ACTIVE')
+      && a.mcpEnabled !== false
+      && a.queryable !== false,
+  );
   return enabled.length > 0 ? enabled : accounts;
 }
 
-async function fetchTikTokBatchedReport(
+function extractMetaResultsCount(row: Record<string, unknown>): number | null {
+  const directPurchase = toNullableNumber(metricValue(row.omni_purchase));
+  if (directPurchase !== null) return directPurchase;
+  const rawResults = row.results;
+  if (rawResults && typeof rawResults === 'object' && !Array.isArray(rawResults)) {
+    const values = (rawResults as { values?: Array<{ value?: unknown }> }).values;
+    if (Array.isArray(values) && values.length > 0) {
+      return toNullableNumber(values[0]?.value);
+    }
+  }
+  return toNullableNumber(metricValue(rawResults));
+}
+
+function extractMetaRawEntities(payload: unknown): {
+  entities: Array<Record<string, unknown>>;
+  nextCursor?: string;
+} {
+  if (!payload || typeof payload !== 'object') return { entities: [] };
+  const obj = payload as Record<string, unknown>;
+  const parsedList = parseMaybeJson(obj.ad_entities);
+  const entities = Array.isArray(parsedList)
+    ? parsedList.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+    : [];
+  const pag = obj.pagination && typeof obj.pagination === 'object' ? (obj.pagination as Record<string, unknown>) : {};
+  const nextCursor = typeof pag.next_cursor === 'string' && pag.next_cursor.trim()
+    ? pag.next_cursor.trim()
+    : (typeof obj.next_cursor === 'string' && obj.next_cursor.trim() ? obj.next_cursor.trim() : undefined);
+  return { entities, nextCursor };
+}
+
+async function fetchMetaCompleteReport(
   targets: StoredMcpAccount[],
   window: { preset: LiveReportPreset; from: string; to: string; queryLifetime: boolean },
   invoke: (tool: string, args: Record<string, unknown>) => Promise<unknown>,
-  mode: 'report' | 'campaigns',
 ): Promise<{
   tool: string;
   rows: Array<Record<string, unknown>>;
   accountSummaries: StoredMcpAccount[];
   totals: StoredMcpLiveTotals;
+  dailyRowsForDb: Array<Record<string, unknown>>;
+  campaignsForDb: Array<Record<string, unknown>>;
+  campaignDailyForDb: Array<Record<string, unknown>>;
+  entitiesForDb: Array<Record<string, unknown>>;
+}> {
+  const timeArgs: Record<string, unknown> = window.queryLifetime
+    ? { date_preset: 'maximum' }
+    : { time_range: JSON.stringify({ since: window.from, until: window.to }) };
+
+  const dailyRowsForDb: Array<Record<string, unknown>> = [];
+  const campaignRows: Array<Record<string, unknown>> = [];
+  const campaignsForDb: Array<Record<string, unknown>> = [];
+  const campaignDailyForDb: Array<Record<string, unknown>> = [];
+  const entitiesForDb: Array<Record<string, unknown>> = [];
+  const accountSummaries: StoredMcpAccount[] = [];
+  const accountRollupRows: Array<Record<string, unknown>> = [];
+
+  for (const acc of targets.slice(0, 12)) {
+    let accSpend = 0;
+    let accImpressions = 0;
+    let accClicks = 0;
+    let accConversions = 0;
+    let accCurrency = acc.currency ?? 'VND';
+    let hasDailyActivity = false;
+
+    // Pass 1: Real advertiser/day rows via level=ad_account, time_increment='1'
+    try {
+      let cursor: string | undefined;
+      for (let page = 0; page < 5; page += 1) {
+        const raw = await invoke('ads_get_ad_entities', {
+          ad_account_id: acc.id,
+          level: 'ad_account',
+          fields: ['amount_spent', 'impressions', 'clicks', 'omni_purchase', 'omni_purchase_values', 'results'],
+          ...timeArgs,
+          ...(window.queryLifetime ? {} : { time_increment: '1' }),
+          limit: 100,
+          ...(cursor ? { cursor } : {}),
+        });
+        const { entities, nextCursor } = extractMetaRawEntities(raw);
+        for (const r of entities) {
+          const spendObj = r.amount_spent && typeof r.amount_spent === 'object' ? (r.amount_spent as { value?: unknown; unit?: unknown }) : null;
+          const spend = toNullableNumber(metricValue(r.amount_spent));
+          const impressions = toNullableInt(r.impressions);
+          const clicks = toNullableInt(r.clicks);
+          const conv = extractMetaResultsCount(r);
+          const value = toNullableNumber(metricValue(r.omni_purchase_values));
+          if (spendObj?.unit && typeof spendObj.unit === 'string') accCurrency = spendObj.unit;
+          accSpend += spend ?? 0;
+          accImpressions += impressions ?? 0;
+          accClicks += clicks ?? 0;
+          accConversions += conv ?? 0;
+          const sourceDate = normalizeIsoDate(r.date_start);
+          if (sourceDate && !window.queryLifetime) {
+            hasDailyActivity = true;
+            dailyRowsForDb.push({
+              asset_id: acc.id,
+              source_date: sourceDate,
+              spend,
+              impressions,
+              clicks,
+              platform_conversions: conv,
+              platform_value: value,
+            });
+          }
+        }
+        if (!nextCursor || nextCursor === cursor) break;
+        cursor = nextCursor;
+      }
+    } catch {
+      // Non-fatal: continue to remaining accounts
+    }
+
+    accountSummaries.push({
+      ...acc,
+      currency: accCurrency,
+      spend: accSpend,
+      impressions: accImpressions,
+      clicks: accClicks,
+      conversions: accConversions,
+    });
+    if (accSpend > 0 || accImpressions > 0 || accClicks > 0) {
+      accountRollupRows.push({
+        spend: accSpend,
+        impressions: accImpressions,
+        clicks: accClicks,
+        conversion: accConversions,
+        currency: accCurrency,
+      });
+    }
+
+    if (!hasDailyActivity && accSpend === 0 && accImpressions === 0) continue;
+
+    // Pass 2: Paginated spending campaigns (filtering amount_spent > 0)
+    try {
+      let cursor: string | undefined;
+      for (let page = 0; page < 5; page += 1) {
+        const raw = await invoke('ads_get_ad_entities', {
+          ad_account_id: acc.id,
+          level: 'campaign',
+          fields: ['name', 'amount_spent', 'impressions', 'clicks', 'omni_purchase', 'omni_purchase_values', 'results', 'effective_status'],
+          ...timeArgs,
+          filtering: [{ field: 'amount_spent', operator: 'GREATER_THAN', value: ['0'] }],
+          limit: 100,
+          ...(cursor ? { cursor } : {}),
+        });
+        const { entities, nextCursor } = extractMetaRawEntities(raw);
+        for (const r of entities) {
+          const campaignId = String(r.id ?? '').trim();
+          if (!campaignId) continue;
+          const campaignName = String(r.name ?? `Campaign ${campaignId}`);
+          const spend = toNumeric(metricValue(r.amount_spent));
+          const impressions = toNumeric(r.impressions);
+          const clicks = toNumeric(r.clicks);
+          const conv = extractMetaResultsCount(r) ?? 0;
+          const ctr = impressions > 0 ? (clicks / impressions) * 100 : null;
+          const cpc = clicks > 0 ? spend / clicks : null;
+          const cpm = impressions > 0 ? (spend / impressions) * 1000 : null;
+          const cpa = conv > 0 ? spend / conv : null;
+          campaignRows.push({
+            account_name: acc.name,
+            advertiser_id: acc.id,
+            campaign_name: campaignName,
+            campaign_id: campaignId,
+            spend,
+            impressions,
+            clicks,
+            ctr,
+            cpc,
+            cpm,
+            conversion: conv,
+            cost_per_conversion: cpa,
+            currency: accCurrency,
+          });
+          campaignsForDb.push({
+            asset_id: acc.id,
+            campaign_id: campaignId,
+            campaign_name: campaignName,
+            status: String(r.effective_status ?? 'ACTIVE'),
+            spend,
+          });
+        }
+        if (!nextCursor || nextCursor === cursor) break;
+        cursor = nextCursor;
+      }
+    } catch {
+      // Non-fatal
+    }
+
+    // Pass 3: Real campaign/day rows (only non-zero spending campaigns)
+    if (!window.queryLifetime) {
+      try {
+        let cursor: string | undefined;
+        for (let page = 0; page < 5; page += 1) {
+          const raw = await invoke('ads_get_ad_entities', {
+            ad_account_id: acc.id,
+            level: 'campaign',
+            fields: ['name', 'amount_spent', 'impressions', 'clicks', 'omni_purchase', 'omni_purchase_values', 'results'],
+            ...timeArgs,
+            time_increment: '1',
+            filtering: [{ field: 'amount_spent', operator: 'GREATER_THAN', value: ['0'] }],
+            limit: 100,
+            ...(cursor ? { cursor } : {}),
+          });
+          const { entities, nextCursor } = extractMetaRawEntities(raw);
+          for (const r of entities) {
+            const campaignId = String(r.id ?? '').trim();
+            const sourceDate = normalizeIsoDate(r.date_start);
+            if (!campaignId || !sourceDate) continue;
+            campaignDailyForDb.push({
+              asset_id: acc.id,
+              campaign_id: campaignId,
+              campaign_name: String(r.name ?? `Campaign ${campaignId}`),
+              source_date: sourceDate,
+              attribution_window: typeof r.attribution_setting === 'string' ? r.attribution_setting : 'meta_default',
+              spend: toNullableNumber(metricValue(r.amount_spent)),
+              impressions: toNullableInt(r.impressions),
+              clicks: toNullableInt(r.clicks),
+              platform_conversions: extractMetaResultsCount(r),
+              platform_value: toNullableNumber(metricValue(r.omni_purchase_values)),
+            });
+          }
+          if (!nextCursor || nextCursor === cursor) break;
+          cursor = nextCursor;
+        }
+      } catch {
+        // Non-fatal
+      }
+
+      // Pass 4: Ad Set (adgroup) & Ad / Creative entity performance
+      for (const [dbLevel, metaLevel] of [['adgroup', 'adset'], ['ad', 'ad']] as const) {
+        try {
+          const raw = await invoke('ads_get_ad_entities', {
+            ad_account_id: acc.id,
+            level: metaLevel,
+            fields: ['name', 'amount_spent', 'impressions', 'clicks', 'omni_purchase', 'results'],
+            ...timeArgs,
+            filtering: [{ field: 'amount_spent', operator: 'GREATER_THAN', value: ['0'] }],
+            limit: 40,
+          });
+          const { entities } = extractMetaRawEntities(raw);
+          for (const r of entities) {
+            const entityId = String(r.id ?? '').trim();
+            if (!entityId) continue;
+            entitiesForDb.push({
+              asset_id: acc.id,
+              entity_level: dbLevel,
+              entity_id: entityId,
+              entity_name: String(r.name ?? `${metaLevel} ${entityId}`).slice(0, 500),
+              parent_campaign_id: null,
+              parent_campaign_name: null,
+              parent_adgroup_name: null,
+              spend: toNullableNumber(metricValue(r.amount_spent)),
+              impressions: toNullableInt(r.impressions),
+              clicks: toNullableInt(r.clicks),
+              platform_conversions: extractMetaResultsCount(r),
+              platform_value: null,
+            });
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
+    }
+  }
+
+  accountSummaries.sort((a, b) => (b.spend ?? 0) - (a.spend ?? 0));
+  campaignRows.sort((a, b) => toNumeric(b.spend) - toNumeric(a.spend));
+  const defaultCurrency = accountSummaries.find(a => a.currency)?.currency ?? 'VND';
+  const activeCount = accountSummaries.filter(a => (a.spend ?? 0) > 0 || (a.impressions ?? 0) > 0).length;
+  const totals = computeTotals(accountRollupRows, targets.length, activeCount, defaultCurrency);
+
+  return {
+    tool: 'ads_get_ad_entities',
+    rows: campaignRows,
+    accountSummaries,
+    totals,
+    dailyRowsForDb,
+    campaignsForDb,
+    campaignDailyForDb,
+    entitiesForDb,
+  };
+}
+
+async function fetchTikTokCompleteReport(
+  targets: StoredMcpAccount[],
+  window: { preset: LiveReportPreset; from: string; to: string; queryLifetime: boolean },
+  invoke: (tool: string, args: Record<string, unknown>) => Promise<unknown>,
+  options?: { includeDailyAndEntities?: boolean },
+): Promise<{
+  tool: string;
+  rows: Array<Record<string, unknown>>;
+  accountSummaries: StoredMcpAccount[];
+  totals: StoredMcpLiveTotals;
+  dailyRowsForDb: Array<Record<string, unknown>>;
+  campaignsForDb: Array<Record<string, unknown>>;
+  campaignDailyForDb: Array<Record<string, unknown>>;
+  entitiesForDb: Array<Record<string, unknown>>;
+  totalCampaignsOnPlatform: number;
+  completeCoverage: boolean;
 }> {
   const byId = new Map(targets.map(a => [a.id, a]));
   const dateParams = window.queryLifetime
@@ -553,45 +1136,231 @@ async function fetchTikTokBatchedReport(
     acc => (acc.spend ?? 0) > 0 || (acc.impressions ?? 0) > 0 || (acc.clicks ?? 0) > 0 || (acc.conversions ?? 0) > 0,
   );
 
-  // Pass 2: Campaign-level breakdown for accounts that actually have data (skips 0-spend accounts!)
+  // Pass 2: REAL advertiser/day rows (full pagination, never fabricated from totals!)
+  const dailyRowsForDb: Array<Record<string, unknown>> = [];
+  if (!window.queryLifetime && activeAccounts.length > 0) {
+    const activeBatches = chunkArray(activeAccounts, TIKTOK_ADVERTISER_BATCH_SIZE);
+    for (const batch of activeBatches) {
+      let page = 1;
+      let totalPage = 1;
+      do {
+        await sleep(220);
+        const rawDaily = await invoke('report_integrated_get', {
+          ...(batch.length === 1
+            ? { advertiser_id: batch[0]!.id }
+            : { advertiser_ids: batch.map(a => a.id) }),
+          report_type: 'BASIC',
+          data_level: 'AUCTION_ADVERTISER',
+          dimensions: ['advertiser_id', 'stat_time_day'],
+          metrics: ['spend', 'impressions', 'clicks', 'conversion', 'currency'],
+          start_date: window.from,
+          end_date: window.to,
+          page,
+          page_size: 500,
+        });
+        const pageInfo = extractTikTokPageInfo(rawDaily);
+        totalPage = Math.min(pageInfo.totalPage, 10);
+        const parsedDaily = normalizeTabularRows(rawDaily, 500);
+        for (const r of parsedDaily) {
+          const assetId = String(r.advertiser_id ?? batch[0]!.id).trim();
+          const sourceDate = normalizeIsoDate(r.stat_time_day);
+          if (!assetId || !sourceDate) continue;
+          dailyRowsForDb.push({
+            asset_id: assetId,
+            source_date: sourceDate,
+            spend: toNullableNumber(r.spend),
+            impressions: toNullableInt(r.impressions),
+            clicks: toNullableInt(r.clicks),
+            platform_conversions: toNullableNumber(r.conversion),
+            platform_value: null,
+          });
+        }
+        page += 1;
+      } while (page <= totalPage);
+    }
+  }
+
+  // Pass 3: Complete paginated campaign breakdown (page_size=1000, spend DESC)
   const campaignRows: Array<Record<string, unknown>> = [];
-  const accountsToQueryCampaigns = activeAccounts.length > 0
+  const campaignsForDb: Array<Record<string, unknown>> = [];
+  const campaignDailyForDb: Array<Record<string, unknown>> = [];
+  const entitiesForDb: Array<Record<string, unknown>> = [];
+  let totalCampaignsOnPlatform = 0;
+  let completeCoverage = true;
+
+  const accountsToQuery = activeAccounts.length > 0
     ? activeAccounts.slice(0, 10)
     : (targets.length === 1 ? targets : []);
 
-  for (let i = 0; i < accountsToQueryCampaigns.length; i += 1) {
-    const acc = accountsToQueryCampaigns[i]!;
-    if (i > 0) await sleep(220);
-    const args: Record<string, unknown> = {
-      advertiser_id: acc.id,
-      report_type: 'BASIC',
-      data_level: 'AUCTION_CAMPAIGN',
-      dimensions: ['campaign_id'],
-      metrics: mode === 'campaigns'
-        ? ['campaign_name', 'spend', 'impressions', 'clicks', 'ctr', 'cpc', 'conversion', 'cost_per_conversion', 'currency']
-        : ['campaign_name', 'spend', 'impressions', 'clicks', 'ctr', 'cpc', 'cpm', 'conversion', 'cost_per_conversion', 'currency'],
-      ...dateParams,
-      page: 1,
-      page_size: 100,
-    };
-    const raw = await invoke('report_integrated_get', args);
-    const rows = normalizeTabularRows(raw, 100);
-    for (const r of rows) {
-      campaignRows.push({
-        account_name: byId.get(acc.id)?.name ?? acc.name,
+  for (const acc of accountsToQuery) {
+    let page = 1;
+    let totalPage = 1;
+    let accountTotalCounted = false;
+    do {
+      await sleep(220);
+      const raw = await invoke('report_integrated_get', {
         advertiser_id: acc.id,
-        campaign_name: r.campaign_name ?? `Campaign ${r.campaign_id ?? ''}`,
-        campaign_id: r.campaign_id ?? '',
-        spend: toNumeric(r.spend),
-        impressions: toNumeric(r.impressions),
-        clicks: toNumeric(r.clicks),
-        ctr: toNumeric(r.ctr),
-        cpc: toNumeric(r.cpc),
-        cpm: toNumeric(r.cpm),
-        conversion: toNumeric(r.conversion),
-        cost_per_conversion: toNumeric(r.cost_per_conversion),
-        currency: r.currency ?? acc.currency ?? 'VND',
+        report_type: 'BASIC',
+        data_level: 'AUCTION_CAMPAIGN',
+        dimensions: ['campaign_id'],
+        metrics: ['campaign_name', 'spend', 'impressions', 'clicks', 'ctr', 'cpc', 'cpm', 'conversion', 'cost_per_conversion', 'currency'],
+        ...dateParams,
+        page,
+        page_size: 1000,
+        order_field: 'spend',
+        order_type: 'DESC',
       });
+      const pageInfo = extractTikTokPageInfo(raw);
+      if (!accountTotalCounted) {
+        totalCampaignsOnPlatform += pageInfo.totalNumber;
+        accountTotalCounted = true;
+      }
+      totalPage = pageInfo.totalPage;
+      const rows = normalizeTabularRows(raw, 1000);
+      let sawZeroTail = false;
+      for (const r of rows) {
+        const spend = toNumeric(r.spend);
+        const impressions = toNumeric(r.impressions);
+        const clicks = toNumeric(r.clicks);
+        const conversion = toNumeric(r.conversion);
+        if (spend === 0 && impressions === 0 && clicks === 0 && conversion === 0) {
+          sawZeroTail = true;
+          continue;
+        }
+        const campaignId = String(r.campaign_id ?? '').trim();
+        const campaignName = String(r.campaign_name ?? `Campaign ${campaignId}`);
+        campaignRows.push({
+          account_name: byId.get(acc.id)?.name ?? acc.name,
+          advertiser_id: acc.id,
+          campaign_name: campaignName,
+          campaign_id: campaignId,
+          spend,
+          impressions,
+          clicks,
+          ctr: toNumeric(r.ctr),
+          cpc: toNumeric(r.cpc),
+          cpm: toNumeric(r.cpm),
+          conversion,
+          cost_per_conversion: toNumeric(r.cost_per_conversion),
+          currency: r.currency ?? acc.currency ?? 'VND',
+        });
+        campaignsForDb.push({
+          asset_id: acc.id,
+          campaign_id: campaignId,
+          campaign_name: campaignName,
+          status: 'ACTIVE',
+          spend,
+        });
+      }
+      if (sawZeroTail) break;
+      page += 1;
+      if (page > 5) {
+        completeCoverage = false;
+        break;
+      }
+    } while (page <= totalPage);
+
+    // Pass 4: Real campaign/day grain + Ad Group / Ad-level performance for Postgres persistence
+    if (options?.includeDailyAndEntities !== false && !window.queryLifetime) {
+      try {
+        let cdPage = 1;
+        let cdTotalPage = 1;
+        do {
+          await sleep(220);
+          const rawCd = await invoke('report_integrated_get', {
+            advertiser_id: acc.id,
+            report_type: 'BASIC',
+            data_level: 'AUCTION_CAMPAIGN',
+            dimensions: ['campaign_id', 'stat_time_day'],
+            metrics: ['campaign_name', 'spend', 'impressions', 'clicks', 'conversion', 'currency'],
+            start_date: window.from,
+            end_date: window.to,
+            page: cdPage,
+            page_size: 1000,
+            order_field: 'spend',
+            order_type: 'DESC',
+          });
+          const cdInfo = extractTikTokPageInfo(rawCd);
+          cdTotalPage = Math.min(cdInfo.totalPage, 4);
+          const cdRows = normalizeTabularRows(rawCd, 1000);
+          let sawZeroCd = false;
+          for (const r of cdRows) {
+            const spend = toNullableNumber(r.spend);
+            const impressions = toNullableInt(r.impressions);
+            const clicks = toNullableInt(r.clicks);
+            const conv = toNullableNumber(r.conversion);
+            if ((spend ?? 0) === 0 && (impressions ?? 0) === 0 && (clicks ?? 0) === 0 && (conv ?? 0) === 0) {
+              sawZeroCd = true;
+              continue;
+            }
+            const sourceDate = normalizeIsoDate(r.stat_time_day);
+            const campaignId = String(r.campaign_id ?? '').trim();
+            if (!sourceDate || !campaignId) continue;
+            campaignDailyForDb.push({
+              asset_id: acc.id,
+              campaign_id: campaignId,
+              campaign_name: String(r.campaign_name ?? `Campaign ${campaignId}`),
+              source_date: sourceDate,
+              attribution_window: 'tiktok_default',
+              spend,
+              impressions,
+              clicks,
+              platform_conversions: conv,
+              platform_value: null,
+            });
+          }
+          if (sawZeroCd) break;
+          cdPage += 1;
+        } while (cdPage <= cdTotalPage);
+      } catch {
+        // Non-fatal: keep advertiser/day and campaign totals
+      }
+
+      // Ad Group & Ad/Creative top performance
+      for (const [level, dataLevel, idField, nameField, metrics] of [
+        ['adgroup', 'AUCTION_ADGROUP', 'adgroup_id', 'adgroup_name', ['adgroup_name', 'campaign_id', 'campaign_name', 'spend', 'impressions', 'clicks', 'conversion']],
+        ['ad', 'AUCTION_AD', 'ad_id', 'ad_name', ['ad_name', 'adgroup_name', 'campaign_id', 'campaign_name', 'spend', 'impressions', 'clicks', 'conversion']],
+      ] as const) {
+        try {
+          await sleep(220);
+          const rawEnt = await invoke('report_integrated_get', {
+            advertiser_id: acc.id,
+            report_type: 'BASIC',
+            data_level: dataLevel,
+            dimensions: [idField],
+            metrics: [...metrics],
+            start_date: window.from,
+            end_date: window.to,
+            page: 1,
+            page_size: 40,
+            order_field: 'spend',
+            order_type: 'DESC',
+          });
+          for (const r of normalizeTabularRows(rawEnt, 40)) {
+            const spend = toNullableNumber(r.spend);
+            const impressions = toNullableInt(r.impressions);
+            if ((spend ?? 0) === 0 && (impressions ?? 0) === 0) continue;
+            const entityId = String(r[idField] ?? '').trim();
+            if (!entityId) continue;
+            entitiesForDb.push({
+              asset_id: acc.id,
+              entity_level: level,
+              entity_id: entityId,
+              entity_name: String(r[nameField] ?? `${level} ${entityId}`).slice(0, 500),
+              parent_campaign_id: r.campaign_id ? String(r.campaign_id) : null,
+              parent_campaign_name: r.campaign_name ? String(r.campaign_name) : null,
+              parent_adgroup_name: r.adgroup_name ? String(r.adgroup_name) : null,
+              spend,
+              impressions,
+              clicks: toNullableInt(r.clicks),
+              platform_conversions: toNullableNumber(r.conversion),
+              platform_value: null,
+            });
+          }
+        } catch {
+          // Non-fatal: keep core campaign/day metrics
+        }
+      }
     }
   }
 
@@ -606,9 +1375,15 @@ async function fetchTikTokBatchedReport(
 
   return {
     tool: 'report_integrated_get',
-    rows: campaignRows.slice(0, 100),
+    rows: campaignRows,
     accountSummaries,
     totals,
+    dailyRowsForDb,
+    campaignsForDb,
+    campaignDailyForDb,
+    entitiesForDb,
+    totalCampaignsOnPlatform,
+    completeCoverage,
   };
 }
 
@@ -639,10 +1414,18 @@ export async function executeLiveMcpOperation(input: {
     const availableMap = new Map(catalog.tools.map(t => [t.name, t]));
     const readOnlyNames = catalog.tools.filter(t => t.annotations?.readOnlyHint !== false).map(t => t.name).slice(0, 40);
 
+    const metaConversationId = stored.summary.platform === 'meta_ads' ? generateMetaConversationId() : null;
+
     const invoke = async (tool: string, args: Record<string, unknown>) => {
       const found = availableMap.get(tool);
       if (!found) throw new Error(`MCP server does not expose tool '${tool}'.`);
       if (found.annotations?.readOnlyHint === false) throw new Error(`Tool '${tool}' is not read-only.`);
+      if (!ALLOWED_LIVE_MCP_READ_TOOLS.has(tool)) {
+        throw new Error(`Tool '${tool}' is not in the MarCom read-only allowlist.`);
+      }
+      const effectiveArgs = metaConversationId && tool.startsWith('ads_')
+        ? { client_conversation_id: metaConversationId, scheduled_task_run: true, ...args }
+        : args;
       return invokeReadOnlyToolWithRetry(
         (t, a) => client.callTool({ name: t, arguments: a }) as Promise<{
           isError?: boolean;
@@ -650,7 +1433,7 @@ export async function executeLiveMcpOperation(input: {
           content?: Array<{ type?: string; text?: string }>;
         }>,
         tool,
-        args,
+        effectiveArgs,
       );
     };
 
@@ -681,9 +1464,13 @@ export async function executeLiveMcpOperation(input: {
 
     if (input.action === 'read_report' || input.action === 'read_campaigns') {
       let accounts = stored.summary.discoveredAccounts ?? [];
-      if (accounts.length === 0) {
+      let discoveredSocialProfile: Record<string, unknown> | null = null;
+      if (accounts.length === 0 || stored.summary.platform === 'tiktok_social' || accounts.every(a => !a.timezone)) {
         const discovered = await discoverAccountsWithClient(stored.summary, availableMap, invoke, readOnlyNames);
-        accounts = discovered.accounts;
+        if (discovered.accounts.length > 0) {
+          accounts = discovered.accounts;
+        }
+        discoveredSocialProfile = discovered.socialProfile ?? null;
       }
       if (accounts.length === 0) {
         throw new Error('No authorized ad accounts were returned for this connection.');
@@ -701,14 +1488,8 @@ export async function executeLiveMcpOperation(input: {
       const nowIso = new Date().toISOString();
 
       if (stored.summary.platform === 'tiktok_ads' && availableMap.has('report_integrated_get')) {
-        const result = await fetchTikTokBatchedReport(
-          targets,
-          window,
-          invoke,
-          input.action === 'read_campaigns' ? 'campaigns' : 'report',
-        );
+        const result = await fetchTikTokCompleteReport(targets, window, invoke, { includeDailyAndEntities: true });
 
-        // Merge account metrics back into discoveredAccounts so UI dropdown shows live spend
         const summaryById = new Map(result.accountSummaries.map(a => [a.id, a]));
         const mergedAccounts = accounts.map(acc => ({
           ...acc,
@@ -719,15 +1500,57 @@ export async function executeLiveMcpOperation(input: {
           ? `All enabled accounts (${targets.length})`
           : (targets[0]?.name ?? requestedAdvertiser);
 
+        // Persist durably into MarCom Data Engine PostgreSQL (when bounded calendar window)
+        let pgReceipt: PostgresPersistReceipt | undefined;
+        if (!window.queryLifetime) {
+          pgReceipt = await persistLiveSyncToEngine({
+            organizationId: input.organizationId,
+            connectionId: input.connectionId,
+            provider: 'tiktok',
+            resource: 'provider.ads',
+            windowStart: window.from,
+            windowEnd: window.to,
+            idempotencyKey: `mcp:tiktok:${input.trigger ?? 'manual'}:${window.from}:${window.to}:${nowIso.slice(0, 16)}`,
+            accounts: mergedAccounts.map(a => ({
+              asset_id: a.id,
+              name: a.name,
+              currency: a.currency ?? 'VND',
+              source_timezone: a.timezone ?? 'Asia/Ho_Chi_Minh',
+              status: a.status ?? 'ACTIVE',
+            })),
+            daily: result.dailyRowsForDb,
+            campaigns: result.campaignsForDb,
+            campaignDaily: result.campaignDailyForDb,
+            entities: result.entitiesForDb,
+            metrics: {
+              trigger: input.trigger ?? 'manual',
+              accounts_queried: result.totals.accountsQueried,
+              accounts_with_data: result.totals.accountsWithData,
+              active_campaigns: result.rows.length,
+              total_campaigns_on_platform: result.totalCampaignsOnPlatform,
+              complete_coverage: result.completeCoverage,
+              daily_rows: result.dailyRowsForDb.length,
+              campaign_daily_rows: result.campaignDailyForDb.length,
+              entity_rows: result.entitiesForDb.length,
+            },
+          });
+        }
+
         const nextSyncState = buildSyncState(stored.summary.syncState, {
           lastSyncAt: nowIso,
           lastSyncStatus: 'ok',
           lastSyncTrigger: input.trigger ?? 'manual',
           lastSyncMessage: result.rows.length > 0
-            ? `Synced ${result.rows.length} campaign(s) across ${result.totals.accountsWithData}/${result.totals.accountsQueried} active account(s).`
+            ? `Synced ${result.rows.length} active campaign(s) (${result.dailyRowsForDb.length} daily rows) across ${result.totals.accountsWithData}/${result.totals.accountsQueried} accounts${pgReceipt?.persisted ? ' → persisted to PostgreSQL' : ''}.`
             : `Synced ${result.totals.accountsQueried} account(s): 0 spend in ${window.from} → ${window.to}.`,
           accountsSynced: result.totals.accountsQueried,
           rowsSynced: result.rows.length,
+          postgresPersisted: pgReceipt?.persisted ?? stored.summary.syncState?.postgresPersisted ?? false,
+          postgresJobId: pgReceipt?.jobId ?? stored.summary.syncState?.postgresJobId ?? null,
+          dailyRowsPersisted: result.dailyRowsForDb.length,
+          campaignRowsPersisted: result.campaignDailyForDb.length,
+          totalCampaignsOnPlatform: result.totalCampaignsOnPlatform,
+          completeCoverage: result.completeCoverage,
         });
 
         const updated = await updateStoredMcpConnectionStatus(input.organizationId, input.connectionId, {
@@ -747,7 +1570,7 @@ export async function executeLiveMcpOperation(input: {
             tool: result.tool,
             totals: result.totals,
             accountSummaries: result.accountSummaries,
-            rows: result.rows,
+            rows: result.rows.slice(0, 200),
           },
           syncState: nextSyncState,
         });
@@ -759,42 +1582,122 @@ export async function executeLiveMcpOperation(input: {
           from: window.from,
           to: window.to,
           accounts: mergedAccounts,
-          rows: result.rows,
+          rows: result.rows.slice(0, 200),
           totals: result.totals,
+          postgres: pgReceipt,
           connection: updated,
         };
       }
 
-      // TikTok Social Official MCP (organic profile & post metrics — no ad spend)
+      // TikTok Social Official MCP (organic profile & paginated post analytics — strictly separate from Ads spend)
       if (stored.summary.platform === 'tiktok_social' && availableMap.has('account_user_post_list_get')) {
-        let raw: unknown;
-        try {
-          raw = await invoke('account_user_post_list_get', {
-            fields: ['item_id', 'caption', 'create_time', 'video_views', 'reach', 'likes', 'comments', 'shares', 'favorites'],
+        const collectedPosts: Array<Record<string, unknown>> = [];
+        let cursor: number | undefined;
+        let hasMore = true;
+        let pageCount = 0;
+
+        while (hasMore && pageCount < 5) {
+          pageCount += 1;
+          let raw: unknown;
+          const baseArgs: Record<string, unknown> = {
             max_count: 20,
-          });
-        } catch {
-          raw = await invoke('account_user_post_list_get', { max_count: 20 });
+            ...(cursor !== undefined ? { cursor } : {}),
+          };
+          try {
+            raw = await invoke('account_user_post_list_get', {
+              ...baseArgs,
+              fields: [
+                'item_id', 'caption', 'create_time', 'video_views', 'reach',
+                'likes', 'comments', 'shares', 'favorites',
+                'average_time_watched', 'full_video_watched_rate',
+              ],
+            });
+          } catch {
+            try {
+              raw = await invoke('account_user_post_list_get', {
+                ...baseArgs,
+                fields: ['item_id', 'caption', 'create_time'],
+              });
+            } catch {
+              raw = await invoke('account_user_post_list_get', baseArgs);
+            }
+          }
+          const pageRows = normalizeTabularRows(raw, 50);
+          collectedPosts.push(...pageRows);
+          const dataObj = raw && typeof raw === 'object' && 'data' in raw
+            ? (raw as { data?: { has_more?: boolean; cursor?: number } }).data
+            : undefined;
+          hasMore = Boolean(dataObj?.has_more && typeof dataObj?.cursor === 'number' && dataObj.cursor !== cursor);
+          cursor = dataObj?.cursor;
         }
-        const rows = normalizeTabularRows(raw, 50).map(item => ({
-          item_id: item.item_id ?? '',
-          caption: typeof item.caption === 'string' && item.caption.trim() ? item.caption.trim().slice(0, 120) : 'TikTok Video',
-          video_views: item.video_views ?? null,
-          reach: item.reach ?? null,
-          likes: item.likes ?? null,
-          comments: item.comments ?? null,
-          shares: item.shares ?? null,
-          favorites: item.favorites ?? null,
-        }));
+
         const primary = targets[0] ?? accounts[0]!;
+        const rows = collectedPosts.map(item => ({
+          item_id: String(item.item_id ?? ''),
+          caption: typeof item.caption === 'string' && item.caption.trim() ? item.caption.trim().slice(0, 240) : null,
+          published_at: normalizeTimestamp(item.create_time),
+          video_views: toNullableInt(item.video_views),
+          reach: toNullableInt(item.reach),
+          likes: toNullableInt(item.likes),
+          comments: toNullableInt(item.comments),
+          shares: toNullableInt(item.shares),
+          favorites: toNullableInt(item.favorites),
+          average_time_watched: toNullableNumber(item.average_time_watched),
+          full_video_watched_rate: toNullableNumber(item.full_video_watched_rate),
+        })).filter(r => r.item_id);
+
+        const todayIso = nowIso.slice(0, 10);
+        const startIso = window.queryLifetime ? todayIso : window.from;
+        const pgReceipt = await persistLiveSyncToEngine({
+          organizationId: input.organizationId,
+          connectionId: input.connectionId,
+          provider: 'tiktok_social',
+          resource: 'provider.social',
+          windowStart: startIso,
+          windowEnd: todayIso,
+          idempotencyKey: `mcp:tiktok_social:${input.trigger ?? 'manual'}:${todayIso}:${nowIso.slice(0, 16)}`,
+          socialProfiles: [
+            discoveredSocialProfile ?? {
+              account_id: primary.id,
+              display_name: primary.name,
+              username: primary.id,
+              followers_count: null,
+              following_count: null,
+              total_likes: null,
+              videos_count: rows.length,
+            },
+          ],
+          socialPosts: rows.map(r => ({
+            account_id: primary.id,
+            post_id: r.item_id,
+            caption: r.caption,
+            published_at: r.published_at,
+            video_views: r.video_views,
+            reach: r.reach,
+            likes: r.likes,
+            comments: r.comments,
+            shares: r.shares,
+            favorites: r.favorites,
+            average_time_watched: r.average_time_watched,
+            full_video_watched_rate: r.full_video_watched_rate,
+          })),
+          metrics: {
+            trigger: input.trigger ?? 'manual',
+            posts_synced: rows.length,
+          },
+        });
+
         const nextSyncState = buildSyncState(stored.summary.syncState, {
           lastSyncAt: nowIso,
           lastSyncStatus: 'ok',
           lastSyncTrigger: input.trigger ?? 'manual',
-          lastSyncMessage: `Synced ${rows.length} organic TikTok post(s) for ${primary.name}.`,
+          lastSyncMessage: `Synced ${rows.length} organic TikTok post(s) for ${primary.name}${pgReceipt.persisted ? ' → persisted to PostgreSQL' : ''}.`,
           accountsSynced: 1,
           rowsSynced: rows.length,
+          postgresPersisted: pgReceipt.persisted,
+          postgresJobId: pgReceipt.jobId,
         });
+
         const updated = await updateStoredMcpConnectionStatus(input.organizationId, input.connectionId, {
           status: 'connected',
           lastVerifiedAt: nowIso,
@@ -807,39 +1710,133 @@ export async function executeLiveMcpOperation(input: {
             advertiserId: primary.id,
             advertiserLabel: primary.name,
             preset: window.preset,
-            from: window.from,
-            to: window.to,
+            from: startIso,
+            to: todayIso,
             tool: 'account_user_post_list_get',
             rows,
           },
           syncState: nextSyncState,
         });
+
         return {
           tool: 'account_user_post_list_get',
           advertiserId: primary.id,
           preset: window.preset,
-          from: window.from,
-          to: window.to,
+          from: startIso,
+          to: todayIso,
           accounts,
           rows,
           totals: null,
-          raw,
+          postgres: pgReceipt,
           connection: updated,
         };
       }
 
-      // Meta Official MCP / Generic fallback
+      // Meta Official MCP complete multi-account sync (advertiser/day + campaigns + campaign/day + adsets + ads -> PostgreSQL)
+      if (stored.summary.platform === 'meta_ads' && availableMap.has('ads_get_ad_entities')) {
+        const result = await fetchMetaCompleteReport(targets, window, invoke);
+        const summaryById = new Map(result.accountSummaries.map(a => [a.id, a]));
+        const mergedAccounts = accounts.map(acc => ({
+          ...acc,
+          ...(summaryById.get(acc.id) ?? {}),
+        }));
+        const advertiserLabel = requestedAdvertiser === 'all'
+          ? `All enabled Meta accounts (${targets.length})`
+          : (targets[0]?.name ?? requestedAdvertiser);
+
+        let pgReceipt: PostgresPersistReceipt | undefined;
+        if (!window.queryLifetime) {
+          pgReceipt = await persistLiveSyncToEngine({
+            organizationId: input.organizationId,
+            connectionId: input.connectionId,
+            provider: 'meta',
+            resource: 'provider.ads',
+            windowStart: window.from,
+            windowEnd: window.to,
+            idempotencyKey: `mcp:meta:${input.trigger ?? 'manual'}:${window.from}:${window.to}:${nowIso.slice(0, 16)}`,
+            accounts: mergedAccounts
+              .filter(a => a.mcpEnabled !== false && a.queryable !== false)
+              .map(a => ({
+                asset_id: a.id,
+                name: a.name,
+                currency: a.currency ?? 'VND',
+                source_timezone: a.timezone ?? 'Asia/Ho_Chi_Minh',
+                status: a.status ?? 'ACTIVE',
+              })),
+            daily: result.dailyRowsForDb,
+            campaigns: result.campaignsForDb,
+            campaignDaily: result.campaignDailyForDb,
+            entities: result.entitiesForDb,
+            metrics: {
+              trigger: input.trigger ?? 'manual',
+              accounts_queried: result.totals.accountsQueried,
+              accounts_with_data: result.totals.accountsWithData,
+              active_campaigns: result.rows.length,
+              daily_rows: result.dailyRowsForDb.length,
+              campaign_daily_rows: result.campaignDailyForDb.length,
+              entity_rows: result.entitiesForDb.length,
+            },
+          });
+        }
+
+        const nextSyncState = buildSyncState(stored.summary.syncState, {
+          lastSyncAt: nowIso,
+          lastSyncStatus: 'ok',
+          lastSyncTrigger: input.trigger ?? 'manual',
+          lastSyncMessage: result.dailyRowsForDb.length > 0 || result.rows.length > 0
+            ? `Synced ${result.rows.length} Meta campaign(s) (${result.dailyRowsForDb.length} daily rows) across ${result.totals.accountsWithData}/${result.totals.accountsQueried} active account(s)${pgReceipt?.persisted ? ' → persisted to PostgreSQL' : ''}.`
+            : `Synced ${result.totals.accountsQueried} Meta account(s): 0 spend in ${window.from} → ${window.to}. Try 90D or Lifetime.`,
+          accountsSynced: result.totals.accountsQueried,
+          rowsSynced: result.rows.length,
+          postgresPersisted: pgReceipt?.persisted ?? stored.summary.syncState?.postgresPersisted ?? false,
+          postgresJobId: pgReceipt?.jobId ?? stored.summary.syncState?.postgresJobId ?? null,
+          dailyRowsPersisted: result.dailyRowsForDb.length,
+          campaignRowsPersisted: result.campaignDailyForDb.length,
+        });
+
+        const updated = await updateStoredMcpConnectionStatus(input.organizationId, input.connectionId, {
+          status: 'connected',
+          lastVerifiedAt: nowIso,
+          lastError: null,
+          discoveredTools: readOnlyNames,
+          discoveredAccounts: mergedAccounts,
+          discoveredAccountCount: mergedAccounts.length,
+          lastLiveReport: {
+            fetchedAt: nowIso,
+            advertiserId: requestedAdvertiser,
+            advertiserLabel,
+            preset: window.preset,
+            from: window.from,
+            to: window.to,
+            tool: result.tool,
+            totals: result.totals,
+            accountSummaries: result.accountSummaries,
+            rows: result.rows.slice(0, 200),
+          },
+          syncState: nextSyncState,
+        });
+
+        return {
+          tool: result.tool,
+          advertiserId: requestedAdvertiser,
+          preset: window.preset,
+          from: window.from,
+          to: window.to,
+          accounts: mergedAccounts,
+          rows: result.rows.slice(0, 200),
+          totals: result.totals,
+          postgres: pgReceipt,
+          connection: updated,
+        };
+      }
+
+      // Generic MCP fallback
       const primaryTarget = targets[0]!;
-      const tool = stored.summary.platform === 'meta_ads' && availableMap.has('ads_get_ad_entities')
-        ? 'ads_get_ad_entities'
-        : (availableMap.has('report') ? 'report' : 'accounts_list');
-      const datePreset = window.preset === '7d' ? 'last_7d' : window.preset === '90d' ? 'last_90d' : 'last_30d';
-      const args: Record<string, unknown> = tool === 'ads_get_ad_entities'
-        ? { ad_account_id: primaryTarget.id, level: 'campaign', date_preset: datePreset }
-        : { account_id: primaryTarget.id, from: window.from, to: window.to };
+      const tool = availableMap.has('report') ? 'report' : 'accounts_list';
+      const args: Record<string, unknown> = { account_id: primaryTarget.id, from: window.from, to: window.to };
 
       const raw = await invoke(tool, args);
-      const rows = normalizeTabularRows(raw, 100);
+      const rows = normalizeTabularRows(raw, 200);
       const totals = computeTotals(rows, 1, rows.length > 0 ? 1 : 0, primaryTarget.currency ?? 'VND');
 
       const nextSyncState = buildSyncState(stored.summary.syncState, {
@@ -956,11 +1953,15 @@ export async function syncLiveMcpConnection(input: {
         };
       }
       const nextDueMs = syncState?.nextSyncDueAt ? Date.parse(syncState.nextSyncDueAt) : 0;
+      const alreadyPersisted = Boolean(syncState?.postgresPersisted);
       const hasLiveData = Boolean(stored.summary.lastLiveReport && stored.summary.lastLiveReport.rows.length > 0);
-      if (hasLiveData && Number.isFinite(nextDueMs) && Date.now() < nextDueMs) {
+      const inErrorBackoff = syncState?.lastSyncStatus === 'error' && Number.isFinite(nextDueMs) && Date.now() < nextDueMs;
+      if ((hasLiveData && alreadyPersisted && Number.isFinite(nextDueMs) && Date.now() < nextDueMs) || inErrorBackoff) {
         return {
           skipped: true,
-          reason: `Data is fresh until ${syncState?.nextSyncDueAt}.`,
+          reason: inErrorBackoff
+            ? `In error backoff until ${syncState?.nextSyncDueAt}.`
+            : `Data is fresh in PostgreSQL until ${syncState?.nextSyncDueAt}.`,
           tool: stored.summary.lastLiveReport?.tool ?? 'cached',
           advertiserId: stored.summary.lastLiveReport?.advertiserId ?? 'all',
           preset: stored.summary.lastLiveReport?.preset ?? '30d',
@@ -975,7 +1976,6 @@ export async function syncLiveMcpConnection(input: {
     }
 
     try {
-      // Step 1: Discover accounts if none discovered yet or on_connect / manual full sync
       if (!stored.summary.discoveredAccounts?.length || input.trigger === 'on_connect') {
         await executeLiveMcpOperation({
           organizationId: input.organizationId,
@@ -984,7 +1984,6 @@ export async function syncLiveMcpConnection(input: {
         });
       }
 
-      // Step 2: Pull live report across all enabled accounts (default 30d)
       const preset: LiveReportPreset = input.preset ?? (input.from && input.to ? 'custom' : '30d');
       let reportRes = await executeLiveMcpOperation({
         organizationId: input.organizationId,
@@ -997,21 +1996,30 @@ export async function syncLiveMcpConnection(input: {
         trigger: input.trigger,
       });
 
-      // On initial connect, if 30d had 0 spend across all accounts, automatically check Lifetime so historical accounts appear
       if (
-        input.trigger === 'on_connect'
+        (input.trigger === 'on_connect' || !stored.summary.syncState?.postgresPersisted)
         && preset === '30d'
-        && stored.summary.platform === 'tiktok_ads'
         && (reportRes.rows?.length ?? 0) === 0
       ) {
-        reportRes = await executeLiveMcpOperation({
-          organizationId: input.organizationId,
-          connectionId: input.connectionId,
-          action: 'read_report',
-          advertiserId: 'all',
-          preset: 'lifetime',
-          trigger: 'on_connect',
-        });
+        if (stored.summary.platform === 'meta_ads') {
+          reportRes = await executeLiveMcpOperation({
+            organizationId: input.organizationId,
+            connectionId: input.connectionId,
+            action: 'read_report',
+            advertiserId: 'all',
+            preset: '90d',
+            trigger: input.trigger,
+          });
+        } else if (stored.summary.platform === 'tiktok_ads') {
+          reportRes = await executeLiveMcpOperation({
+            organizationId: input.organizationId,
+            connectionId: input.connectionId,
+            action: 'read_report',
+            advertiserId: 'all',
+            preset: 'lifetime',
+            trigger: input.trigger,
+          });
+        }
       }
 
       return {
@@ -1023,14 +2031,17 @@ export async function syncLiveMcpConnection(input: {
         accounts: ('accounts' in reportRes && reportRes.accounts) ? reportRes.accounts : (stored.summary.discoveredAccounts ?? []),
         rows: reportRes.rows ?? [],
         totals: ('totals' in reportRes && reportRes.totals) ? reportRes.totals : null,
+        postgres: 'postgres' in reportRes ? reportRes.postgres : undefined,
         connection: reportRes.connection,
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message.slice(0, 260) : 'Live MCP sync failed.';
+      const nowMs = Date.now();
       await updateStoredMcpConnectionStatus(input.organizationId, input.connectionId, {
         lastError: msg,
         syncState: buildSyncState(stored.summary.syncState, {
-          lastSyncAt: new Date().toISOString(),
+          lastSyncAt: new Date(nowMs).toISOString(),
+          nextSyncDueAt: new Date(nowMs + 15 * 60 * 1000).toISOString(),
           lastSyncStatus: 'error',
           lastSyncTrigger: input.trigger,
           lastSyncMessage: msg,

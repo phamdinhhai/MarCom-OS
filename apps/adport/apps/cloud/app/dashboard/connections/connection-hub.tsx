@@ -116,7 +116,9 @@ function LiveMcpWorkspaceCard({
 }) {
   const dates = defaultDates();
   const accounts: StoredMcpAccount[] = connection.discoveredAccounts ?? [];
-  const enabledCount = accounts.filter(a => !a.status || a.status === 'STATUS_ENABLE' || a.status === 'ACTIVE').length;
+  const enabledCount = accounts.filter(
+    a => (!a.status || a.status === 'STATUS_ENABLE' || a.status === 'ACTIVE') && a.mcpEnabled !== false && a.queryable !== false,
+  ).length;
   const [selectedAdvertiser, setSelectedAdvertiser] = useState<string>(
     connection.lastLiveReport?.advertiserId ?? 'all',
   );
@@ -335,6 +337,9 @@ function LiveMcpWorkspaceCard({
               <span className="saas-pill accent">
                 {intervalMinutes > 0 ? `Auto-sync: every ${intervalMinutes}m` : 'Sync: Manual only'}
               </span>
+              {connection.syncState?.postgresPersisted ? (
+                <span className="saas-pill live">● Synced to PostgreSQL</span>
+              ) : null}
             </div>
           </div>
         </div>
@@ -411,9 +416,13 @@ function LiveMcpWorkspaceCard({
                 const spendLabel = typeof acc.spend === 'number'
                   ? ` · ${formatMoney(acc.spend, acc.currency ?? currency)}`
                   : '';
-                const statusSuffix = acc.status && acc.status !== 'STATUS_ENABLE' && acc.status !== 'ACTIVE'
-                  ? ` [${acc.status}]`
-                  : '';
+                const statusSuffix = acc.mcpEnabled === false
+                  ? ' [Ads MCP not enabled]'
+                  : acc.queryable === false
+                    ? ' [Not queryable]'
+                    : acc.status && acc.status !== 'STATUS_ENABLE' && acc.status !== 'ACTIVE'
+                      ? ` [${acc.status}]`
+                      : '';
                 return (
                   <option key={acc.id} value={acc.id}>
                     {acc.name}{spendLabel}{statusSuffix}

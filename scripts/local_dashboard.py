@@ -135,15 +135,149 @@ def attribution_fixture(env, tenant):
     print("PASS: attribution fixture execution and balanced result persistence", flush=True)
 
 
+def _load_or_create_persistent_state():
+    state_dir = ROOT / ".marcom-engine"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    state_file = state_dir / "state.json"
+    if state_file.exists():
+        data = json.loads(state_file.read_text(encoding="utf-8"))
+        if all(k in data for k in ("api_password", "db_password", "worker_password", "signing")):
+            return data
+    data = {
+        "api_password": secrets.token_hex(24),
+        "db_password": secrets.token_hex(24),
+        "worker_password": secrets.token_hex(24),
+        "signing": os.environ.get("MARCOM_FIXTURE_JWT_SECRET") or secrets.token_hex(24),
+    }
+    state_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return data
+
+
+def _psql_scalar(container, sql):
+    result = docker("exec", "-i", "-u", "postgres", container, "psql", "-XAt", "-U", "postgres", "-d", "postgres",
+                    script=sql, check=False)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def _ensure_persistent_engine(args):
+    state = _load_or_create_persistent_state()
+    db, rest, network, volume = "marcom-engine-db", "marcom-engine-rest", "marcom-engine-net", "marcom-engine-pgdata"
+    password, db_password, worker_password, signing = (
+        state["api_password"], state["db_password"], state["worker_password"], state["signing"]
+    )
+    docker("network", "create", network, check=False)
+    docker("volume", "create", volume, check=False)
+
+    inspect_db = docker("inspect", "-f", "{{.State.Running}}", db, check=False)
+    if inspect_db.returncode != 0:
+        docker("run", "--detach", "--name", db, "--network", network, "-p", "127.0.0.1::5432",
+               "-v", f"{volume}:/var/lib/postgresql/data",
+               "-e", "POSTGRES_PASSWORD=" + db_password, DB_IMAGE)
+    elif inspect_db.stdout.strip() != "true":
+        docker("start", db)
+
+    for _ in range(60):
+        if docker("exec", db, "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres",
+                  "-d", "postgres", check=False).returncode == 0:
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("Persistent local database did not become ready")
+
+    has_orgs = _psql_scalar(db, "select to_regclass('public.organizations');") == "organizations"
+    if not has_orgs:
+        all_migrations = sorted((ROOT / "supabase" / "migrations").glob("*.sql"))
+        for migration in all_migrations:
+            psql(db, migration.read_text(encoding="utf-8"))
+        for migration in all_migrations:
+            psql(db, f"insert into marcom_private.applied_migrations(filename) values ('{migration.name}') on conflict do nothing;")
+        seed_workspace(db, False)
+        psql(db, provision(TENANT, worker_password))
+        psql(db, f"create role marcom_local_api login noinherit password '{password}'; grant anon, authenticated to marcom_local_api;")
+    else:
+        # Restart recovery: apply only new unapplied migrations idempotently, never wipe existing live data!
+        has_tracker = _psql_scalar(db, "select to_regclass('marcom_private.applied_migrations');") == "marcom_private.applied_migrations"
+        applied = set()
+        if has_tracker:
+            raw_applied = _psql_scalar(db, "select filename from marcom_private.applied_migrations;")
+            applied = {line.strip() for line in raw_applied.splitlines() if line.strip()}
+        for migration in sorted((ROOT / "supabase" / "migrations").glob("*.sql")):
+            if migration.name in applied:
+                continue
+            if not has_tracker and migration.name < "20261207000100_live_sync_and_social.sql":
+                continue
+            psql(db, migration.read_text(encoding="utf-8"))
+            psql(db, f"insert into marcom_private.applied_migrations(filename) values ('{migration.name}') on conflict do nothing;")
+        psql(db, f"alter role marcom_local_api with password '{password}';")
+
+    # Recreate stateless PostgREST container cleanly to pick up any new RPCs/views
+    docker("rm", "-f", rest, check=False)
+    docker("run", "--detach", "--name", rest, "--network", network, "-p", "127.0.0.1::3000",
+           "-e", f"PGRST_DB_URI=postgresql://marcom_local_api:{password}@{db}:5432/postgres",
+           "-e", "PGRST_DB_SCHEMAS=public", "-e", "PGRST_DB_ANON_ROLE=anon",
+           "-e", "PGRST_JWT_SECRET=" + signing, REST_IMAGE)
+    rest_url = "http://" + docker("port", rest, "3000/tcp").stdout.strip()
+    wait_http(rest_url + "/")
+
+    worker_port = docker("port", db, "5432/tcp").stdout.strip().rsplit(":", 1)[-1]
+    env = fixture_environment(TENANT, worker_port, worker_password)
+    # Long-lived local operator token (24h) for persistent single-user engine sessions
+    def _long_jwt(secret, subject):
+        enc = lambda v: base64.urlsafe_b64encode(v).rstrip(b"=")
+        hdr = enc(b'{"alg":"HS256","typ":"JWT"}')
+        clm = enc(json.dumps(dict(sub=subject, role="authenticated", exp=int(time.time()) + 86400 * 7)).encode())
+        pl = hdr + b"." + clm
+        return (pl + b"." + enc(hmac.digest(secret.encode(), pl, hashlib.sha256))).decode()
+
+    op_token = _long_jwt(signing, OPERATOR)
+    env.update(MARCOM_LOCAL_REST_URL=rest_url, MARCOM_ACCESS_TOKEN=op_token)
+    env.update(MARCOM_REPORTING_TOKEN=os.environ.get("MARCOM_REPORTING_TOKEN", op_token),
+               MARCOM_REPORTING_READ_TOKEN=os.environ.get("MARCOM_REPORTING_READ_TOKEN", op_token),
+               MARCOM_REPORTING_TENANT=os.environ.get("MARCOM_REPORTING_TENANT", TENANT),
+               MARCOM_AUDIT_CONNECTION_ID=os.environ.get("MARCOM_AUDIT_CONNECTION_ID", str(UUID(int=0x1001))),
+               MARCOM_AUDIT_ACCOUNT_ID=os.environ.get("MARCOM_AUDIT_ACCOUNT_ID", "123"))
+    env.pop("MARCOM_PILOT_WORKER_DB", None)
+    env["MARCOM_PILOT_PROFILES"] = "[]"
+    env["MARCOM_FIXTURE_SESSION"] = op_token
+
+    if not has_orgs:
+        for kind, initial in (("ads", 3), ("sales", 5)):
+            assert cli_import(env, kind)["changed_rows"] == initial
+            assert cli_import(env, kind)["changed_rows"] == 0
+        seed(env, TENANT, False)
+        attribution_fixture(env, TENANT)
+        print("PERSISTENT_ENGINE: initialized durable Postgres volume marcom-engine-pgdata", flush=True)
+    else:
+        print("PERSISTENT_ENGINE: recovered durable Postgres volume marcom-engine-pgdata with existing data intact", flush=True)
+
+    web = subprocess.Popen([sys.executable, "-B", str(ROOT / "apps" / "web" / "server.py"), "--port", str(args.port)],
+                           env=env, stdout=subprocess.PIPE, text=True)
+    url = web.stdout.readline().strip().removeprefix("MarCom OS ")
+    if not url:
+        raise RuntimeError("Dashboard could not start")
+    print("Dashboard " + url, flush=True)
+    try:
+        return web.wait()
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if web.poll() is None:
+            web.terminate()
+            web.wait()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test", action="store_true", help="run HTTP and dashboard assertions then remove the stack")
     parser.add_argument("--browser", action="store_true", help="also run Playwright Chromium in test mode")
     parser.add_argument("--keep", action="store_true", help="keep disposable dashboard and database after verification")
+    parser.add_argument("--persistent", action="store_true", help="use durable named Docker Postgres volume preserving live data across restarts")
     parser.add_argument("--port", type=int, default=4173)
     args = parser.parse_args()
     if args.browser and not args.test:
         parser.error("--browser requires --test")
+    if args.persistent and not args.test:
+        return _ensure_persistent_engine(args)
     suffix = secrets.token_hex(6)
     db, rest, network = (f"marcom-{resource}-{suffix}" for resource in ("db", "rest", "net"))
     password, db_password = (secrets.token_hex(24) for _ in range(2))

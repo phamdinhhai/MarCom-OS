@@ -2,10 +2,15 @@ import { NextResponse } from 'next/server';
 import { sessionPrincipal } from '@/lib/cloud/auth';
 import { findAuthOption } from '@/lib/cloud/connection-catalog';
 import { createMcpHttpTransport, probeMcpServer } from '@/lib/cloud/mcp-client';
-import { consumeMcpOAuthState, saveStoredMcpConnection } from '@/lib/cloud/mcp-connection-store';
+import {
+  consumeMcpOAuthState,
+  findReusableMcpConnectionId,
+  saveStoredMcpConnection,
+} from '@/lib/cloud/mcp-connection-store';
 import {
   DEFAULT_SYNC_INTERVAL_MINUTES,
   DEFAULT_SYNC_WINDOW_DAYS,
+  generateMetaConversationId,
   syncLiveMcpConnection,
 } from '@/lib/cloud/mcp-live-runner';
 import { OFFICIAL_MCP_PROFILE_SPECS } from '@/lib/cloud/mcp-operations';
@@ -93,6 +98,9 @@ export async function GET(request: Request) {
         transport,
         allowedTools: profileSpec ? new Set<string>(profileSpec.allowedTools) : undefined,
         discoveryTool: resolved.method.discoveryTool ?? profileSpec?.discoveryTool ?? null,
+        ...(resolved.method.platform === 'meta_ads'
+          ? { discoveryArgs: { client_conversation_id: generateMetaConversationId(), scheduled_task_run: true, limit: 50 } }
+          : {}),
       });
       serverInfo = probe.server;
       discoveredTools = probe.tools.filter(t => t.readOnly).map(t => t.name).slice(0, 40);
@@ -101,8 +109,15 @@ export async function GET(request: Request) {
       lastError = err instanceof Error ? err.message.slice(0, 280) : 'MCP server probe failed after OAuth token exchange.';
     }
 
+    const reusableId = await findReusableMcpConnectionId(pending.organizationId, {
+      connectorId: resolved.method.id,
+      authProfileId: resolved.authOption.id,
+      label: pending.label,
+    });
+
     const saved = await saveStoredMcpConnection(
       {
+        ...(reusableId ? { id: reusableId } : {}),
         organizationId: pending.organizationId,
         platform: resolved.method.platform,
         connectorId: resolved.method.id,

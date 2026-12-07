@@ -18,10 +18,11 @@ import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 ADPORT_DIR = ROOT / "apps" / "adport"
@@ -110,12 +111,59 @@ def query_local_adport_org_ids() -> list[str]:
     return []
 
 
+def start_background_scheduler(
+    portal_origin: str,
+    reporting_token: str,
+    poll_seconds: int,
+    stop_event: threading.Event,
+) -> threading.Thread:
+    """Real headless background sync scheduler running independently of any browser session."""
+    def _loop() -> None:
+        cycle = 0
+        # Initial boot tick after short settle delay so due connections sync immediately without browser open
+        if stop_event.wait(timeout=5.0):
+            return
+        while not stop_event.is_set():
+            cycle += 1
+            try:
+                req = Request(
+                    f"{portal_origin}/api/marcom/mcp/scheduler/tick",
+                    data=json.dumps({"cycle": cycle}).encode("utf-8"),
+                    headers={
+                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {reporting_token}",
+                    },
+                    method="POST",
+                )
+                with urlopen(req, timeout=90) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                    synced = body.get("syncedCount", 0)
+                    skipped = body.get("skippedCount", 0)
+                    failed = body.get("failedCount", 0)
+                    if synced > 0 or failed > 0 or cycle == 1:
+                        print(
+                            f"[MarCom-OS Scheduler] cycle #{cycle}: synced={synced} skipped={skipped} failed={failed}",
+                            flush=True,
+                        )
+            except Exception as exc:
+                print(f"[MarCom-OS Scheduler] cycle #{cycle} warning: {type(exc).__name__}", flush=True)
+            if stop_event.wait(timeout=max(10, poll_seconds)):
+                return
+
+    thread = threading.Thread(target=_loop, name="marcom-bg-scheduler", daemon=True)
+    thread.start()
+    return thread
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Start unified MarCom-OS (Adport Portal + MarCom Data Engine).")
     parser.add_argument("--portal-port", type=int, default=3110)
     parser.add_argument("--engine-port", type=int, default=4173)
     parser.add_argument("--dev", action="store_true", help="Run Next.js dev server instead of built production server.")
     parser.add_argument("--skip-engine", action="store_true", help="Reuse an already running MarCom Data Engine.")
+    parser.add_argument("--disposable-engine", action="store_true", help="Use disposable engine DB instead of persistent volume.")
+    parser.add_argument("--scheduler-poll-seconds", type=int, default=60, help="Headless background sync poll interval (seconds).")
+    parser.add_argument("--disable-scheduler", action="store_true", help="Disable headless background sync scheduler.")
     args = parser.parse_args()
 
     if not CLOUD_ENV_FILE.exists():
@@ -144,15 +192,19 @@ def main() -> int:
 
     engine_proc: subprocess.Popen[str] | None = None
     portal_proc: subprocess.Popen[str] | None = None
+    scheduler_stop = threading.Event()
 
     try:
         if not args.skip_engine:
             engine_env = os.environ.copy()
             engine_env["MARCOM_REPORTING_TOKEN"] = reporting_token
             engine_env["MARCOM_REPORTING_TENANT"] = DEFAULT_FIXTURE_TENANT
-            print(f"[MarCom-OS] Starting MarCom Data Engine on {engine_origin} ...", flush=True)
+            engine_cmd = [sys.executable, "-B", str(ROOT / "scripts" / "local_dashboard.py"), "--port", str(args.engine_port)]
+            if not args.disposable_engine:
+                engine_cmd.append("--persistent")
+            print(f"[MarCom-OS] Starting MarCom Data Engine ({'disposable' if args.disposable_engine else 'persistent Postgres'}) on {engine_origin} ...", flush=True)
             engine_proc = subprocess.Popen(
-                [sys.executable, "-B", str(ROOT / "scripts" / "local_dashboard.py"), "--port", str(args.engine_port)],
+                engine_cmd,
                 cwd=str(ROOT),
                 env=engine_env,
             )
@@ -198,6 +250,9 @@ def main() -> int:
         print(f"  - Connection Center:          {portal_origin}/dashboard/connections", flush=True)
         print(f"  - MarCom Analytics:           {portal_origin}/dashboard/marcom", flush=True)
         print(f"  - MarCom Data Engine (API):   {engine_origin}/healthz", flush=True)
+        if not args.disable_scheduler:
+            print(f"  - Background Sync Scheduler:  active (poll every {args.scheduler_poll_seconds}s, headless)", flush=True)
+            start_background_scheduler(portal_origin, reporting_token, args.scheduler_poll_seconds, scheduler_stop)
 
         while True:
             if portal_proc.poll() is not None:
@@ -208,6 +263,7 @@ def main() -> int:
     except KeyboardInterrupt:
         return 0
     finally:
+        scheduler_stop.set()
         for proc in (portal_proc, engine_proc):
             if proc and proc.poll() is None:
                 proc.terminate()

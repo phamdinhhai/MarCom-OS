@@ -24,9 +24,13 @@ import { ConnectionWizard } from '@/app/dashboard/connections/connection-wizard'
 import { DELETE as deleteMcp, GET as listMcp, POST as createMcp } from '@/app/api/marcom/mcp/connections/route';
 import { POST as testMcp } from '@/app/api/marcom/mcp/connections/[id]/test/route';
 import { POST as startMcpOAuth } from '@/app/api/marcom/mcp/oauth/start/route';
+import { POST as schedulerTick } from '@/app/api/marcom/mcp/scheduler/tick/route';
 import {
   extractProviderApiError,
+  generateMetaConversationId,
   invokeReadOnlyToolWithRetry,
+  normalizeDiscoveredAccounts,
+  persistLiveSyncToEngine,
   resolveReportWindow,
 } from '@/lib/cloud/mcp-live-runner';
 
@@ -236,5 +240,136 @@ describe('V4.1 Connection Methods & Authentication Profiles', () => {
 
     const lifetime = resolveReportWindow({ preset: 'lifetime', platform: 'tiktok_ads' });
     expect(lifetime.queryLifetime).toBe(true);
+  });
+
+  it('keeps Meta token-only profiles free of unrelated developer app fields, enforces Bearer auth on headless scheduler tick, and posts durable live sync payloads to Data Engine', async () => {
+    const metaMcp = CONNECTION_METHOD_CATALOG.find(item => item.id === 'meta_official_mcp');
+    const metaSys = metaMcp?.authOptions.find(o => o.id === 'system_user_token');
+    const metaUser = metaMcp?.authOptions.find(o => o.id === 'user_access_token');
+    expect(metaSys?.fields.map(f => f.name)).toEqual(['label', 'endpoint_url', 'access_token']);
+    expect(metaUser?.fields.map(f => f.name)).toEqual(['label', 'endpoint_url', 'access_token']);
+    expect(metaSys?.requiredScopes).toEqual(['ads_mcp_management', 'ads_read']);
+
+    const metaNative = CONNECTION_METHOD_CATALOG.find(item => item.id === 'meta_native_api');
+    const nativeSys = metaNative?.authOptions.find(o => o.id === 'system_user_token');
+    expect(nativeSys?.fields.filter(f => f.required).map(f => f.name)).toEqual(['access_token']);
+
+    process.env.MARCOM_REPORTING_TOKEN = 'test-scheduler-bearer-secret';
+    process.env.MARCOM_ANALYTICS_ORIGIN = 'http://127.0.0.1:4173';
+    process.env.MARCOM_REPORTING_TENANT_MAP = JSON.stringify({ [ORG_ID]: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+
+    const deniedResp = await schedulerTick(new Request('http://localhost:3110/api/marcom/mcp/scheduler/tick', {
+      method: 'POST',
+      headers: { authorization: 'Bearer wrong-token' },
+    }));
+    expect(deniedResp.status).toBe(403);
+
+    const okResp = await schedulerTick(new Request('http://localhost:3110/api/marcom/mcp/scheduler/tick', {
+      method: 'POST',
+      headers: { authorization: 'Bearer test-scheduler-bearer-secret', 'content-type': 'application/json' },
+      body: JSON.stringify({ cycle: 1 }),
+    }));
+    expect(okResp.status).toBe(200);
+    const tickBody = await okResp.json() as { ok: boolean; cycle: number; totalConnections: number };
+    expect(tickBody.ok).toBe(true);
+    expect(tickBody.cycle).toBe(1);
+    expect(tickBody.totalConnections).toBe(0);
+
+    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(url)).toBe('http://127.0.0.1:4173/reporting/live-ingest');
+      expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer test-scheduler-bearer-secret');
+      return Response.json({
+        ok: true,
+        job_id: '33333333-3333-4333-8333-333333333333',
+        daily_changed: 30,
+        campaigns_changed: 40,
+        campaign_daily_changed: 120,
+        entities_changed: 25,
+        social_profiles_changed: 0,
+        social_posts_changed: 0,
+      });
+    }));
+
+    const receipt = await persistLiveSyncToEngine({
+      organizationId: ORG_ID,
+      connectionId: '44444444-4444-4444-8444-444444444444',
+      provider: 'tiktok',
+      resource: 'provider.ads',
+      windowStart: '2026-11-08',
+      windowEnd: '2026-12-07',
+      idempotencyKey: 'test:key:1',
+      daily: [{ asset_id: '123', source_date: '2026-12-01', spend: 100000 }],
+    });
+    expect(receipt.persisted).toBe(true);
+    expect(receipt.dailyChanged).toBe(30);
+    expect(receipt.campaignDailyChanged).toBe(120);
+  });
+
+  it('normalizes Meta Official MCP ad_accounts (including mcpEnabled/queryable), generates 20-char conversation ID, and deduplicates reconnects', async () => {
+    const cid = generateMetaConversationId();
+    expect(cid).toMatch(/^[A-Za-z0-9]{20}$/);
+
+    const parsed = normalizeDiscoveredAccounts({
+      ad_accounts: [
+        {
+          ad_account_id: '797839443363250',
+          ad_account_name: 'EDA90',
+          business_name: 'EDTE CORP 2',
+          is_ads_mcp_enabled: true,
+          is_queryable: true,
+          account_status: 'ACTIVE',
+          currency: 'VND',
+        },
+        {
+          ad_account_id: '1606503820588574',
+          ad_account_name: 'EDA92',
+          is_ads_mcp_enabled: false,
+          is_queryable: true,
+          account_status: 'ACTIVE',
+          currency: 'VND',
+          is_ads_mcp_disabled_reason: 'Ads MCP is gradually being rolled out.',
+        },
+      ],
+    });
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0]).toMatchObject({ id: '797839443363250', name: 'EDA90', businessName: 'EDTE CORP 2', mcpEnabled: true, queryable: true });
+    expect(parsed[1]).toMatchObject({ id: '1606503820588574', name: 'EDA92', mcpEnabled: false, unavailableReason: 'Ads MCP is gradually being rolled out.' });
+
+    mocks.probeMcpServer.mockResolvedValue({
+      server: { name: 'meta-ads-mcp', version: '1.0.0' },
+      tools: [{ name: 'ads_get_ad_accounts', description: 'List accounts', readOnly: true }],
+      discoveryTool: 'ads_get_ad_accounts',
+      discoveryResult: { structuredContent: { ad_accounts: [{ ad_account_id: '797839443363250' }] } },
+    });
+
+    const first = await createMcp(new Request('http://localhost:3110/api/marcom/mcp/connections', {
+      method: 'POST',
+      headers: { origin: 'http://localhost:3110', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: ORG_ID,
+        connectorId: 'meta_official_mcp',
+        authProfileId: 'system_user_token',
+        label: 'Meta Reconnect Test',
+        endpointUrl: 'https://mcp.facebook.com/ads',
+        accessToken: 'EAA-token-v1',
+        verifyNow: false,
+      }),
+    }));
+    const second = await createMcp(new Request('http://localhost:3110/api/marcom/mcp/connections', {
+      method: 'POST',
+      headers: { origin: 'http://localhost:3110', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: ORG_ID,
+        connectorId: 'meta_official_mcp',
+        authProfileId: 'system_user_token',
+        label: 'Meta Reconnect Test',
+        endpointUrl: 'https://mcp.facebook.com/ads',
+        accessToken: 'EAA-token-v2',
+        verifyNow: false,
+      }),
+    }));
+    const id1 = ((await first.json()) as { connection: { id: string } }).connection.id;
+    const id2 = ((await second.json()) as { connection: { id: string } }).connection.id;
+    expect(id2).toBe(id1);
   });
 });

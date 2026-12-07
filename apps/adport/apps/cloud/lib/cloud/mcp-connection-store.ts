@@ -9,7 +9,14 @@ export interface StoredMcpAccount {
   id: string;
   name: string;
   currency?: string | null;
+  timezone?: string | null;
   status?: string | null;
+  businessName?: string | null;
+  /** false when the provider says the account cannot be queried through this connection. */
+  queryable?: boolean | null;
+  /** Meta only: false while Ads MCP is still rolling out for this ad account. */
+  mcpEnabled?: boolean | null;
+  unavailableReason?: string | null;
   spend?: number | null;
   impressions?: number | null;
   clicks?: number | null;
@@ -56,6 +63,12 @@ export interface StoredMcpSyncState {
   lastSyncMessage: string | null;
   accountsSynced: number;
   rowsSynced: number;
+  postgresPersisted?: boolean;
+  postgresJobId?: string | null;
+  dailyRowsPersisted?: number;
+  campaignRowsPersisted?: number;
+  totalCampaignsOnPlatform?: number;
+  completeCoverage?: boolean;
 }
 
 export interface StoredMcpConnectionSummary {
@@ -166,6 +179,30 @@ export async function listStoredMcpConnections(organizationId: string): Promise<
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+export async function listAllStoredMcpConnections(): Promise<StoredMcpConnectionSummary[]> {
+  const vault = await readVault();
+  return vault.connections
+    .map(record => record.summary)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/**
+ * Reconnect semantics: re-authorizing the same connector/auth profile/label updates the existing
+ * connection instead of creating a duplicate that would compete for the same external accounts.
+ */
+export async function findReusableMcpConnectionId(
+  organizationId: string,
+  match: { connectorId: string; authProfileId: string; label: string },
+): Promise<string | undefined> {
+  const vault = await readVault();
+  return vault.connections.find(
+    item => item.summary.organizationId === organizationId
+      && item.summary.connectorId === match.connectorId
+      && item.summary.authProfileId === match.authProfileId
+      && item.summary.label === match.label,
+  )?.summary.id;
+}
+
 export async function getStoredMcpConnection(organizationId: string, connectionId: string): Promise<{
   summary: StoredMcpConnectionSummary;
   secret: StoredMcpSecretPayload;
@@ -192,10 +229,17 @@ export async function saveStoredMcpConnection(
   const existingIndex = vault.connections.findIndex(
     item => item.summary.organizationId === input.organizationId && item.summary.id === id,
   );
+  const previous = existingIndex >= 0 ? vault.connections[existingIndex]!.summary : null;
   const summary: StoredMcpConnectionSummary = {
     ...input,
+    // Reconnect keeps discovered assets, selection, last report and sync schedule.
+    ...(previous?.discoveredAccounts ? { discoveredAccounts: previous.discoveredAccounts } : {}),
+    ...(previous?.discoveredAccounts ? { discoveredAccountCount: previous.discoveredAccountCount } : {}),
+    ...(previous?.selectedAccountIds ? { selectedAccountIds: previous.selectedAccountIds } : {}),
+    ...(previous?.lastLiveReport ? { lastLiveReport: previous.lastLiveReport } : {}),
+    ...(previous?.syncState ? { syncState: previous.syncState } : {}),
     id,
-    createdAt: existingIndex >= 0 ? vault.connections[existingIndex]!.summary.createdAt : now,
+    createdAt: previous ? previous.createdAt : now,
     hasSecret,
   };
   const secretCiphertext = hasSecret
