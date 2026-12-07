@@ -29,7 +29,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from csv_import import MAX_BYTES, parse_csv, supabase_request
 from provider_fixtures import DAY, FIXTURES, run_fixture
-from provider_operations import LABELS, available, profile_for, run as run_provider_operation, timestamp
+from provider_operations import LABELS, available, profile_diagnostic, profile_for, run as run_provider_operation, timestamp
 
 PAGES = {
     "overview": "Overview", "advertising": "Advertising performance",
@@ -838,8 +838,9 @@ def integration_panel(token, tenant, scope, cfg, role, reporting_zone):
             expiry = timestamp(connection["expires_at"])
             status = ("Revoked" if connection["revoked_at"] else "Expired" if expiry and expiry <= now else connection["status"].title())
             origin = "Provider fixture" if fixture else "Verified live" if verified else "Live verification pending"
-            has_profile = not fixture and profile_for(asset | {"tenant_id": tenant}) is not None
-            auth = "Fixture access only · Provider approval pending" if fixture else status + (" · Owner-managed" if has_profile else " · Owner profile missing")
+            profile_status = None if fixture else profile_diagnostic(asset | {"tenant_id": tenant})
+            auth = ("Fixture access only · Provider approval pending" if fixture
+                    else status + " · " + profile_status["summary"])
             history = [item for item in syncs if item["connection_id"] == connection["id"] and item["partition_key"] == asset["asset_id"]]
             success = max((item["last_success_at"] for item in history if item["last_success_at"]), default=None)
             when = local_time(success, reporting_zone) or "—"
@@ -848,6 +849,8 @@ def integration_panel(token, tenant, scope, cfg, role, reporting_zone):
                     ("Granted capabilities", ", ".join(LABELS[op] for op in operations if op not in ("connect", "disconnect")) or "—"),
                     ("Fixture verification", "Fixture tested" if fixture else "—"), ("Live verification", "—" if fixture else origin),
                     ("Last fixture sync", when if fixture else "—"), ("Last live sync", "—" if fixture else when), ("Sync error", errors))
+            if profile_status and profile_status["status"] == "invalid":
+                info = info + (("Profile validation", profile_status["summary"]),)
             body = '<dl class="connection-facts">' + "".join(
                 f'<dt>{escape(label)}</dt><dd>{escape(value)}</dd>' for label, value in info) + '</dl>'
             if operations:
