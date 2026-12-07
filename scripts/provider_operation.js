@@ -106,4 +106,16 @@ async function main() {
   }
 }
 
-main().catch(() => { process.exitCode = 1; });
+const ERROR_CATEGORIES = new Set(['auth', 'permission', 'rate_limit', 'schema', 'transient', 'validation']);
+
+function errorCategory(error) {
+  if (error && ERROR_CATEGORIES.has(error.category)) return error.category;
+  if (error?.code === '42501') return 'permission';
+  if (error instanceof TypeError) return 'validation';
+  return 'transient';
+}
+
+main().catch((error) => {
+  process.stderr.write(JSON.stringify({ category: errorCategory(error) }));
+  process.exitCode = 1;
+});

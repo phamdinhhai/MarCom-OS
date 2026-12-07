@@ -91,6 +91,9 @@ def available(tenant, role, connection, asset):
     return operations + [op for op in reads if fixture or op in profile["operations"]]
 
 
+ALLOWED_ERROR_CATEGORIES = frozenset({"auth", "permission", "rate_limit", "schema", "transient", "validation"})
+
+
 def run(asset, operation, day, record_id, key):
     fixture = asset["source_type"] == "provider_fixture"
     profile = None if fixture else profile_for(asset)
@@ -109,5 +112,12 @@ def run(asset, operation, day, record_id, key):
                             input=json.dumps(request), text=True, encoding="utf-8", env=child_env,
                             capture_output=True, timeout=35 if operation in RESOURCES else 22)
     if result.returncode:
-        raise RuntimeError("Provider operation failed")
+        category = None
+        try:
+            payload = json.loads(result.stderr or "{}")
+            if isinstance(payload, dict) and payload.get("category") in ALLOWED_ERROR_CATEGORIES:
+                category = payload["category"]
+        except ValueError:
+            category = None
+        raise RuntimeError(f"Provider operation failed ({category})" if category else "Provider operation failed")
     return json.loads(result.stdout)

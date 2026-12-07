@@ -616,6 +616,18 @@ def breakdown_rows(token, scope, currency, start, end):
     return [{"channel": row["channel"], "value": float(row["net"]) if row["known"] else None} for row in revenue.values()]
 
 
+def parse_date_param(params, key, default=None):
+    if key not in params:
+        if default is None:
+            raise ValueError(f"Missing {key} date")
+        return date.fromisoformat(default).isoformat()
+    values = params[key]
+    raw = values[0] if values else ""
+    if not raw:
+        raise ValueError(f"Empty {key} date")
+    return date.fromisoformat(raw).isoformat()
+
+
 def reporting_summary(token, tenant, start, end, compare):
     org, _ = context(token, tenant)
     currency = org["base_currency"]
@@ -643,7 +655,10 @@ def reporting_summary(token, tenant, start, end, compare):
     spend = {}
     for row in ads:
         key = (PROVIDER_NAMES.get(row["provider"], row["provider"]), SOURCE_LABELS.get(row["source_type"], row["source_type"]))
-        spend[key] = spend.get(key, Decimal("0")) + Decimal(str(row["spend"])) if row["spend"] is not None else None
+        if row["spend"] is None or (key in spend and spend[key] is None):
+            spend[key] = None
+        else:
+            spend[key] = spend.get(key, Decimal("0")) + Decimal(str(row["spend"]))
     spend_breakdown = [{"channel": f"{key[0]} · {key[1]}", "value": float(value) if value is not None else None}
                        for key, value in spend.items()]
     connection_rows = connections(token, scope)
@@ -1361,12 +1376,12 @@ class Dashboard(BaseHTTPRequestHandler):
             read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
             expected_tenant = os.environ.get("MARCOM_REPORTING_TENANT")
             supplied = self.headers.get("Authorization", "")
-            params = parse_qs(path.query)
+            params = parse_qs(path.query, keep_blank_values=True)
             if not expected_token or supplied != "Bearer " + expected_token or params.get("tenant", [""])[0] != expected_tenant:
                 return self.json(403, {"error": "Reporting scope unavailable"})
             try:
-                start = date.fromisoformat(params.get("from", [DAY])[0]).isoformat()
-                end = date.fromisoformat(params.get("to", [start])[0]).isoformat()
+                start = parse_date_param(params, "from", default=DAY)
+                end = parse_date_param(params, "to", default=start)
                 result = reporting_summary(read_token, expected_tenant, start, end, params.get("compare", [""])[0] == "1")
                 return self.json(200, json_safe(result))
             except (ValueError, AccessDenied, HTTPError):
@@ -1376,12 +1391,12 @@ class Dashboard(BaseHTTPRequestHandler):
             read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
             expected_tenant = os.environ.get("MARCOM_REPORTING_TENANT")
             supplied = self.headers.get("Authorization", "")
-            params = parse_qs(path.query)
+            params = parse_qs(path.query, keep_blank_values=True)
             if not expected_token or supplied != "Bearer " + expected_token or params.get("tenant", [""])[0] != expected_tenant:
                 return self.json(403, {"error": "Reporting scope unavailable"})
             try:
-                start = date.fromisoformat(params.get("from", [DAY])[0]).isoformat()
-                end = date.fromisoformat(params.get("to", [start])[0]).isoformat()
+                start = parse_date_param(params, "from", default=DAY)
+                end = parse_date_param(params, "to", default=start)
                 return self.json(200, json_safe(commerce_report(read_token, expected_tenant, start, end)))
             except (ValueError, AccessDenied, HTTPError):
                 return self.json(400, {"error": "Invalid commerce request"})
@@ -1402,13 +1417,13 @@ class Dashboard(BaseHTTPRequestHandler):
             read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
             expected_tenant = os.environ.get("MARCOM_REPORTING_TENANT")
             supplied = self.headers.get("Authorization", "")
-            params = parse_qs(path.query)
+            params = parse_qs(path.query, keep_blank_values=True)
             if not expected_token or supplied != "Bearer " + expected_token or params.get("tenant", [""])[0] != expected_tenant:
                 return self.json(403, {"error": "Reporting scope unavailable"})
             try:
                 connection_id = str(UUID(params["connection"][0]))
                 account = params["account"][0]
-                day = date.fromisoformat(params.get("day", [DAY])[0]).isoformat()
+                day = parse_date_param(params, "day", default=DAY)
                 return self.json(200, json_safe(audit_result(read_token, expected_tenant, connection_id, account, day)))
             except (KeyError, ValueError, AccessDenied, HTTPError):
                 return self.json(400, {"error": "Invalid audit request"})
@@ -1551,12 +1566,12 @@ class Dashboard(BaseHTTPRequestHandler):
         if path.path == "/provider-direct-read":
             try:
                 token = self.token()
-                form = parse_qs(self.read_body(4096).decode())
+                form = parse_qs(self.read_body(4096).decode(), keep_blank_values=True)
                 tenant = str(UUID(form["tenant"][0]))
                 connection_id = str(UUID(form["connection"][0]))
                 asset_id = form["asset"][0]
                 operation = form["operation"][0]
-                day = form.get("day", [DAY])[0]
+                day = form.get("day", [""])[0]
                 record_id = form.get("record", [""])[0]
                 if operation not in LABELS or len(asset_id) > 128:
                     raise ValueError("Invalid direct operation")
@@ -1611,15 +1626,28 @@ class Dashboard(BaseHTTPRequestHandler):
                 status = 403 if exc.code in (401, 403) else 502
                 exc.close()
                 return self.json(status, {"error": "Provider operation unavailable"})
-            except (OSError, RuntimeError):
+            except RuntimeError as exc:
+                detail = str(exc)
+                allowed_errors = {
+                    "Provider operation unavailable",
+                    "Provider operation failed",
+                    "Provider operation failed (auth)",
+                    "Provider operation failed (permission)",
+                    "Provider operation failed (rate_limit)",
+                    "Provider operation failed (schema)",
+                    "Provider operation failed (transient)",
+                    "Provider operation failed (validation)",
+                }
+                return self.json(502, {"error": detail if detail in allowed_errors else "Provider read or sync failed"})
+            except OSError:
                 return self.json(502, {"error": "Provider read or sync failed"})
         if path.path == "/marketing-audit":
             try:
                 token = self.token()
-                form = parse_qs(self.read_body(4096).decode())
+                form = parse_qs(self.read_body(4096).decode(), keep_blank_values=True)
                 tenant = str(UUID(form["tenant"][0]))
-                start = date.fromisoformat(form.get("from", [form.get("day", [DAY])[0]])[0]).isoformat()
-                end = date.fromisoformat(form.get("day", [DAY])[0]).isoformat()
+                end = parse_date_param(form, "day", default=DAY)
+                start = parse_date_param(form, "from", default=end)
                 org, role = context(token, tenant)
                 if role not in ("operator", "admin"):
                     raise AccessDenied()
