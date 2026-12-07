@@ -33,6 +33,7 @@ const TIKTOK_REDIRECT_URI_ENV = 'MARCOM_TEST_TIKTOK_MCP_REDIRECT_URI';
 
 const ORIGINAL_ENV = {
   MARCOM_MCP_ENDPOINT_REGISTRY: process.env.MARCOM_MCP_ENDPOINT_REGISTRY,
+  MARCOM_REPORTING_TENANT_MAP: process.env.MARCOM_REPORTING_TENANT_MAP,
   [FIXTURE_TOKEN_ENV]: process.env[FIXTURE_TOKEN_ENV],
   [META_CLIENT_ID_ENV]: process.env[META_CLIENT_ID_ENV],
   [META_REDIRECT_URI_ENV]: process.env[META_REDIRECT_URI_ENV],
@@ -179,6 +180,7 @@ function post(body: unknown, origin = 'http://localhost:3100') {
 describe('approved MCP operational boundary and worker read mapping', () => {
   beforeEach(() => {
     process.env[FIXTURE_TOKEN_ENV] = FIXTURE_TOKEN_VALUE;
+    process.env.MARCOM_REPORTING_TENANT_MAP = JSON.stringify({ [ORG_ID]: TENANT_ID });
     sessionPrincipal.mockResolvedValue({
       organizationId: ORG_ID,
       userId: '22222222-2222-4222-8222-222222222222',
