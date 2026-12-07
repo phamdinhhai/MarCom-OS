@@ -1,5 +1,21 @@
 # Current state — handoff snapshot
 
+## 2026-12-07 V4.0/V4.1 internal single-user product & live TikTok Official MCP auto-sync (`f038569`)
+
+- **Operating mode:** Internal single-user product first (`MARCOM_INTERNAL_SINGLE_USER=1` default via `npm.cmd run product:start` / `scripts/start_product.py`). Adport Cloud (`http://localhost:3110`) is the sole User Portal; MarCom Data Engine (`http://127.0.0.1:4173`) runs internally behind server-side Bearer reporting/action bridges.
+- **UI & Connection Architecture (V4.1):**
+  - Replaced legacy mixed connection panels with a 3-tab SaaS **Connections Hub** (`/dashboard/connections`: `Active connections`, `Platform catalog`, `Fixture & Data Engine`), `+ Connect platform` 3-step modal separating **Platform/Product Family → Integration/Runtime → Authentication Profile**, real official color brand SVG logos (`components/logos.tsx`), and **Google Inter + JetBrains Mono** typography.
+  - Added dedicated **Campaign Explorer** (`/dashboard/marcom/campaigns`) and **Social Analytics** (`/dashboard/marcom/social`), simplified single-user sidebar, AES-256-GCM encrypted server-side MCP vault (`.marcom-vault/mcp-connections.enc.json`, gitignored), and direct encrypted token onboarding (`POST /api/connections/[provider]/direct`).
+- **First LIVE Authorized Platform Reads & Auto-Sync (Read-Only):**
+  - **TikTok Business Official MCP** (`tt-ads-mcp-layer v4.0.0`, OAuth 2.0 + S256 PKCE + Dynamic Client Registration + RFC 8707 `resource`): live connected with **31 read-only tools**, **8 authorized advertiser accounts** (`7` `STATUS_ENABLE`, `5` active with spend). Auto-synced last 30 days (`2026-11-08 → 2026-12-07`) across all enabled accounts in batched chunks of 5: **185,465,746 VND spend**, **5,241,876 impressions**, **27,165 clicks** (`0.52%` CTR), **2,632 platform conversions** (`70,466 VND` avg CPA), and **100 synced campaign rows** (top 40 rendered in Campaign Explorer, KPIs surfaced on Connections, Campaign Explorer, and Overview with strict `● Verified live` provenance separate from `Provider fixture` rows).
+  - **TikTok Social Official MCP** (OAuth 2.0 + S256 PKCE + DCR): live connected with **23 read-only tools**, discovered organic profile and synced **3 live organic posts** (`account_user_post_list_get`), separated from paid Ads metrics.
+  - **Automatic Sync Mechanism:** immediate auto-sync on OAuth/token connect (`oauth/callback` & `POST /api/marcom/mcp/connections`), single-flight stale-while-revalidate refresh (`auto_sync_if_due`, configurable `15m / 60m / 6h / manual`), automatic exponential-backoff retry on TikTok QPS `40100`, and strict 365-day custom range validation + `7D / 30D / 90D / Lifetime / Custom` presets.
+- **Verification:** `npx vitest run test/v41-connection-center-mcp.test.tsx` **4/4 passed**; full Cloud Vitest **1,207 passed / 155 files** (4 pre-existing upstream env-domain/PDF-worker failures unrelated to MarCom); `tsc --noEmit` and `next build` (**53 routes**) passed with 0 errors; live authenticated Chromium E2E across Connections, Campaign Explorer, and Overview passed with **0 console/HTTP errors**. No secrets or tokens logged or committed.
+- **Open blockers & release gate:**
+  - **Meta Ads live connection** pending Owner System User / User Access Token or Meta App ID + Secret + Login Config ID (Meta blocks public DCR on `https://mcp.facebook.com/ads`).
+  - **Durable Postgres persistence of live MCP daily rows** (promoting encrypted vault snapshots into `ad_metrics_daily` with `source_type = 'verified_live'`) and **TikTok Social live section on `/dashboard/marcom/social`** remain next implementation tasks.
+  - **Google Ads, Shopee, TikTok Shop, KiotViet** remain `FIXTURE_VERIFIED`; **Zalo** remains policy-gated; all provider writes remain disabled. **Release gate remains NO-GO** pending Meta/Commerce live verification, durable historical sync, security audit, and Owner UAT.
+
 ## 2026-12-05 P0-014 integrated browser verification
 
 - Authenticated Chromium ran against reconstructed Adport `69c7b74e` at `http://localhost:3110` while MarCom Analytics ran at `http://127.0.0.1:4173`.
@@ -76,29 +92,29 @@
 - Verification: `npm.cmd test` passed 20/20; `python -u -B scripts/local_dashboard.py --test` passed disposable CSV, six-provider fixture jobs, attribution, eight dashboard screens, direct reads, pending activation, tenant/role denial and disconnect checks.
 - This is fixture-backed local verification only. Live KiotViet retailer credentials, approved branch authorization, vault enrollment, live reads and live synchronization remain blocked externally; release remains NO-GO.
 
-Last updated 2026-12-07, Meta/TikTok priority connectivity wave. [Task board](TASKS.md) · [Session log](SESSION_LOG.md)
+Last updated 2026-12-07, V4.1 live TikTok Official MCP auto-sync (`f038569`). [Task board](TASKS.md) · [Session log](SESSION_LOG.md)
 
 | Area | State |
 |---|---|
-| Workspace | Local implementation checkpoint `22368aa` on `main`, preserving P0-004/P0-005 history. |
-| Database | Seven Supabase migrations. Scoped provider assets, local activation/revoke, atomic writer, provenance-aware reports, worker fences and disposable `pg_dump`/`pg_restore` rehearsal tested on Postgres 17.12. |
-| CSV fallback | HTTP preview/commit/replay through PostgREST. The original CSV report still reconciles 100m spend, 470m net revenue, 4.70× MER and 80m contribution. |
-| Ads | Meta, Google Ads and TikTok Ads complete disposable fixture reads and durable persistence. Account and campaign discovery and daily Ads metrics display by origin. |
-| Sales | Shopee, TikTok Shop and KiotViet complete disposable fixture reads and durable order/return evidence. Source totals are available for review. Settled provider revenue is unknown. |
-| Scheduler | Scoped Node runner exercises claim, idempotent writes and checkpoint. Inactive n8n export prepared. Runtime scheduling and production endpoint await approval. |
-| Product dashboard | Bootstrap and Chart.js Overview, scoped campaign explorer, filtered commerce orders/returns, P&L cost coverage and provider cards. Overview and Profitability export the scoped period Summary CSV. Meta campaign/day direct metrics verified locally. Metabase is optional. |
-| Fork-first candidates | Adport Cloud `v0.19.1` boots and supports local authenticated navigation at `http://127.0.0.1:3000` in isolated ForkLab. Nalarin clean Docker migration fails before frontend startup. VentaSync Community sign-in serves at `http://127.0.0.1:4182`. |
-| Bridge | Adport fork `b03672dd` adds native `/dashboard/marcom` reporting. Fixture mapping displays KPI, comparison, trend, channel breakdown and provenance. Health and bridge diagnostics remain secondary. Live tenant mapping and direct live reporting remain open. |
-| Marketing audit | Native MarCom page exposes server-side Claude Ads audit execution and keeps insufficient-data states explicit. Live provider audit and score remain unverified. |
-| Release | NO-GO. G02 remains REVIEW with full-suite findings, private runtime verification and parts of T18 open. Live provider access, settlement, approved operations and owner UAT remain open. |
+| Workspace | Local `main` at `f038569` (monorepo with integrated `apps/adport` + root MarCom Data Engine; 3 protected untracked files preserved). |
+| Database | Nine Supabase migrations. Scoped provider assets, local activation/revoke, atomic writer, attribution events/results, provenance-aware reports, worker fences and disposable `pg_dump`/`pg_restore` rehearsal tested on Postgres 17.12. |
+| CSV fallback | HTTP preview/commit/replay through PostgREST. Original CSV fixture still reconciles 100m spend, 470m net revenue, 4.70× MER and 80m contribution. |
+| Ads | **TikTok Ads (Official MCP)** is `LIVE_READ_VERIFIED` across 7 enabled / 5 active accounts (30d live spend `185,465,746 VND`, 100 campaign rows, auto-sync enabled). Meta Ads and Google Ads are `FIXTURE_VERIFIED` (Meta Official MCP 3 auth profiles + Direct Token ready; awaiting Owner token/App ID). |
+| Social / Organic | **TikTok Social (Official MCP)** is `LIVE_READ_VERIFIED` (profile + 3 organic posts synced on Connection Hub). Facebook Pages & Instagram Business have UI/contract readiness (`Fixture preview`) pending live Page/IG tokens. |
+| Sales | Shopee (including HMAC webhook), TikTok Shop and KiotViet complete disposable fixture reads and durable order/return evidence. Settled provider revenue remains `Unknown`. Live credentials pending. |
+| Scheduler / Sync | Live MCP uses on-connect auto-sync + single-flight stale-while-revalidate (`15m/60m/6h/manual`). Data Engine scoped Node worker exercises claim, idempotent writes and checkpoint; inactive n8n export prepared awaiting internal deployment approval. |
+| Product dashboard | Single-user Adport Cloud portal (`http://localhost:3110`) with Google Inter typography, real brand SVG logos, SaaS Connection Hub, Campaign Explorer (live MCP + fixture comparison), Social Analytics, Overview, Commerce, Attribution, and Marketing Audit. |
+| Bridge | Server-side Bearer reporting/action bridges (`/reporting/summary`, `/reporting/advertising`, `/reporting/commerce`, `/reporting/attribution`, `/reporting/connections`, `/reporting/audit`, `/reporting/provider-action`) keep auth boundaries and credentials isolated server-side. |
+| Marketing audit | Native `/dashboard/marcom` executes read-only Claude Ads diagnostics on mapped snapshots and keeps insufficient-data states explicit. |
+| Release | **NO-GO.** TikTok Ads/Social Official MCP read-only live sync is verified locally; Meta Ads live read, durable Postgres live daily ingestion, Commerce live reads, security audit, and Owner UAT remain open. |
 
 ## Next actions
 
-1. AUTH-01B — record approved tenant, asset/scope grants, app review, vault references and rotation owners by operation. Provision the first pilot profile from secret storage. [Runbook](../engineering/RUNBOOK.md)
-2. ADS-01B / SALES-01B — run bounded live Ads and order/return reads on authorized accounts. Confirm settlement/source-of-truth policy before promoting native commerce evidence into settled revenue.
-3. JOB-01B — deploy the authenticated worker endpoint and verify the inactive workflow in an approved private n8n instance.
-4. DEMO-01B / SEC-01 — verify the private product dashboard authorization and release gates with approved data. Evaluate optional Metabase separately.
-5. FORK-03 — continue T18 through approved asset mapping, direct read and subsystem failure. The local fork audit and protected link are verified. Keep the existing dashboard available as the fallback.
+1. **Meta Ads Live Connection (`AUTH-01B` / `ADS-01B`):** Connect Owner's Meta Ads System User Token / User Access Token (or Meta App ID + Secret) via Connections Hub `+ Connect platform → Meta Ads` to run bounded live reads alongside TikTok Ads.
+2. **Durable Live Sync to Postgres (`V41-04`):** Persist live Official MCP daily/campaign metrics into MarCom Data Engine `ad_metrics_daily` / `campaigns` with `source_type = 'verified_live'` to unlock daily trend charts, cross-platform Meta vs TikTok comparison, and Attribution linking.
+3. **Social Analytics Live Surface (`V41-05`):** Render live TikTok Social Official MCP profile & organic post metrics directly on `/dashboard/marcom/social` (separate from fixture preview).
+4. **Commerce Live & Settlement Policy (`SALES-01B` / `G11`):** Provision authorized Shopee / TikTok Shop / KiotViet credentials and confirm canonical settlement/source-of-truth rules.
+5. **Security & Owner UAT (`SEC-01` / `QA-02` / `G16`):** Complete full security check, reconciliation UAT, and private deployment sign-off before any release promotion.
 
 VND and Asia/Ho_Chi_Minh remain provisional defaults. [Decision](../adr/0006-provider-evidence-and-optional-bi.md) · [Evidence](../evidence/P0-003.md)
 

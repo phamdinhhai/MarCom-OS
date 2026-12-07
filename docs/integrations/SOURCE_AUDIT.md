@@ -84,3 +84,11 @@ See [notices](../../third-party-notices/README.md) and [P0-005 evidence](../evid
 | Claude Ads `660b53340df3a0fb58347d3b4ea5bd4feff3145b` | Existing MarCom offline runner executes normalized snapshots. Unsupported platform and insufficient-data states remain explicit. | MIT. | ADOPT as read-only diagnostics on approved snapshots. |
 
 See [P0-006 runtime evidence](../evidence/P0-006.md). Screenshots are sanitized local test UI only. No live provider operation is verified.
+
+## V4.1 Official MCP live verification & runtime audit (2026-12-07)
+
+| Service / endpoint | Runtime evidence (`0a9992c` .. `f038569`) | Auth / security boundary | Decision |
+|---|---|---|---|
+| **TikTok Business Official MCP** (`https://business-api.tiktok.com/open_mcp/tt-ads-mcp-layer`, `tt-ads-mcp-layer v4.0.0`) | Live Streamable HTTP MCP handshake + `listTools` discovered 31 read-only tools. Live OAuth 2.0 + S256 PKCE + DCR + RFC 8707 `resource` passed with TikTok Business account (no Developer account required). Live `auth_advertiser_get`, `advertiser_info_get`, and batched `report_integrated_get` synced 8 accounts (5 active) & 100 campaign rows. Handled shared-gateway QPS `40100` retry and 365-day custom range limit. | Read-only allowlist enforced in `mcp-live-runner.ts`; tokens & refresh tokens stored server-side with AES-256-GCM in gitignored `.marcom-vault/mcp-connections.enc.json`. Zero writes executed. | **ADOPT (Read-Only Live Verified)** |
+| **TikTok Social Official MCP** (Official TikTok Social MCP endpoint) | Live Streamable HTTP MCP handshake + `listTools` discovered 23 read-only tools via OAuth 2.0 + S256 PKCE + DCR. Live `account_user_get` and `account_user_post_list_get` synced organic profile and 3 posts cleanly separated from Ads spend. | Same AES-256-GCM server-side vault & read-only allowlist. Zero writes executed. | **ADOPT (Read-Only Live Verified)** |
+| **Meta Ads Official MCP** (`https://mcp.facebook.com/ads`, Graph `v27.0`) | Verified endpoint rejects public DCR (`400: Dynamic registration is not available for this client`). Connection Hub exposes all 3 official Meta MCP auth profiles (Employee System User Token, User Access Token, OAuth Login for Business with numeric App ID validation) + direct token API. | Server-side AES-256-GCM vault; pending Owner token or Meta App ID + Secret. | **ADOPT (Ready — Pending Owner Credentials)** |

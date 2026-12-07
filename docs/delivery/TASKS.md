@@ -72,9 +72,23 @@
 | UI-01F | P0 | Native Analytics workspace status in Adport shell (G03/G04) | FORK-03 | Server-side reporting health contract, workspace label, separate auth and unavailable state | REVIEW |
 | UI-01G | P0 | Complete Commerce provider evidence detail in product page | UI-01C,DATA-02 | Browser and HTTP fixture workflow shows orders, line items, returns, products, provenance and unsettled values | DONE |
 | FORK-04 | P0 | Expose Commerce reporting in Adport main application | FORK-03,UI-01G | Native Adport route requests scoped Commerce contract and renders orders, returns, products and revenue stages; typecheck, build and bridge tests | REVIEW |
+| V40-01 | P0 | Deliver internal single-user portal, 1-command launcher, Campaign Explorer & Social Analytics | FORK-07 | `MARCOM_INTERNAL_SINGLE_USER=1` sidebar, `scripts/start_product.py`, `/dashboard/marcom/campaigns`, `/dashboard/marcom/social`, Bearer reporting/action bridges verified E2E | DONE |
+| V41-01 | P0 | Connection Methods & Auth Profiles catalog, encrypted MCP vault & SaaS Connections Hub with official brand SVG logos | V40-01 | Platform → Method → Auth Profile catalog, AES-256-GCM vault, 3-step Connect modal, real SVG logos, Google Inter typography, Vitest + build + Chromium verified | DONE |
+| V41-02 | P0 | Live TikTok Business & Social Official MCP OAuth PKCE/DCR, multi-account batched sync & auto-sync engine | V41-01 | Live OAuth PKCE+DCR (`resource` param), QPS `40100` retry, 365-day validation, batched `All enabled accounts` sync, on-connect + scheduled auto-sync verified live with 0 browser errors | DONE |
+| V41-03 | P0 | Live Meta Ads Official MCP / Direct Token connection & bounded live read | V41-01,AUTH-01B | Owner supplies Meta System User/User Access Token or Meta App ID+Secret; live accounts and campaign insights verified | BLOCKED |
+| V41-04 | P1 | Persist live Official MCP daily/campaign metrics into MarCom Postgres (`verified_live`) | V41-02,DATA-02 | Live TikTok/Meta MCP snapshots written idempotently into `ad_metrics_daily` & `campaigns` with `verified_live` provenance for daily charts and cross-platform comparison | READY |
+| V41-05 | P1 | Surface live TikTok Social Official MCP profile & organic posts on `/dashboard/marcom/social` | V41-02 | Social Analytics displays verified live TikTok organic profile/posts separate from fixture preview | READY |
 
 ## Task update protocol
 Add entry below for every attempted task: date/session ID, task ID, owner, status transition, files changed, evidence (commands and sanitized outcome), blockers and next action. Mark BLOCKED_PERMISSION in capability ledger when appropriate; a blocked live read is not DONE. Use [task template](../templates/TASK_TEMPLATE.md) for detailed implementation notes. No fabricated checkmarks.
+
+### V4.0 / V4.1 · 2026-12-07 · Owner Internal
+
+- `V40-01` → DONE (`bfd4709`, `3b55d0b`, `f2ae8d9`). Delivered internal single-user portal defaults (`MARCOM_INTERNAL_SINGLE_USER=1`), `scripts/start_product.py`, Campaign Explorer, Social Analytics, Google Inter + JetBrains Mono typography, and direct encrypted token routes.
+- `V41-01` → DONE (`4981ca2`, `45ea9ec`, `e3404b2`). Delivered 6-layer Connection Methods & Authentication Profiles catalog, AES-256-GCM server-side MCP vault, SaaS 3-tab Connections Hub with 3-step `+ Connect platform` modal, and official color brand SVG logos (`components/logos.tsx`).
+- `V41-02` → DONE (`0a9992c`, `f038569`). Fixed TikTok Official MCP OAuth RFC 8707 `resource`, JSON error-code handling (`code: 40100` exponential backoff retry, `code: 40002` >365-day validation), multi-account batched sync (`All enabled accounts`), TikTok Social Official MCP profile/post sync, and automatic sync on connect + configurable periodic refresh (`15m/60m/6h/manual`). Verified `vitest` (`v41-connection-center-mcp.test.tsx` 4/4, Cloud suite 1,207 passed), `tsc --noEmit`, `next build` (53 routes), and live authenticated Chromium E2E across Owner's live TikTok Business Official MCP (7 enabled / 5 active accounts, 185,465,746 VND 30d spend, 2,632 conversions, 100 campaign rows) and TikTok Social Official MCP (3 organic posts) with 0 console/HTTP errors.
+- `V41-03` → BLOCKED on Meta Ads Owner credentials (System User / User Access Token or Meta App ID + Secret; Meta blocks public DCR).
+- `V41-04` / `V41-05` → READY for next implementation cycle. Release gate remains NO-GO pending Meta/Commerce live reads, durable Postgres live persistence, security audit, and Owner UAT.
 
 ### P0-014 · 2026-12-05 · Owner Codex
 

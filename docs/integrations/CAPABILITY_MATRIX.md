@@ -1,12 +1,13 @@
 # Capability and permission matrix
 
-Provider capabilities remain **NOT_VERIFIED**. AUTH-01 records **BLOCKED_PERMISSION** for the first Ads and Sales read spikes because no authorized connections or granted scopes were supplied. Read/write capability is tracked per tenant connection and operation.
+Read/write capability is tracked per tenant connection and operation. As of `2026-12-07` (`f038569`), **TikTok Ads** and **TikTok Social** read-only Official MCP operations are `LIVE_READ_VERIFIED` for the internal workspace; Meta Ads, Google Ads, Shopee, TikTok Shop, and KiotViet remain `FIXTURE_VERIFIED` (AUTH-01B `BLOCKED_PERMISSION` for live reads); Lazada, Sapo, and Pancake remain `NOT_VERIFIED`; and **all provider write operations remain DISABLED**.
 
 | Platform | Intended read | Intended write | Auth / permission investigation | Candidate | State |
 |---|---|---|---|---|---|
-| Meta Ads | accounts, campaigns, insights | pause/resume, budget; conversion separate | Developer App/OAuth or official MCP; ads_read, ads_management, ads_mcp_management if MCP; asset role, App Review/Advanced Access as applicable | R01/R02/R05 | FIXTURE_VERIFIED |
-| Google Ads | customers, GAQL reports | mutate campaign/budget; offline conversion | OAuth, customer permissions, API project/developer token rules | R01/R03/R06/R07/R09 | FIXTURE_VERIFIED |
-| TikTok Ads | advertisers, campaigns, integrated reports | update status/budget; events | Business API app/scopes or official MCP OAuth; verify custom client terms and write scope | R01/R04/R08 | FIXTURE_VERIFIED |
+| Meta Ads | accounts, campaigns, insights | pause/resume, budget; conversion separate (DISABLED) | Developer App/OAuth or official MCP (`https://mcp.facebook.com/ads`, v27.0, DCR disabled publicly); `ads_read`, `ads_management`, `ads_mcp_management`; System User Token (Employee) or User Access Token supported | R01/R02/R05/Official MCP | FIXTURE_VERIFIED |
+| Google Ads | customers, GAQL reports | mutate campaign/budget; offline conversion (DISABLED) | OAuth, customer permissions, API project/developer token rules | R01/R03/R06/R07/R09 | FIXTURE_VERIFIED |
+| TikTok Ads | advertisers, campaigns, integrated reports | update status/budget; events (DISABLED) | Official Business MCP (`https://business-api.tiktok.com/open_mcp/tt-ads-mcp-layer`, OAuth 2.0 + S256 PKCE + DCR + RFC 8707 `resource`, 30-day auth); read-only verified live across 7 enabled / 5 active accounts (`f038569`). Writes disabled. | Official MCP / R01/R04 | LIVE_READ_VERIFIED (Official MCP) |
+| TikTok Social | organic user profile, post list & metrics | publish (DISABLED) | Official Social MCP (OAuth 2.0 + S256 PKCE + DCR, 1-year auth); read-only `account_user_get` + `account_user_post_list_get` verified live (`f038569`). Writes disabled. | Official MCP | LIVE_READ_VERIFIED (Official MCP) |
 | Shopee | shops, orders, items, refunds, settlement if available | product/stock/price later | partner app, shop authorization, signing, region/approved permissions | R12/R13 | FIXTURE_VERIFIED |
 | TikTok Shop | shops, orders, refunds, finance | product/stock later | Partner Center app, seller authorization, market/scopes/signing | R14/R43 | FIXTURE_VERIFIED |
 | Lazada | sellers, orders, finance | stock/price later | Open Platform app, OAuth/signature, country | R15/R16 | NOT_VERIFIED |
@@ -39,3 +40,9 @@ Status: NOT_IMPLEMENTED, IMPLEMENTED, FIXTURE_VERIFIED, BLOCKED_PERMISSION, LIVE
 P0-007 Commerce UI evidence: provider order line items, returns/refunds and product activity are fixture-verified for Shopee, TikTok Shop and KiotViet through the existing scoped persistence views. This does not change provider authorization state. No provider is `LIVE_READ_VERIFIED`.
 
 P0-009/P0-011 expose Commerce and Attribution summaries through the Adport server-side MarCom bridge. The fork build, typecheck and focused bridge tests pass. Native cross-application browser UAT remains REVIEW. P0-010 durable attribution event ingestion and replay SQL passed locally. No live provider or CRM capability is enabled.
+
+## V4.1 Live Official MCP Read Verification (2026-12-07, `f038569`)
+
+- **TikTok Ads (`LIVE_READ_VERIFIED` via Official MCP — read-only):** Connected via OAuth 2.0 + S256 PKCE + Dynamic Client Registration + RFC 8707 `resource` (`https://business-api.tiktok.com/open_mcp/tt-ads-mcp-layer`, server `tt-ads-mcp-layer v4.0.0`, 31 read-only tools). Verified `auth_advertiser_get`, `advertiser_info_get`, and batched `report_integrated_get` (`AUCTION_ADVERTISER` + `AUCTION_CAMPAIGN`) across 7 enabled / 5 active advertiser accounts for `2026-11-08 → 2026-12-07` (`185,465,746 VND` spend, `2,632` platform conversions, `100` campaign rows). QPS `40100` retry and 365-day date cap enforced. All write tools remain **DISABLED**.
+- **TikTok Social (`LIVE_READ_VERIFIED` via Official MCP — read-only):** Connected via OAuth 2.0 + S256 PKCE + DCR (23 read-only tools). Verified `account_user_get` and `account_user_post_list_get` (profile + 3 organic posts). All write tools remain **DISABLED**.
+- **Meta Ads, Google Ads, Shopee, TikTok Shop, KiotViet:** Remain `FIXTURE_VERIFIED`. Meta Official MCP (`https://mcp.facebook.com/ads`, v27.0) disables public DCR and requires Owner System User Token / User Access Token or Meta App ID + Secret. OAuth token != App Review for commercial multi-tenant distribution.
