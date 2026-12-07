@@ -1,5 +1,6 @@
 import { FaLinkedin } from 'react-icons/fa';
-import { SiMatomo, SiGoogleanalytics, SiGooglesearchconsole, SiGoogletagmanager, SiPinterest, SiSpotify, SiX } from 'react-icons/si';
+import { SiFacebook, SiInstagram, SiMatomo, SiGoogleanalytics, SiGooglesearchconsole, SiGoogletagmanager, SiPinterest, SiShopee, SiSpotify, SiX } from 'react-icons/si';
+import { PiStorefrontFill } from 'react-icons/pi';
 import { RiOpenaiFill } from 'react-icons/ri';
 import { SnapchatLogo } from './snapchat-logo';
 
@@ -43,25 +44,46 @@ export function ProviderLogo({ name }: { name: string }) {
     case 'x':
       return <SiX className="x-logo" color="#000" aria-hidden="true" />;
     case 'google':
+    case 'google_ads':
       return (
         <svg className="google-logo" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M4 22.93a4 4 0 1 1 0-8 4 4 0 0 1 0 8Z" />
-          <path d="M23.464 16.929 15.463 3.072A4 4 0 0 0 8.534 7.072l8.001 13.857a4 4 0 0 0 6.929-4Z" />
-          <path d="M7.514 4.844 1.565 15.148A4.5 4.5 0 0 1 4 14.43a4.5 4.5 0 0 1 4.494 4.715l3.217-5.573-3.61-6.25a4 4 0 0 1-.587-2.478Z" />
+          <path d="M4 22.93a4 4 0 1 1 0-8 4 4 0 0 1 0 8Z" fill="#34A853" />
+          <path d="M23.464 16.929 15.463 3.072A4 4 0 0 0 8.534 7.072l8.001 13.857a4 4 0 0 0 6.929-4Z" fill="#4285F4" />
+          <path d="M7.514 4.844 1.565 15.148A4.5 4.5 0 0 1 4 14.43a4.5 4.5 0 0 1 4.494 4.715l3.217-5.573-3.61-6.25a4 4 0 0 1-.587-2.478Z" fill="#FBBC04" />
         </svg>
       );
     case 'meta':
+    case 'meta_ads':
       return (
-        <svg className="meta-logo" viewBox="0 0 24 24" aria-hidden="true">
+        <svg className="meta-logo" viewBox="0 0 24 24" fill="#0866FF" aria-hidden="true">
           <path d="M6.915 4.03C2.484 4.03 0 9.95 0 14.449c0 3.37 1.276 5.521 4.439 5.521 2.93 0 4.146-2.574 6.628-6.764l.942-1.664 2.335 3.895c1.883 3.15 3.38 4.533 5.53 4.533 2.788 0 4.126-1.93 4.126-5.56 0-5.53-2.73-10.38-6.8-10.38-2.04 0-3.835 1.53-5.173 3.348C10.16 5.01 8.593 4.03 6.915 4.03Zm-.04 2.606c1.55 0 2.445 1.193 3.908 3.025l-1.02 1.566c-2.22 3.41-3.576 6.155-5.323 6.155-1.23 0-2.154-1.075-2.154-2.9 0-3.755 2.088-7.846 4.588-7.846Zm10.2-.553c2.488 0 4.639 4.054 4.639 8.4 0 1.547-.368 2.899-1.839 2.899-1.193 0-2.027-1.42-4.496-5.362l-1.872-3.008c1.12-1.814 2.248-2.929 3.559-2.929Z" />
         </svg>
       );
+    case 'meta_social':
+    case 'facebook_pages':
+      return <SiFacebook color="#1877F2" aria-hidden="true" />;
+    case 'instagram_business':
+      return <SiInstagram color="#E4405F" aria-hidden="true" />;
     case 'tiktok':
+    case 'tiktok_ads':
+    case 'tiktok_social':
+    case 'tiktok_shop':
       return (
         <svg className="tiktok-logo" viewBox="0 0 58 58" aria-hidden="true">
           <path d="M25.98 0v37.68c0 4.94-3.55 8.11-7.88 8.11-1.43 0-2.79-.33-3.97-.95 1.5 1.91 3.87 3.01 6.47 3.01 4.32 0 7.87-3.17 7.87-8.11V2.06h6.85A20.3 20.3 0 0 1 34.87 0h-8.89ZM20.36 21.91v-1.87a15.6 15.6 0 0 0-2.45-.19C8.16 19.85 0 27.66 0 37.35c0 6.36 3.1 11.79 7.81 15.01a18.09 18.09 0 0 1-5.32-12.96c0-9.67 8.14-17.48 17.87-17.49Zm29-6.56v-1.69a17.4 17.4 0 0 1-7.63-2.55 16.14 16.14 0 0 0 7.63 4.24Z" fill="#2DCCD3" />
           <path d="M41.73 11.11a17.48 17.48 0 0 1-4.37-9.05h-2.04c1.16 4.23 3.56 7.18 6.41 9.05Zm7.63 11.37a19.31 19.31 0 0 1-11-2.97c3.84 3.84 8.5 5.03 13.5 5.03v-8.82a17.4 17.4 0 0 1-2.5-.37v7.13ZM14.13 44.84a8.05 8.05 0 0 1-1.7-5.1c0-5.7 4.47-8.72 10.42-8.09v-9.55a14.98 14.98 0 0 0-2.45-.2h-.04v7.69c-5.95-.62-10.42 2.38-10.42 8.09 0 3.34 1.71 5.87 4.19 7.16Zm21.74-7.78c0 12.03-9.22 18.41-17.91 18.41-3.76 0-7.26-1.14-10.15-3.11a18.12 18.12 0 0 0 12.64 5.17c8.69 0 17.91-6.38 17.91-18.41V19.51a19.9 19.9 0 0 1-2.49-2.06v19.61Z" fill="#F1204A" />
           <path d="M35.32 2.06h-6.85v37.68c0 4.94-3.55 8.11-7.87 8.11-2.6 0-4.97-1.1-6.47-3.01-2.48-1.29-4.19-3.82-4.19-7.16 0-5.71 4.47-8.71 10.42-8.09v-7.68C10.63 21.93 2.49 29.73 2.49 39.4c0 5.16 2.04 9.71 5.32 12.96 2.89 1.97 6.39 3.11 10.15 3.11 8.69 0 17.91-6.38 17.91-18.41V17.45c.8.8 1.63 1.48 2.49 2.06a19.31 19.31 0 0 0 11 2.97v-7.13a16.14 16.14 0 0 1-7.63-4.24c-2.85-1.87-5.25-4.82-6.41-9.05Z" fill="#000" />
+        </svg>
+      );
+    case 'shopee':
+      return <SiShopee color="#EE4D2D" aria-hidden="true" />;
+    case 'kiotviet':
+      return <PiStorefrontFill color="#0070F4" aria-hidden="true" />;
+    case 'zalo':
+      return (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect width="24" height="24" rx="6" fill="#0068FF" />
+          <text x="12" y="15.5" textAnchor="middle" fill="#FFFFFF" fontSize="9.5" fontWeight="800" fontFamily="Inter, system-ui, sans-serif">Zalo</text>
         </svg>
       );
     case 'apple':

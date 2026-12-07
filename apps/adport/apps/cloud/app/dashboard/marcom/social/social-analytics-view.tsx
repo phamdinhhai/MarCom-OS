@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Button } from '@/components/controls';
 import { Notice } from '@/components/feedback';
+import { ProviderLogo } from '@/components/logos';
 import type { SocialChannelId, SocialChannelSpec, SocialFixturePreview } from '@/lib/cloud/social-analytics';
 
 type Props = {
@@ -52,9 +53,14 @@ export function SocialAnalyticsView({ organizationId, canOperate, channels }: Pr
         return (
           <article key={channel.id} className="card" data-social-channel={channel.id}>
             <div className="card-head">
-              <div>
-                <h2>{channel.name}</h2>
-                <p className="hint">{channel.capabilities.join(' · ')}</p>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                <div className="saas-platform-badge" aria-hidden="true">
+                  <ProviderLogo name={channel.id} />
+                </div>
+                <div>
+                  <h2>{channel.name}</h2>
+                  <p className="hint">{channel.capabilities.join(' · ')}</p>
+                </div>
               </div>
               <span className={`status ${channel.readiness === 'READY_LIVE' ? '' : 'warn'}`}>
                 {channel.readiness === 'READY_LIVE' ? 'Live credentials configured' : 'Live setup required'}

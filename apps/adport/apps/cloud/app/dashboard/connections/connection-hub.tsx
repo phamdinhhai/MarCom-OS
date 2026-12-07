@@ -6,6 +6,7 @@ import { Button, Input } from '@/components/controls';
 import { Dialog } from '@/components/dialog';
 import { Notice } from '@/components/feedback';
 import { DashboardLink as Link } from '@/components/dashboard-navigation';
+import { ProviderLogo } from '@/components/logos';
 import {
   CONNECTION_METHOD_CATALOG,
   PLATFORM_FAMILIES,
@@ -41,20 +42,6 @@ type Props = {
   officialMcpMethods: OfficialMcpProfileSpec[];
   zaloCatalog: ZaloCatalogSnapshot;
 };
-
-function brandTone(platform: PlatformFamilyId): 'meta' | 'tiktok' | 'google' | 'commerce' {
-  if (platform === 'meta_ads' || platform === 'meta_social') return 'meta';
-  if (platform === 'tiktok_ads' || platform === 'tiktok_social') return 'tiktok';
-  if (platform === 'google_ads') return 'google';
-  return 'commerce';
-}
-
-function brandMonogram(platform: PlatformFamilyId): string {
-  if (platform === 'meta_ads' || platform === 'meta_social') return 'M';
-  if (platform === 'tiktok_ads' || platform === 'tiktok_social' || platform === 'tiktok_shop') return 'TT';
-  if (platform === 'google_ads') return 'G';
-  return 'C';
-}
 
 function platformTitle(platform: PlatformFamilyId): string {
   return PLATFORM_FAMILIES.find(item => item.id === platform)?.label ?? platform;
@@ -246,8 +233,8 @@ function LiveMcpWorkspaceCard({
     <article className="saas-conn-card" data-live-mcp-card={connection.id}>
       <div className="saas-conn-head">
         <div className="saas-conn-title">
-          <div className="saas-platform-badge" data-brand={brandTone(connection.platform)}>
-            {brandMonogram(connection.platform)}
+          <div className="saas-platform-badge" aria-hidden="true">
+            <ProviderLogo name={connection.platform} />
           </div>
           <div>
             <strong style={{ fontSize: '1rem' }}>{connection.label}</strong>
@@ -653,7 +640,9 @@ function ConnectPlatformModal({
                 type="button"
                 className={`button small ${p.id === platformId ? '' : 'secondary'}`}
                 onClick={() => selectPlatform(p.id)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
               >
+                <span className="saas-platform-badge-sm" aria-hidden="true"><ProviderLogo name={p.id} /></span>
                 {p.shortLabel}
               </button>
             ))}
@@ -966,8 +955,8 @@ export function ConnectionHub({
                   <div className="stack" style={{ gap: '0.65rem' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                        <div className="saas-platform-badge" data-brand={brandTone(family.id)}>
-                          {brandMonogram(family.id)}
+                        <div className="saas-platform-badge" aria-hidden="true">
+                          <ProviderLogo name={family.id} />
                         </div>
                         <div>
                           <strong style={{ fontSize: '0.975rem' }}>{family.label}</strong>

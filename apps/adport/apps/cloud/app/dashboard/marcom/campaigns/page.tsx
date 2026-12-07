@@ -1,5 +1,6 @@
 import { headers } from 'next/headers';
 import { DashboardLink as Link } from '@/components/dashboard-navigation';
+import { ProviderLogo } from '@/components/logos';
 import { PageHeader } from '@/components/ui';
 import { requireDashboardTenant } from '@/lib/cloud/dashboard';
 import { listStoredMcpConnections } from '@/lib/cloud/mcp-connection-store';
@@ -216,7 +217,12 @@ export default async function MarcomCampaignsPage({
                     <tbody>
                       {report.platform_comparison.map(row => (
                         <tr key={row.provider}>
-                          <td><strong>{row.label}</strong></td>
+                          <td>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+                              <span className="saas-platform-badge-sm" aria-hidden="true"><ProviderLogo name={row.provider} /></span>
+                              <strong>{row.label}</strong>
+                            </span>
+                          </td>
                           <td>{row.accounts}</td>
                           <td>{row.campaigns}</td>
                           <td>{formatMoney(row.spend, currency)}</td>
