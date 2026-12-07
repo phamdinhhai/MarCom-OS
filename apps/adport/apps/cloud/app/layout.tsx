@@ -1,19 +1,17 @@
 import type { Metadata } from 'next';
-import localFont from 'next/font/local';
+import { Inter, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import { ToastProvider } from '@/components/toast';
 
-// Same faces as adport.dev (website/fonts), self-hosted so the CSP stays font-src 'self'.
-const overpass = localFont({
-  src: './fonts/overpass-latin-wght-normal.woff2',
-  weight: '100 900',
-  variable: '--font-overpass',
+// Self-hosted at build time by next/font/google so CSP stays font-src 'self'.
+const inter = Inter({
+  subsets: ['latin', 'vietnamese'],
+  variable: '--font-inter',
   display: 'swap',
 });
-const overpassMono = localFont({
-  src: './fonts/overpass-mono-latin-wght-normal.woff2',
-  weight: '300 700',
-  variable: '--font-overpass-mono',
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin', 'vietnamese'],
+  variable: '--font-jetbrains-mono',
   display: 'swap',
 });
 
@@ -24,7 +22,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${overpass.variable} ${overpassMono.variable}`}>
+    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
       <body><ToastProvider>{children}</ToastProvider></body>
     </html>
   );
