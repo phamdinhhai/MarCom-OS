@@ -1507,6 +1507,9 @@ class Dashboard(BaseHTTPRequestHandler):
         if self.headers.get("Origin") != "http://" + self.headers["Host"]:
             return self.json(403, {"error": "Invalid origin"})
         if path.path == "/attribution/events":
+            origin = self.headers.get("Origin")
+            if origin is not None and origin != "http://" + self.headers["Host"]:
+                return self.json(403, {"error": "Invalid origin"})
             expected_token = os.environ.get("MARCOM_ATTRIBUTION_TOKEN")
             read_token = os.environ.get("MARCOM_ATTRIBUTION_READ_TOKEN") or expected_token
             expected_tenant = os.environ.get("MARCOM_ATTRIBUTION_TENANT")
@@ -1528,6 +1531,8 @@ class Dashboard(BaseHTTPRequestHandler):
                 status = 403 if exc.code in (401, 403) else 502
                 exc.close()
                 return self.json(status, {"error": "Attribution event persistence unavailable"})
+        if self.headers.get("Origin") != "http://" + self.headers["Host"]:
+            return self.json(403, {"error": "Invalid origin"})
         if path.path == "/logout":
             self.sessions.pop(self.session_id(), None)
             return self.send(303, Location="/", Set_Cookie="marcom_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")
