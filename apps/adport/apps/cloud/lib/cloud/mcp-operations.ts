@@ -3,6 +3,13 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { type CallToolResult, type Transport } from '@modelcontextprotocol/client';
 import { callMcpReadTool, createMcpHttpTransport } from './mcp-client';
+import { McpOperationalError } from './mcp-errors';
+import {
+  GOOGLE_ADS_MCP_READ_ONLY_TOOLS,
+  cleanGoogleAdsCustomerId,
+  discoverGoogleAdsMcpAccounts,
+  readGoogleAdsMcpDailyReportForWorker,
+} from './google-ads-mcp-adapter';
 
 export const MCP_READ_ONLY_TOOLS = ['accounts_list', 'report', 'audit_preview', 'capabilities_list'] as const;
 export type McpReadOnlyTool = (typeof MCP_READ_ONLY_TOOLS)[number];
@@ -58,6 +65,7 @@ export const OFFICIAL_MCP_PROFILES = [
   'meta_ads_official_mcp',
   'tiktok_business_official_mcp',
   'tiktok_social_official_mcp',
+  'google_ads_official',
 ] as const;
 export type McpEndpointProfile = (typeof OFFICIAL_MCP_PROFILES)[number];
 
@@ -65,7 +73,8 @@ export type McpProviderReadOnlyTool =
   | McpReadOnlyTool
   | (typeof META_ADS_OFFICIAL_READ_ONLY_TOOLS)[number]
   | (typeof TIKTOK_BUSINESS_OFFICIAL_READ_ONLY_TOOLS)[number]
-  | (typeof TIKTOK_SOCIAL_OFFICIAL_READ_ONLY_TOOLS)[number];
+  | (typeof TIKTOK_SOCIAL_OFFICIAL_READ_ONLY_TOOLS)[number]
+  | (typeof GOOGLE_ADS_MCP_READ_ONLY_TOOLS)[number];
 
 export type McpAuthMode =
   | 'none'
@@ -168,6 +177,27 @@ export const OFFICIAL_MCP_PROFILE_SPECS: Record<McpEndpointProfile, OfficialMcpP
     liveVerificationNote:
       'Requires TikTok for Business OAuth 2.0 + S256 PKCE via CIMD or DCR (scope mcp:tt4b, 30-day authorization lifespan) or authorized server token; live upstream verification is blocked externally without owner-approved TikTok Business authorization.',
   },
+  google_ads_official: {
+    profile: 'google_ads_official',
+    provider: 'google',
+    label: 'Official Google Ads MCP',
+    canonicalEndpoints: [],
+    allowedAuthModes: ['bearer_env'],
+    requiredScopes: [],
+    pkceMethod: null,
+    requiresClientRegistration: false,
+    requiresAppReviewForExternalTenants: false,
+    authorizationMetadataUrl: null,
+    protectedResourceMetadataUrl: null,
+    authorizationEndpoint: null,
+    tokenEndpoint: null,
+    clientRegistrationEndpoint: null,
+    discoveryTool: 'customers_list_accessible_customers',
+    dailyReportTool: 'search_search',
+    allowedTools: GOOGLE_ADS_MCP_READ_ONLY_TOOLS,
+    liveVerificationNote:
+      'Requires the pinned official googleads/google-ads-mcp server (c4fd32e9, v0.0.6, Apache-2.0) deployed locally or over Streamable HTTP with approved Google Ads OAuth/ADC access, a current Google Cloud project access level, and owner-authorized customer IDs; live upstream verification is blocked externally.',
+  },
   tiktok_social_official_mcp: {
     profile: 'tiktok_social_official_mcp',
     provider: 'tiktok_social',
@@ -196,43 +226,20 @@ const PROFILE_TOOL_SETS: Record<McpEndpointProfile, ReadonlySet<string>> = {
   meta_ads_official_mcp: new Set(META_ADS_OFFICIAL_READ_ONLY_TOOLS),
   tiktok_business_official_mcp: new Set(TIKTOK_BUSINESS_OFFICIAL_READ_ONLY_TOOLS),
   tiktok_social_official_mcp: new Set(TIKTOK_SOCIAL_OFFICIAL_READ_ONLY_TOOLS),
+  google_ads_official: new Set(GOOGLE_ADS_MCP_READ_ONLY_TOOLS),
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ENDPOINT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const PROVIDER_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const GOOGLE_CUSTOMER_PATTERN = /^(?:customers\/)?(?:[0-9]{1,15}|[0-9]{3}-[0-9]{3}-[0-9]{4})$/;
 const ASSET_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
 const ENV_NAME_PATTERN = /^[A-Z][A-Z0-9_]{1,127}$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const PKCE_VERIFIER_PATTERN = /^[A-Za-z0-9._~-]{43,128}$/;
 const STATE_PATTERN = /^[A-Za-z0-9._~-]{16,256}$/;
 
-export type McpOperationalErrorCode =
-  | 'INVALID_CONFIG'
-  | 'UNKNOWN_ENDPOINT'
-  | 'ORGANIZATION_SCOPE_DENIED'
-  | 'ENDPOINT_DISABLED'
-  | 'INVALID_ENDPOINT_URL'
-  | 'ENDPOINT_IDENTITY_MISMATCH'
-  | 'NOT_CONFIGURED'
-  | 'BLOCKED_EXTERNAL'
-  | 'MISSING_CREDENTIAL'
-  | 'TOOL_NOT_ALLOWLISTED'
-  | 'ASSET_SCOPE_DENIED'
-  | 'INVALID_TOOL_ARGS'
-  | 'UNTRUSTED_PAYLOAD'
-  | 'UPSTREAM_ERROR';
-
-export class McpOperationalError extends Error {
-  constructor(
-    readonly code: McpOperationalErrorCode,
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-    this.name = 'McpOperationalError';
-  }
-}
+export { McpOperationalError, type McpOperationalErrorCode } from './mcp-errors';
 
 export interface ApprovedMcpAuthConfig {
   mode: McpAuthMode;
@@ -253,6 +260,7 @@ export interface ApprovedMcpEndpoint {
   allowedTools: readonly McpProviderReadOnlyTool[];
   allowedAccountIds: readonly string[];
   tokenEnvVar?: string;
+  loginCustomerId?: string;
   auth: ApprovedMcpAuthConfig;
   provenance: 'mcp_fixture' | 'mcp_live';
 }
@@ -371,8 +379,9 @@ const endpointEntrySchema = z.object({
   provider: z.string().regex(PROVIDER_PATTERN).optional(),
   enabled: z.boolean().default(true),
   allowedTools: z.array(z.string().min(1).max(64)).min(1).max(32),
-  allowedAccountIds: z.array(z.string().regex(ASSET_ID_PATTERN)).max(500).default([]),
+  allowedAccountIds: z.array(z.string().refine(id => ASSET_ID_PATTERN.test(id) || GOOGLE_CUSTOMER_PATTERN.test(id))).max(500).default([]),
   tokenEnvVar: z.string().regex(ENV_NAME_PATTERN).optional(),
+  loginCustomerId: z.string().trim().regex(/^(?:customers\/)?\d{1,3}(?:-?\d{1,4}){0,4}$/).optional(),
   auth: authConfigSchema.optional(),
   provenance: z.enum(['mcp_fixture', 'mcp_live']).default('mcp_live'),
 }).strict();
@@ -544,6 +553,9 @@ function assertEndpointIdentityMatchesProfile(
   provenance: 'mcp_fixture' | 'mcp_live',
 ): void {
   const spec = OFFICIAL_MCP_PROFILE_SPECS[profile];
+  if (provenance === 'mcp_fixture' && !isLoopbackHost(url.hostname)) {
+    throw new McpOperationalError('ENDPOINT_IDENTITY_MISMATCH', 'MCP fixtures require a loopback endpoint.', 500);
+  }
   if (!spec.canonicalEndpoints.length) return;
   if (matchesOfficialEndpointIdentity(profile, url)) return;
   // Fixtures are only allowed on local loopback HTTP/HTTPS transports.
@@ -588,6 +600,9 @@ function isApprovedReadOnlyToolForProfile(profile: McpEndpointProfile, name: str
 }
 
 function defaultAuthConfig(profile: McpEndpointProfile, tokenEnvVar?: string): ApprovedMcpAuthConfig {
+  if (profile === 'google_ads_official') {
+    return { mode: 'bearer_env', grantedScopes: [], liveVerified: false };
+  }
   if (profile === 'adport_mcp') {
     return {
       mode: tokenEnvVar ? 'bearer_env' : 'none',
@@ -922,6 +937,10 @@ export function parseApprovedMcpRegistry(raw: string | undefined): Map<string, A
       }
     }
 
+    const google = entry.profile === 'google_ads_official';
+    if ((entry.loginCustomerId && !google) || entry.allowedAccountIds.some(id => !(google ? GOOGLE_CUSTOMER_PATTERN : ASSET_ID_PATTERN).test(id))) {
+      throw new McpOperationalError('INVALID_CONFIG', 'Invalid account scope for MCP profile.', 500);
+    }
     const auth = entry.auth ?? defaultAuthConfig(entry.profile, entry.tokenEnvVar);
     if (!spec.allowedAuthModes.includes(auth.mode)) {
       throw new McpOperationalError(
@@ -971,6 +990,7 @@ export function parseApprovedMcpRegistry(raw: string | undefined): Map<string, A
       allowedTools,
       allowedAccountIds: [...new Set(entry.allowedAccountIds)],
       tokenEnvVar: entry.tokenEnvVar,
+      loginCustomerId: entry.loginCustomerId ? cleanGoogleAdsCustomerId(entry.loginCustomerId) : undefined,
       auth: {
         mode: auth.mode,
         clientIdEnvVar: auth.clientIdEnvVar,
@@ -1425,6 +1445,12 @@ export async function testAndDiscoverApprovedMcpEndpoint(
   const endpoint = resolveApprovedMcpEndpoint(options.organizationId, options.endpointId, options.rawRegistry);
   const envLookup = options.envLookup ?? process.env;
   assertEndpointReadyForExecution(endpoint, envLookup);
+  if (endpoint.profile === 'google_ads_official') {
+    return discoverGoogleAdsMcpAccounts({
+      endpoint,
+      createTransport: () => createEndpointTransport(endpoint, envLookup, options.transportFactory),
+    });
+  }
   const invocation = buildDiscoveryToolInvocation(endpoint);
   assertMcpToolAllowed(endpoint, invocation.tool);
   const transport = createEndpointTransport(endpoint, envLookup, options.transportFactory);
@@ -1504,7 +1530,7 @@ export async function readApprovedMcpDailyReportForWorker(
   if (!UUID_PATTERN.test(options.tenantId) || !UUID_PATTERN.test(options.connectionId)) {
     throw new McpOperationalError('INVALID_TOOL_ARGS', 'Valid tenantId and connectionId UUIDs are required.', 400);
   }
-  if (!PROVIDER_PATTERN.test(options.provider) || !ASSET_ID_PATTERN.test(options.accountId)) {
+  if (!PROVIDER_PATTERN.test(options.provider) || !(options.provider === 'google' ? GOOGLE_CUSTOMER_PATTERN : ASSET_ID_PATTERN).test(options.accountId)) {
     throw new McpOperationalError('INVALID_TOOL_ARGS', 'Valid provider and accountId are required.', 400);
   }
   if (!/^[A-Z]{3}$/.test(options.currency)) {
@@ -1516,6 +1542,20 @@ export async function readApprovedMcpDailyReportForWorker(
   const endpoint = resolveApprovedMcpEndpoint(options.organizationId, options.endpointId, options.rawRegistry);
   const envLookup = options.envLookup ?? process.env;
   assertEndpointReadyForExecution(endpoint, envLookup);
+  if (endpoint.profile === 'google_ads_official') {
+    assertAccountInEndpointScope(endpoint, options.provider, options.accountId);
+    return readGoogleAdsMcpDailyReportForWorker({
+      endpoint,
+      createTransport: () => createEndpointTransport(endpoint, envLookup, options.transportFactory),
+      tenantId: options.tenantId,
+      connectionId: options.connectionId,
+      accountId: options.accountId,
+      currency: options.currency,
+      timezone: options.timezone,
+      normalizedTimezone: sourceTimezone,
+      day,
+    });
+  }
   const spec = OFFICIAL_MCP_PROFILE_SPECS[endpoint.profile];
   assertMcpToolAllowed(endpoint, spec.discoveryTool);
   if (!spec.dailyReportTool) {

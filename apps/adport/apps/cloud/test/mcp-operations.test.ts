@@ -685,6 +685,7 @@ describe('approved MCP operational boundary and worker read mapping', () => {
       'meta_ads_official_mcp',
       'tiktok_business_official_mcp',
       'tiktok_social_official_mcp',
+      'google_ads_official',
     ]);
     expect(OFFICIAL_MCP_PROFILE_SPECS.meta_ads_official_mcp.canonicalEndpoints).toEqual([
       'https://mcp.facebook.com/ads',
@@ -968,6 +969,7 @@ describe('approved MCP operational boundary and worker read mapping', () => {
       'meta_ads_official_mcp',
       'tiktok_business_official_mcp',
       'tiktok_social_official_mcp',
+      'google_ads_official',
     ]);
     expect(getBody.endpoints.find(e => e.id === 'meta-official-pkce')?.readiness.state).toBe('BLOCKED_EXTERNAL');
     expect(getBody.endpoints.find(e => e.id === 'tiktok-biz-official-pkce')?.readiness.state).toBe('NOT_CONFIGURED');

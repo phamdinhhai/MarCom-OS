@@ -15,7 +15,7 @@ import { marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ENDPOINT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const PROVIDER_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
-const ASSET_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
+const ASSET_ID_PATTERN = /^(?!.*\.\.)[A-Za-z0-9_.:/-]{1,128}$/;
 const PKCE_VERIFIER_PATTERN = /^[A-Za-z0-9._~-]{43,128}$/;
 const STATE_PATTERN = /^[A-Za-z0-9._~-]{16,256}$/;
 
