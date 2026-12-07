@@ -9,7 +9,13 @@ import { connectionView, platformOptions } from './connection-view';
 import { isSyntheticReviewer } from '@/lib/cloud/synthetic-reviewer';
 import { SyntheticReviewer } from '@/components/synthetic-reviewer';
 import { CommerceProviderCatalog } from './commerce-provider-catalog';
+import { McpProviderCatalog } from './mcp-provider-catalog';
 import { ZaloChannelCatalog } from './zalo-channel-catalog';
+import {
+  listApprovedMcpEndpointsForOrganization,
+  listOfficialMcpProviderMethods,
+  type ApprovedMcpEndpointSummary,
+} from '@/lib/cloud/mcp-operations';
 import { listZaloCatalogForOrganization } from '@/lib/cloud/zalo-catalog';
 import { getMarcomAnalyticsStatus, getMarcomConnectionHealth, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
 
@@ -40,6 +46,14 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
   } catch {
     zaloCatalog = listZaloCatalogForOrganization(tenant.organizationId, {});
   }
+  let mcpEndpoints: ApprovedMcpEndpointSummary[] = [];
+  try {
+    mcpEndpoints = listApprovedMcpEndpointsForOrganization(tenant.organizationId);
+  } catch {
+    mcpEndpoints = [];
+  }
+  const officialMcpMethods = listOfficialMcpProviderMethods();
+  const canOperate = ['owner', 'admin', 'member'].includes(tenant.role);
   return (
     <main className="page">
       <PageHeader
@@ -57,10 +71,16 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
         connections={connections.filter(connection => usesAdAccountSlot(connection.provider)).map(connectionView)}
         oauthProviders={platformOptions(tenant.organizationId, 'advertising')}
       />
+      <McpProviderCatalog
+        organizationId={tenant.organizationId}
+        canOperate={canOperate}
+        endpoints={mcpEndpoints}
+        officialMethods={officialMcpMethods}
+      />
       <CommerceProviderCatalog
         organizationId={tenant.organizationId}
         canManage={canAdminister(tenant)}
-        canOperate={['owner', 'admin', 'member'].includes(tenant.role)}
+        canOperate={canOperate}
         health={connectionHealth}
         analyticsOrigin={analyticsStatus.origin}
         directActionsEnabled={directActionsEnabled}
@@ -68,7 +88,7 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
       <ZaloChannelCatalog
         organizationId={tenant.organizationId}
         canManage={canAdminister(tenant)}
-        canOperate={['owner', 'admin', 'member'].includes(tenant.role)}
+        canOperate={canOperate}
         catalog={zaloCatalog}
       />
     </main>

@@ -72,6 +72,38 @@ export function ProviderConnections({ organizationId, projectName, canManage, co
     return needsAttention(connection) ? 0 : 1;
   }
 
+  async function verifyConnection(provider: 'meta' | 'tiktok', label: string) {
+    setBusy(`verify:${provider}`);
+    setNotice(undefined);
+    try {
+      const response = await fetch(`/api/connections/${provider}/verify`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ organization_id: organizationId }),
+      });
+      const result = await response.json().catch(() => ({})) as {
+        verified?: boolean;
+        accountCount?: number;
+        pageCount?: number;
+        error?: string;
+      };
+      if (!response.ok || !result.verified) {
+        setNotice({ message: result.error ?? `Unable to verify ${label}. Reconnect to retry.`, error: true });
+      } else {
+        const count = result.accountCount ?? 0;
+        const pageDetail = provider === 'meta' && typeof result.pageCount === 'number'
+          ? `, ${result.pageCount} page${result.pageCount === 1 ? '' : 's'}`
+          : '';
+        toast(`${label} verified (${count} account${count === 1 ? '' : 's'}${pageDetail}).`);
+      }
+      router.refresh();
+    } catch {
+      setNotice({ message: `Could not verify ${label}. Check your connection and try again.`, error: true });
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
   async function disconnect(provider: string, label: string) {
     const prompt = `Remove ${label} and its accounts from this project? Adport and connected assistants will lose access. ${usesAdAccountSlot(provider) ? 'Your campaigns keep running. ' : ''}You can reconnect later.`;
     if (!await confirm({ title: `Disconnect ${label}?`, description: prompt, confirmLabel: 'Disconnect' })) return;
@@ -143,6 +175,18 @@ export function ProviderConnections({ organizationId, projectName, canManage, co
               {close => <>
                   {healthy && connection.pendingReconnectId ? <Link className="button secondary" href={pendingSelectionPath(connection.pendingReconnectId, provider.id)}>Finish reconnecting</Link> : null}
                   {healthy ? connect : null}
+                  {(provider.id === 'meta' || provider.id === 'tiktok') && connection && connection.status !== 'revoked' && !connection.accountSelectionId && settings ? (
+                    <Button
+                      className="button secondary small"
+                      aria-label={`Verify ${platform} connection`}
+                      type="button"
+                      pending={busy === `verify:${provider.id}`}
+                      pendingLabel="Verifying…"
+                      onClick={() => { close(); void verifyConnection(provider.id as 'meta' | 'tiktok', platform); }}
+                    >
+                      Verify connection
+                    </Button>
+                  ) : null}
                   {provider.id === 'google' && provider.available && connection?.status === 'connected' && !connection.accountSelectionId && !connection.dataManagerEnabled && variant === 'settings' ? <OAuthPopupLink platform={platform} projectName={projectName} className="button secondary" label="Authorize Google conversion imports with additional Data Manager permission" href={`${startHref}&data_manager=1${returnQuery}`}>Enable conversion imports</OAuthPopupLink> : null}
                   {provider.id === 'reddit' && provider.available && connection?.status === 'connected' && !connection.accountSelectionId && !connection.redditConversionsEnabled && variant === 'settings' ? <OAuthPopupLink platform={platform} projectName={projectName} className="button secondary" label="Authorize Reddit conversion events with the additional adsconversions permission" href={`${startHref}&conversions=1${returnQuery}`}>Enable conversion events</OAuthPopupLink> : null}
                   {provider.id === 'pinterest' && provider.available && connection && !connection.accountSelectionId && !connection.pinManagementEnabled && !connection.secretPinsEnabled && variant === 'settings' ? <OAuthPopupLink platform={platform} projectName={projectName} className="button secondary" label="Authorize Pinterest public board, Pin and media management with additional permissions" href={`${startHref}&pin_management=1${returnQuery}`}>Enable Pin management</OAuthPopupLink> : null}

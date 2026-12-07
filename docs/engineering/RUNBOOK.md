@@ -94,12 +94,28 @@ Use Integration Center to activate the pending connection, discover the approved
 
 Deploy the MIT Claude Ads source at commit `660b53340df3a0fb58347d3b4ea5bd4feff3145b` with its `plugins/paid-ads` control-plane resources. Set `MARCOM_CLAUDE_ADS_ROOT` to that checkout and `MARCOM_CLAUDE_ADS_PYTHON` to the absolute path of a Python 3.11+ interpreter. The web server passes a normalized one-account snapshot by stdin and invokes `claude_ads_core.diagnostics.run_diagnostics`. The host does not need API credentials for this audit. Without the optional runtime the UI still reports source coverage. Missing campaign, search-term and conversion evidence leaves waste and score unknown.
 
-## ForkLab local evaluation
+## Launch unified product (single authoritative workspace)
 
-The original Adport checkout in `D:/AI-for-Enterprise/MarCom-OS-ForkLab/adport` is pinned to `be2b4d0e37a814b817b02eb2f49314f86f6dc2e8`. Follow the pinned `docs/cloud/local-development.md` from that checkout and use only the dedicated local Supabase project. Start Supabase with `supabase.cmd start` if its containers are down. Configure local server values through the ignored Cloud environment file or process environment. Use a fresh isolated project when bootstrapping a new database.
+Run everything from `D:/AI-for-Enterprise/MarCom-OS` (no ForkLab checkout required):
 
-The local worktree `adport-marcom` contains branch `marcom-north-star` at `490cd94a`. Install with `corepack.cmd pnpm install --frozen-lockfile` and build with `corepack.cmd pnpm exec turbo run build --filter='@adport/cloud^...'`. For the link test use `ADPORT_CLOUD_BASE_URL=http://localhost:3100` and `MARCOM_ANALYTICS_ORIGIN=http://127.0.0.1:4173`. Start with `corepack.cmd pnpm --filter @adport/cloud start --hostname 127.0.0.1 --port 3100`. Visit the configured `localhost` hostname, sign in with a local test account, and select **MarCom Analytics**. The analytics origin uses a separate hostname and asks for its own sign-in. At deployment, the reverse proxy must supply the browser-facing host and overwrite any incoming forwarded-host header.
+```powershell
+# 1. Start local Adport Supabase (once)
+supabase.cmd --workdir apps/adport start
 
-For the native reporting slice, configure `MARCOM_REPORTING_TOKEN` on the analytics server and the same value as the Adport server-side `MARCOM_REPORTING_TOKEN`. Configure `MARCOM_REPORTING_READ_TOKEN` on MarCom as a short-lived authorized operator session and set `MARCOM_REPORTING_TENANT` to the permitted tenant. The Adport page sends the tenant mapping and bearer token only from its server process to `/reporting/summary`. The browser receives report data from the authenticated Adport page and never receives the bridge token. Keep the mapping one organization at a time until a reviewed multi-tenant mapping store is available.
+# 2. Configure apps/adport/apps/cloud/.env.local (ignored by Git) from apps/adport/apps/cloud/.env.example
+
+# 3. Launch both MarCom Data Engine (127.0.0.1:4173) and Adport Cloud Portal (localhost:3110)
+npm.cmd run product:start
+```
+
+Open `http://localhost:3110/login` to use the unified portal:
+- Connection Center: `http://localhost:3110/dashboard/connections` (Meta/TikTok OAuth + Verify action, Official MCP catalog, Commerce provider health, Zalo channels)
+- MarCom Analytics: `http://localhost:3110/dashboard/marcom`
+- Commerce: `http://localhost:3110/dashboard/marcom/commerce`
+- Attribution: `http://localhost:3110/dashboard/marcom/attribution`
+
+## ForkLab rollback reference (archived)
+
+`D:/AI-for-Enterprise/MarCom-OS-ForkLab` is retained strictly as an archived rollback/reference snapshot. Active development and runtime execution live exclusively in `D:/AI-for-Enterprise/MarCom-OS` (`apps/adport` + `apps/web` + `packages/*` + `supabase/migrations/*`).
 
 `& ./scripts/test-db.ps1 -VerifyRestore` exercises a populated backup and restore on the disposable, network-isolated database. It checks restored CSV totals and cross-tenant denial. The container holds the dump and removes it on exit. This rehearsal covers MarCom reporting and does not restore other subsystems. [P0-006 evidence](../evidence/P0-006.md)

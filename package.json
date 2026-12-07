@@ -6,7 +6,11 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "test": "node --test packages/connectors/test/*.test.js packages/attribution/*.test.js packages/worker/*.test.js"
+    "test": "node --test packages/connectors/test/*.test.js packages/attribution/*.test.js packages/worker/*.test.js",
+    "product:start": "python -B scripts/start_product.py",
+    "product:dev": "python -B scripts/start_product.py --dev",
+    "cloud:typecheck": "pnpm --dir apps/adport --filter @adport/cloud typecheck",
+    "cloud:build": "pnpm --dir apps/adport --filter @adport/cloud build"
   },
   "dependencies": {
     "@adport/provider-google": "0.19.0",
