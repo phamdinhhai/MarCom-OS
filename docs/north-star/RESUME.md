@@ -1,8 +1,8 @@
 ﻿# Resume checkpoint — update each session
 
-Checkpoint: 2026-12-06, following deterministic MCP client implementation and P0-018.
+Checkpoint: 2026-12-07, following Meta/TikTok priority provider-contract wave.
 
-- Status: G01 and G14 PASS. G02 REVIEW, G03 PARTIAL with native MarCom route, G04 PARTIAL. G16 disposable restore passed, with deployment and UAT pending.
+- Status: G01 and G14 PASS. G02 REVIEW, G03 PARTIAL with native MarCom route, G04 PARTIAL. G16 disposable restore passed, with deployment and UAT pending. Meta/TikTok provider contracts are fixture-verified; live connectivity remains blocked.
 - Baseline and runtime: root remote HEAD `967e662`. Adport working fork `e2ba7d05` is reproducible from upstream `be2b4d0e37a814b817b02eb2f49314f86f6dc2e8` plus twelve patches. Standalone CSS/public assets load correctly after the sharp DLL packaging fix. Connection Center shows Meta, Google, TikTok readiness and Commerce profile paths linked to existing Commerce operations. Official SDK-backed deterministic read-only MCP client is fixture-verified. Official Meta/TikTok Ads MCP feasibility remains unconfirmed, so native OAuth/API adapters remain the supported provider path.
 - Next action: expose the MCP client through a server-side Connection Center test action and connect authorized MCP results to existing account discovery and worker scope. Then complete one owner-authorized Commerce profile lifecycle.
 - Independent follow-ups: G10 filtered campaign and commerce exports beyond the verified Summary CSV, G04 provider workflow readiness, and browser verification of the native Marketing Audit action. When the first Ads and Sales assets are authorized, run G05/G06 on the existing read adapters.

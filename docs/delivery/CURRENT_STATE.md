@@ -76,7 +76,7 @@
 - Verification: `npm.cmd test` passed 20/20; `python -u -B scripts/local_dashboard.py --test` passed disposable CSV, six-provider fixture jobs, attribution, eight dashboard screens, direct reads, pending activation, tenant/role denial and disconnect checks.
 - This is fixture-backed local verification only. Live KiotViet retailer credentials, approved branch authorization, vault enrollment, live reads and live synchronization remain blocked externally; release remains NO-GO.
 
-Last updated 2026-12-04, session P0-006 / North Star. [Task board](TASKS.md) · [Session log](SESSION_LOG.md)
+Last updated 2026-12-07, Meta/TikTok priority connectivity wave. [Task board](TASKS.md) · [Session log](SESSION_LOG.md)
 
 | Area | State |
 |---|---|
