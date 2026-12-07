@@ -1507,8 +1507,6 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(status, {"error": "Zalo OA webhook persistence unavailable"})
             except (URLError, TimeoutError):
                 return self.json(502, {"error": "Zalo OA webhook persistence unavailable"})
-        if self.headers.get("Origin") != "http://" + self.headers["Host"]:
-            return self.json(403, {"error": "Invalid origin"})
         if path.path == "/attribution/events":
             origin = self.headers.get("Origin")
             if origin is not None and origin != "http://" + self.headers["Host"]:
