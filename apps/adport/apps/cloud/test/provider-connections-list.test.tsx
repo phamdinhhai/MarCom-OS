@@ -13,11 +13,11 @@ const connection: ConnectionView = {
   connectedAt: '2026-08-31T12:00:00Z', lastVerifiedAt: null, lastError: null,
 };
 
-type Options = { canManage?: boolean; available?: boolean; connections?: ConnectionView[]; returnTo?: string };
+type Options = { canManage?: boolean; available?: boolean; connections?: ConnectionView[]; returnTo?: string; variant?: 'settings' | 'onboarding' | 'chooser' };
 
 function providerList(options: Options) {
   return <ProviderConnections organizationId="org" projectName="Fixture" canManage={options.canManage ?? true}
-    connections={options.connections ?? [connection]} returnTo={options.returnTo}
+    connections={options.connections ?? [connection]} returnTo={options.returnTo} variant={options.variant}
     oauthProviders={OAUTH_PROVIDERS.map(id => ({ id, available: options.available ?? true }))} />;
 }
 
@@ -259,7 +259,7 @@ describe('compact provider connection list', () => {
   });
 
   it('explains how to continue when no platforms can be connected', () => {
-    const html = render({ available: false, connections: [] });
+    const html = render({ available: false, connections: [], variant: 'onboarding' });
     expect(html).toContain('Platform connections are temporarily unavailable');
     expect(html).toContain('finish setup now');
     expect(html).not.toContain('connection-list-heading');
