@@ -75,20 +75,26 @@ export async function POST(request: Request) {
     const state = randomBytes(24).toString('base64url');
 
     if (input.connectorId === 'meta_official_mcp') {
-      const clientId = input.clientId || env().META_APP_ID;
-      const clientSecret = input.clientSecret || env().META_APP_SECRET;
+      const clientId = (input.clientId || env().META_APP_ID || '').trim();
+      const clientSecret = (input.clientSecret || env().META_APP_SECRET || '').trim();
       if (!clientId || !clientSecret) {
         return noStoreJson({
-          error: 'Meta Official MCP OAuth requires a Meta App ID and App Secret (enter them in the form or set META_APP_ID & META_APP_SECRET on the server). Alternatively, choose System User Token or User Access Token.',
+          error: 'Meta Official MCP does not allow public Dynamic Client Registration for self-hosted apps. Enter a numeric Meta App ID & App Secret (from Meta for Developers with Ads MCP enabled), or switch to System User Token / User Access Token.',
+        }, 400);
+      }
+      if (!/^\d{5,32}$/.test(clientId)) {
+        return noStoreJson({
+          error: 'Invalid Meta App ID: must be numeric digits only (e.g. 123456789012). Check that your browser did not autofill your login email.',
         }, 400);
       }
       const scopes = [...spec.requiredScopes];
-      const authUrl = new URL(spec.authorizationEndpoint!);
+      const authUrl = new URL('https://www.facebook.com/v27.0/dialog/oauth');
       authUrl.search = new URLSearchParams({
         client_id: clientId,
         redirect_uri: redirectUri,
         response_type: 'code',
         scope: scopes.join(','),
+        resource: cleanEndpoint,
         code_challenge: challenge,
         code_challenge_method: 'S256',
         state,
@@ -102,7 +108,7 @@ export async function POST(request: Request) {
         authProfileId: input.authProfileId,
         label: input.label,
         endpointUrl: cleanEndpoint,
-        tokenEndpoint: spec.tokenEndpoint!,
+        tokenEndpoint: 'https://graph.facebook.com/v27.0/oauth/access_token',
         redirectUri,
         scopes,
         codeVerifier: verifier,
@@ -113,14 +119,14 @@ export async function POST(request: Request) {
       return noStoreJson({ authorizationUrl: authUrl.toString(), redirectUri }, 200);
     }
 
-    // TikTok Official Business MCP or TikTok Social Official MCP (OAuth 2.0 + S256 PKCE + optional DCR)
+    // TikTok Official Business MCP or TikTok Social Official MCP (OAuth 2.0 + S256 PKCE + RFC 8707 resource + DCR)
     const serverSegment = resolveTikTokServerSegment(cleanEndpoint);
-    const authorizationEndpoint = spec.authorizationEndpoint!.replace('{server}', serverSegment);
-    const tokenEndpoint = spec.tokenEndpoint!.replace('{server}', serverSegment);
-    const registrationEndpoint = spec.clientRegistrationEndpoint?.replace('{server}', serverSegment) ?? null;
+    const authorizationEndpoint = spec.authorizationEndpoint!.replace('{server}', serverSegment).replace(/\/$/, '');
+    const tokenEndpoint = spec.tokenEndpoint!.replace('{server}', serverSegment).replace(/\/$/, '');
+    const registrationEndpoint = spec.clientRegistrationEndpoint?.replace('{server}', serverSegment).replace(/\/$/, '') ?? null;
 
-    let clientId = input.clientId;
-    let clientSecret = input.clientSecret;
+    let clientId = input.clientId?.trim();
+    let clientSecret = input.clientSecret?.trim();
 
     if (!clientId) {
       if (!registrationEndpoint) {
@@ -150,12 +156,15 @@ export async function POST(request: Request) {
       clientSecret = dcrBody.client_secret;
     }
 
-    const scopes = [...spec.requiredScopes];
+    const scopes = input.connectorId === 'tiktok_social_official_mcp'
+      ? ['user.info.basic', 'user.info.username', 'user.info.stats', 'user.info.profile', 'user.insights', 'video.list', 'video.insights']
+      : [...spec.requiredScopes];
     const authUrl = new URL(authorizationEndpoint);
     const params = new URLSearchParams({
       client_id: clientId,
       redirect_uri: redirectUri,
       response_type: 'code',
+      resource: cleanEndpoint,
       code_challenge: challenge,
       code_challenge_method: 'S256',
       state,

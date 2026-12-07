@@ -75,7 +75,7 @@ function vaultFilePath(): string {
 async function readVault(): Promise<VaultFile> {
   const file = vaultFilePath();
   try {
-    const raw = await readFile(file, 'utf8');
+    const raw = await readFile(/* turbopackIgnore: true */ file, 'utf8');
     const parsed = JSON.parse(raw) as Partial<VaultFile>;
     return {
       version: 1,
@@ -89,8 +89,8 @@ async function readVault(): Promise<VaultFile> {
 
 async function writeVault(vault: VaultFile): Promise<void> {
   const file = vaultFilePath();
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify(vault, null, 2), { encoding: 'utf8', mode: 0o600 });
+  await mkdir(/* turbopackIgnore: true */ path.dirname(file), { recursive: true });
+  await writeFile(/* turbopackIgnore: true */ file, JSON.stringify(vault, null, 2), { encoding: 'utf8', mode: 0o600 });
 }
 
 function connectionAad(organizationId: string, connectionId: string): string {

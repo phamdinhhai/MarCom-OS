@@ -128,10 +128,10 @@ describe('V4.1 Connection Methods & Authentication Profiles', () => {
     expect(delResp.status).toBe(200);
   });
 
-  it('starts TikTok Business Official MCP OAuth + S256 PKCE via Dynamic Client Registration', async () => {
+  it('starts TikTok Business Official MCP OAuth + S256 PKCE + RFC 8707 resource via Dynamic Client Registration and rejects autofilled email as Meta App ID', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      expect(url).toBe('https://business-api.tiktok.com/open_mcp/tt-ads-mcp-layer/oauth/register/');
+      expect(url).toBe('https://business-api.tiktok.com/open_mcp/tt-ads-mcp-layer/oauth/register');
       return Response.json({ client_id: 'dcr_client_999' });
     }));
 
@@ -150,8 +150,26 @@ describe('V4.1 Connection Methods & Authentication Profiles', () => {
     const body = await startResp.json() as { authorizationUrl: string };
     const authUrl = new URL(body.authorizationUrl);
     expect(authUrl.origin).toBe('https://business-api.tiktok.com');
+    expect(authUrl.pathname).toBe('/portal/mcp-tt4b-authorize');
     expect(authUrl.searchParams.get('client_id')).toBe('dcr_client_999');
     expect(authUrl.searchParams.get('code_challenge_method')).toBe('S256');
     expect(authUrl.searchParams.get('scope')).toBe('mcp:tt4b');
+    expect(authUrl.searchParams.get('resource')).toBe('https://business-api.tiktok.com/open_mcp/tt-ads-mcp-layer');
+
+    const badMetaResp = await startMcpOAuth(new Request('http://localhost:3110/api/marcom/mcp/oauth/start', {
+      method: 'POST',
+      headers: { origin: 'http://localhost:3110', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: ORG_ID,
+        connectorId: 'meta_official_mcp',
+        authProfileId: 'oauth_login',
+        label: 'Meta Official MCP',
+        endpointUrl: 'https://mcp.facebook.com/ads',
+        clientId: 'marcom-local-owner@example.test',
+        clientSecret: 'autofilled-pass',
+      }),
+    }));
+    expect(badMetaResp.status).toBe(400);
+    expect(await badMetaResp.text()).toContain('numeric digits only');
   });
 });

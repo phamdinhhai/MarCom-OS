@@ -48,6 +48,7 @@ export async function GET(request: Request) {
       redirect_uri: pending.redirectUri,
       client_id: pending.clientId,
       code_verifier: pending.codeVerifier,
+      resource: pending.endpointUrl,
     });
     if (pending.clientSecret) {
       tokenForm.set('client_secret', pending.clientSecret);

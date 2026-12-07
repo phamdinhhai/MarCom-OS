@@ -436,7 +436,7 @@ export function ConnectionWizard({
                 ) : null}
               </dl>
 
-              <form className="stack" onSubmit={handleSubmit}>
+              <form className="stack" onSubmit={handleSubmit} autoComplete="off">
                 {currentAuth.fields.map(field => {
                   if (field.type === 'checkbox') {
                     return (
@@ -470,7 +470,7 @@ export function ConnectionWizard({
                     );
                   }
                   return (
-                    <label key={field.name} className="field">
+                    <label key={`${currentMethod.id}:${currentAuth.id}:${field.name}`} className="field">
                       <span className="field-label">{field.label}</span>
                       <Input
                         name={field.name}
@@ -478,7 +478,9 @@ export function ConnectionWizard({
                         required={Boolean(field.required)}
                         placeholder={field.placeholder}
                         value={String(fieldValues[field.name] ?? '')}
-                        autoComplete="off"
+                        autoComplete={field.type === 'password' ? 'new-password' : 'off'}
+                        data-lpignore="true"
+                        data-1p-ignore="true"
                         spellCheck={false}
                         disabled={busy}
                         onChange={event => setFieldValues(prev => ({ ...prev, [field.name]: event.target.value }))}
