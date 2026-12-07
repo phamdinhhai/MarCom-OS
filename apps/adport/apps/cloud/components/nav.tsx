@@ -34,6 +34,18 @@ const PRIMARY_ITEMS: NavItem[] = [
   { label: 'Approvals', href: '/dashboard/approvals', icon: icon.approvals, paths: ['/dashboard/approvals', '/dashboard/audit'] },
 ];
 
+const SINGLE_USER_PRIMARY_ITEMS: NavItem[] = [
+  { label: 'Overview', href: '/dashboard/marcom', icon: icon.overview, exact: true },
+  { label: 'Connections', href: '/dashboard/connections', icon: icon.connections, paths: ['/dashboard/connections'] },
+  { label: 'Campaigns', href: '/dashboard/marcom/campaigns', icon: icon.reports, paths: ['/dashboard/marcom/campaigns', '/dashboard/reports'] },
+  { label: 'Social Analytics', href: '/dashboard/marcom/social', icon: icon.findings, paths: ['/dashboard/marcom/social'] },
+  { label: 'Commerce', href: '/dashboard/marcom/commerce', icon: icon.accounts, paths: ['/dashboard/marcom/commerce'] },
+  { label: 'Attribution', href: '/dashboard/marcom/attribution', icon: icon.audit, paths: ['/dashboard/marcom/attribution'] },
+  { label: 'Ad accounts', href: '/dashboard/accounts', icon: icon.accounts, paths: ['/dashboard/accounts', '/dashboard/analytics'] },
+  { label: 'Creative library', href: '/dashboard/assets', icon: icon.library },
+  { label: 'AI & MCP', href: '/dashboard/agents', icon: icon.agents },
+];
+
 const SETTINGS_ITEMS: NavItem[] = [
   { label: 'Projects', href: '/dashboard/projects', icon: icon.accounts },
   { label: 'Organization', href: '/dashboard/organization', icon: icon.team },
@@ -42,6 +54,12 @@ const SETTINGS_ITEMS: NavItem[] = [
   { label: 'Plan & usage', href: '/dashboard/billing', icon: icon.billing },
   { label: 'Developer', href: '/dashboard/developer', icon: icon.agents },
   { label: 'Account', href: '/dashboard/preferences', icon: icon.team },
+];
+
+const SINGLE_USER_SETTINGS_ITEMS: NavItem[] = [
+  { label: 'Account', href: '/dashboard/preferences', icon: icon.team },
+  { label: 'Policies', href: '/dashboard/policies', icon: icon.policies },
+  { label: 'Developer', href: '/dashboard/developer', icon: icon.agents },
 ];
 
 const isActive = (item: NavItem, pathname: string) => item.exact ? pathname === item.href : (item.paths ?? [item.href]).some(path => pathname === path || pathname.startsWith(`${path}/`));
@@ -59,21 +77,23 @@ function NavLinks({ items }: { items: NavItem[] }) {
   });
 }
 
-export function Nav({ pendingApprovals = 0 }: { pendingApprovals?: number }) {
-  const items = PRIMARY_ITEMS.map((item) => item.href === '/dashboard/approvals' ? { ...item, badge: pendingApprovals } : item);
-  return <nav className="nav" aria-label="Cloud navigation"><NavLinks items={items} /></nav>;
+export function Nav({ pendingApprovals = 0, singleUserMode = false }: { pendingApprovals?: number; singleUserMode?: boolean }) {
+  const source = singleUserMode ? SINGLE_USER_PRIMARY_ITEMS : PRIMARY_ITEMS;
+  const items = source.map((item) => item.href === '/dashboard/approvals' ? { ...item, badge: pendingApprovals } : item);
+  return <nav className="nav" aria-label={singleUserMode ? 'MarCom OS navigation' : 'Cloud navigation'}><NavLinks items={items} /></nav>;
 }
 
-export function UtilityNav({ canManageOrganization }: { canManageOrganization: boolean }) {
+export function UtilityNav({ canManageOrganization, singleUserMode = false }: { canManageOrganization: boolean; singleUserMode?: boolean }) {
+  const settingsItems = singleUserMode ? SINGLE_USER_SETTINGS_ITEMS : SETTINGS_ITEMS;
   return (
     <nav className="nav utility-nav" aria-label="Workspace and help">
-      <NavLinks items={[{ label: 'Settings', href: canManageOrganization ? '/dashboard/organization' : '/dashboard/preferences',
-        icon: icon.settings, paths: SETTINGS_ITEMS.map(item => item.href) }]} />
+      <NavLinks items={[{ label: 'Settings', href: singleUserMode ? '/dashboard/preferences' : (canManageOrganization ? '/dashboard/organization' : '/dashboard/preferences'),
+        icon: icon.settings, paths: settingsItems.map(item => item.href) }]} />
     </nav>
   );
 }
 
-export function ContextNav({ canManage = false }: { canManage?: boolean }) {
+export function ContextNav({ canManage = false, singleUserMode = false }: { canManage?: boolean; singleUserMode?: boolean }) {
   const pathname = useDashboardPath(usePathname());
   const navigation = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -91,14 +111,15 @@ export function ContextNav({ canManage = false }: { canManage?: boolean }) {
     reveal();
     return () => observer.disconnect();
   }, [pathname]);
-  const tabs = SETTINGS_ITEMS.some(item => isActive(item, pathname))
-    ? SETTINGS_ITEMS.filter(item => canManage || item.href !== '/dashboard/developer')
+  const settingsSet = singleUserMode ? SINGLE_USER_SETTINGS_ITEMS : SETTINGS_ITEMS;
+  const tabs = settingsSet.some(item => isActive(item, pathname))
+    ? settingsSet.filter(item => canManage || item.href !== '/dashboard/developer')
     : ['/dashboard/accounts', '/dashboard/connections', '/dashboard/analytics'].includes(pathname)
-      ? [{ label: 'Ad accounts', href: '/dashboard/accounts' }, { label: 'Ad platforms', href: '/dashboard/connections' }, { label: 'Analytics & tracking', href: '/dashboard/analytics' }]
+      ? [{ label: 'Ad platforms & sync', href: '/dashboard/connections' }, { label: 'Ad accounts', href: '/dashboard/accounts' }, { label: 'Analytics & tracking', href: '/dashboard/analytics' }]
       : ['/dashboard/approvals', '/dashboard/audit'].includes(pathname)
         ? [{ label: 'Pending changes', href: '/dashboard/approvals' }, { label: 'History', href: '/dashboard/audit' }]
         : ['/dashboard/reports', '/dashboard/findings'].includes(pathname)
-          ? [{ label: 'Overview', href: '/dashboard' }, { label: 'Campaign report', href: '/dashboard/reports' }, { label: 'Findings', href: '/dashboard/findings' }] : [];
+          ? [{ label: 'Overview', href: singleUserMode ? '/dashboard/marcom' : '/dashboard' }, { label: 'Campaign Explorer', href: '/dashboard/marcom/campaigns' }, { label: 'Adport report', href: '/dashboard/reports' }, { label: 'Findings', href: '/dashboard/findings' }] : [];
   if (!tabs.length) return null;
   return <header className="workspace-bar">
     <nav ref={navigation} className="section-tabs" aria-label="Section navigation">{tabs.map(item => <DashboardLink href={item.href} key={item.href} aria-current={pathname === item.href ? 'page' : undefined}>{item.label}</DashboardLink>)}</nav>

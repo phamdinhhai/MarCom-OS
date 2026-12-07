@@ -168,6 +168,10 @@ def main() -> int:
         portal_env["MARCOM_ANALYTICS_ORIGIN"] = engine_origin
         portal_env["MARCOM_REPORTING_TOKEN"] = reporting_token
         portal_env["MARCOM_REPORTING_TENANT_MAP"] = tenant_map
+        portal_env.setdefault("MARCOM_INTERNAL_SINGLE_USER", "1")
+        if not args.skip_engine:
+            portal_env.setdefault("MARCOM_AUDIT_CONNECTION_ID", "00000000-0000-0000-0000-000000001001")
+            portal_env.setdefault("MARCOM_AUDIT_ACCOUNT_ID", "123")
         portal_env["PORT"] = str(args.portal_port)
 
         pnpm_cmd = resolve_pnpm_cmd()

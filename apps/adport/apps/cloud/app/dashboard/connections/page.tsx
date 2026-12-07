@@ -9,6 +9,7 @@ import { connectionView, platformOptions } from './connection-view';
 import { isSyntheticReviewer } from '@/lib/cloud/synthetic-reviewer';
 import { SyntheticReviewer } from '@/components/synthetic-reviewer';
 import { CommerceProviderCatalog } from './commerce-provider-catalog';
+import { MarcomAdsOperations } from './marcom-ads-operations';
 import { McpProviderCatalog } from './mcp-provider-catalog';
 import { ZaloChannelCatalog } from './zalo-channel-catalog';
 import {
@@ -70,6 +71,13 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
         canManage={canAdminister(tenant)}
         connections={connections.filter(connection => usesAdAccountSlot(connection.provider)).map(connectionView)}
         oauthProviders={platformOptions(tenant.organizationId, 'advertising')}
+      />
+      <MarcomAdsOperations
+        organizationId={tenant.organizationId}
+        canManage={canAdminister(tenant)}
+        canOperate={canOperate}
+        health={connectionHealth}
+        engineReady={analyticsStatus.state === 'ready' && Boolean(mappedTenantId) && Boolean(process.env.MARCOM_REPORTING_TOKEN)}
       />
       <McpProviderCatalog
         organizationId={tenant.organizationId}

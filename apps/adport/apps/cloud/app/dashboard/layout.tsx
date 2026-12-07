@@ -29,13 +29,16 @@ export default async function DashboardLayout({ children }: { children: React.Re
     getOrganizationEntitlement(tenant.organizationId),
     getOrganizationUsage(tenant.organizationId),
   ]);
+  const analyticsUrl = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host'));
+  const singleUserMode = process.env.MARCOM_INTERNAL_SINGLE_USER === '1'
+    || (Boolean(analyticsUrl) && process.env.MARCOM_INTERNAL_SINGLE_USER !== '0');
   return (
     <UpgradeProvider value={{ planId: entitlement.plan.id, canManageBilling: tenant.organizationRole === 'owner', projectId: tenant.organizationId, billingOptions: upgradeBillingOptions(entitlement) }}>
     <Shell tenant={{ organizationName: tenant.organizationName, userName: tenant.userName, avatarUrl: tenant.userAvatarUrl,
       role: tenant.role, organizationRole: tenant.organizationRole,
-      projectSwitcher: <ProjectSwitcher projects={tenant.projects} currentProjectId={tenant.organizationId} />,
-      planUsage: <SidebarPlanUsage plan={entitlement.plan} usage={usage} /> }} pendingApprovals={pendingApprovals}
-      analyticsUrl={marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host'))}>
+      projectSwitcher: singleUserMode ? undefined : <ProjectSwitcher projects={tenant.projects} currentProjectId={tenant.organizationId} />,
+      planUsage: singleUserMode ? undefined : <SidebarPlanUsage plan={entitlement.plan} usage={usage} /> }} pendingApprovals={pendingApprovals}
+      analyticsUrl={analyticsUrl} singleUserMode={singleUserMode}>
       {children}
       <ProductAnalytics key={`${tenant.userId}:${tenant.organizationId}`} />
     </Shell>

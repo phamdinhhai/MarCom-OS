@@ -243,3 +243,159 @@ export async function getMarcomAudit(origin: string | null, token: string | unde
   const query = new URLSearchParams({ tenant: tenantId, connection: connectionId, account: accountId, day });
   return await fetchMarcomJson<MarcomAuditResult>(`${origin}/reporting/audit?${query}`, token, timeoutMs);
 }
+
+export type MarcomAdvertisingTotals = {
+  spend: number | null;
+  impressions: number | null;
+  clicks: number | null;
+  platform_conversions: number | null;
+  platform_value: number | null;
+  ctr: number | null;
+  cpc: number | null;
+  cpm: number | null;
+  cpa: number | null;
+  roas: number | null;
+};
+
+export type MarcomPlatformComparison = MarcomAdvertisingTotals & {
+  provider: string;
+  label: string;
+  source_types: string[];
+  accounts: number;
+  campaigns: number;
+};
+
+export type MarcomCampaignRecord = {
+  provider: string;
+  source_type: string;
+  asset_id: string;
+  external_id: string;
+  source_label: string | null;
+  source_status: string | null;
+  source_updated_at: string | null;
+  ingested_at: string | null;
+};
+
+export type MarcomDailyAdRow = {
+  report_date: string;
+  provider: string;
+  source_type: string;
+  account_id: string;
+  currency: string | null;
+  source_timezone: string | null;
+  spend: number | string | null;
+  impressions: number | string | null;
+  clicks: number | string | null;
+  platform_conversions: number | string | null;
+  platform_value: number | string | null;
+  ctr: string | null;
+  cpc: string | null;
+  cpm: string | null;
+  cpa: string | null;
+  roas: string | null;
+};
+
+export type MarcomAdvertisingReport = {
+  currency: string;
+  timezone: string;
+  period: { from: string; to: string };
+  provenance: string;
+  totals: MarcomAdvertisingTotals;
+  platform_comparison: MarcomPlatformComparison[];
+  campaigns: MarcomCampaignRecord[];
+  daily_rows: MarcomDailyAdRow[];
+};
+
+export async function getMarcomAdvertisingReport(
+  origin: string | null,
+  token: string | undefined,
+  tenantId: string | null | undefined,
+  from: string,
+  to: string,
+  filters?: { platform?: string; account?: string; search?: string },
+  timeoutMs = MARCOM_REPORT_TIMEOUT_MS,
+): Promise<MarcomAdvertisingReport | null> {
+  if (!origin || !token || !tenantId) return null;
+  const query = new URLSearchParams({ tenant: tenantId, from, to });
+  if (filters?.platform) query.set('platform', filters.platform);
+  if (filters?.account) query.set('account', filters.account);
+  if (filters?.search) query.set('search', filters.search);
+  return await fetchMarcomJson<MarcomAdvertisingReport>(`${origin}/reporting/advertising?${query}`, token, timeoutMs);
+}
+
+export const MARCOM_ENGINE_PROVIDERS = ['meta', 'tiktok', 'google', 'shopee', 'tiktok_shop', 'kiotviet'] as const;
+export type MarcomEngineProvider = (typeof MARCOM_ENGINE_PROVIDERS)[number];
+
+export const MARCOM_ENGINE_OPERATIONS = [
+  'discover',
+  'test',
+  'campaigns',
+  'campaign',
+  'performance',
+  'campaign_performance',
+  'orders',
+  'order',
+  'products',
+  'fixture_sync',
+  'sync_ads',
+  'sync_orders',
+  'sync_refunds',
+  'disconnect',
+] as const;
+export type MarcomEngineOperation = (typeof MARCOM_ENGINE_OPERATIONS)[number];
+
+export type MarcomEngineActionResult = MarcomConnectionActionResult & {
+  ok?: boolean;
+  synced?: boolean;
+  operation?: string;
+  provider?: string;
+  asset_id?: string;
+};
+
+export async function runMarcomEngineAction(
+  origin: string | null,
+  reportingToken: string | undefined,
+  input: {
+    tenantId: string;
+    connectionId: string;
+    assetId: string;
+    operation: MarcomEngineOperation;
+    day?: string;
+    recordId?: string;
+  },
+  timeoutMs = 20000,
+): Promise<{ ok: true; data: MarcomEngineActionResult } | { ok: false; status: number; error: string }> {
+  if (!origin || !reportingToken) {
+    return { ok: false, status: 503, error: 'MarCom Data Engine bridge is not configured.' };
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${origin}/reporting/provider-action`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${reportingToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        tenant: input.tenantId,
+        connection: input.connectionId,
+        asset: input.assetId,
+        operation: input.operation,
+        ...(input.day ? { day: input.day } : {}),
+        ...(input.recordId ? { record: input.recordId } : {}),
+      }),
+      signal: controller.signal,
+    });
+    const payload = await response.json().catch(() => ({})) as MarcomEngineActionResult & { error?: string };
+    if (!response.ok) {
+      return { ok: false, status: response.status, error: payload.error ?? 'Provider operation unavailable.' };
+    }
+    return { ok: true, data: payload };
+  } catch {
+    return { ok: false, status: 502, error: 'MarCom Data Engine action service is unavailable.' };
+  } finally {
+    clearTimeout(timeout);
+  }
+}

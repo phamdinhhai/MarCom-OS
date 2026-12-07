@@ -17,21 +17,27 @@ export interface ShellTenant {
   planUsage?: React.ReactNode;
 }
 
-export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, children }: {
-  tenant: ShellTenant; pendingApprovals?: number; analyticsUrl?: string | null; children: React.ReactNode;
+export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, singleUserMode = false, children }: {
+  tenant: ShellTenant; pendingApprovals?: number; analyticsUrl?: string | null; singleUserMode?: boolean; children: React.ReactNode;
 }) {
   const canManageOrganization = ['owner', 'admin'].includes(tenant.organizationRole);
   return (
     <DashboardNavigation><div className="app-shell">
       <a className="skip-link" href="#content">Skip to content</a>
       <SidebarFrame
-        brand={<DashboardLink className="brand-lockup" href="/dashboard" aria-label="Adport overview"><BrandLockup /></DashboardLink>}
+        brand={<DashboardLink className="brand-lockup" href={singleUserMode ? '/dashboard/marcom' : '/dashboard'} aria-label="MarCom OS overview"><BrandLockup /></DashboardLink>}
         workspace={tenant.projectSwitcher ?? tenant.organizationName}
       >
-        <Nav pendingApprovals={pendingApprovals} />
-        {analyticsUrl && <nav className="nav" aria-label="MarCom OS">
+        <Nav pendingApprovals={pendingApprovals} singleUserMode={singleUserMode} />
+        {!singleUserMode && analyticsUrl && <nav className="nav" aria-label="MarCom OS">
           <DashboardLink href="/dashboard/marcom">
             <PiChartBar aria-hidden="true" />MarCom Analytics
+          </DashboardLink>
+          <DashboardLink href="/dashboard/marcom/campaigns">
+            <PiChartBar aria-hidden="true" />Campaigns
+          </DashboardLink>
+          <DashboardLink href="/dashboard/marcom/social">
+            <PiChartBar aria-hidden="true" />Social Analytics
           </DashboardLink>
           <DashboardLink href="/dashboard/marcom/commerce">
             <PiChartBar aria-hidden="true" />Commerce
@@ -40,7 +46,10 @@ export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, children }: 
             <PiChartBar aria-hidden="true" />Attribution
           </DashboardLink>
         </nav>}
-        <div className="sidebar-lower">{tenant.planUsage}<UtilityNav canManageOrganization={canManageOrganization} /></div>
+        <div className="sidebar-lower">
+          {singleUserMode ? null : tenant.planUsage}
+          <UtilityNav canManageOrganization={canManageOrganization} singleUserMode={singleUserMode} />
+        </div>
         <div className="sidebar-foot">
           <DashboardLink className="user sidebar-account" href="/dashboard/preferences" aria-label="Account settings">
             <ProfileAvatar name={tenant.userName} avatarUrl={tenant.avatarUrl} />
@@ -55,8 +64,8 @@ export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, children }: 
           </form>
         </div>
       </SidebarFrame>
-      <div className="main"><ContextNav canManage={['owner', 'admin'].includes(tenant.role)} /><DashboardContent>{children}</DashboardContent></div>
-      <SupportWidget />
+      <div className="main"><ContextNav canManage={['owner', 'admin'].includes(tenant.role)} singleUserMode={singleUserMode} /><DashboardContent>{children}</DashboardContent></div>
+      {singleUserMode ? null : <SupportWidget />}
     </div></DashboardNavigation>
   );
 }

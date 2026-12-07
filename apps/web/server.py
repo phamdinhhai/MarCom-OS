@@ -723,6 +723,216 @@ def attribution_report(token, tenant):
             "provenance": "First-party exact-reference attribution" if rows else "No attribution runs"}
 
 
+def _sum_known_metric(rows, key):
+    if not rows:
+        return None
+    if any(row.get(key) is None for row in rows):
+        return None
+    return float(sum(Decimal(str(row[key])) for row in rows))
+
+
+def _ratio_value(numerator, denominator, scale=1):
+    if numerator is None or denominator is None:
+        return None
+    denom = Decimal(str(denominator))
+    if denom <= 0:
+        return None
+    return float((Decimal(str(numerator)) * Decimal(str(scale))) / denom)
+
+
+def _rollup_ad_rows(rows):
+    spend = _sum_known_metric(rows, "spend")
+    impressions = _sum_known_metric(rows, "impressions")
+    clicks = _sum_known_metric(rows, "clicks")
+    platform_conversions = _sum_known_metric(rows, "platform_conversions")
+    platform_value = _sum_known_metric(rows, "platform_value")
+    return {
+        "spend": spend,
+        "impressions": impressions,
+        "clicks": clicks,
+        "platform_conversions": platform_conversions,
+        "platform_value": platform_value,
+        "ctr": _ratio_value(clicks, impressions, 100),
+        "cpc": _ratio_value(spend, clicks, 1),
+        "cpm": _ratio_value(spend, impressions, 1000),
+        "cpa": _ratio_value(spend, platform_conversions, 1),
+        "roas": _ratio_value(platform_value, spend, 1),
+    }
+
+
+def advertising_report(token, tenant, start, end, platform="", account="", search=""):
+    org, _ = context(token, tenant)
+    days = (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+    if not 1 <= days <= 31:
+        raise ValueError("Invalid reporting range")
+    scope = "eq." + org["id"]
+    platform = (platform or "").strip()[:64]
+    account = (account or "").strip()[:128]
+    cleaned_search = clean_search(search)
+
+    native_columns = (
+        "report_date,provider,source_type,account_id,currency,source_timezone,"
+        "spend,impressions,clicks,platform_conversions,platform_value"
+    )
+    native_scope = {}
+    if platform:
+        native_scope["provider"] = "eq." + platform
+    if account:
+        native_scope["account_id"] = "eq." + account
+    daily_raw = query(
+        token, "v_provider_ads_daily", native_columns,
+        tenant_id=scope, order="report_date.desc,provider,account_id,source_type",
+        limit=200, **native_scope, **period_filter("report_date", start, end),
+    ) or []
+    daily_rows = [ad_metrics(row) for row in daily_raw]
+
+    campaign_scope = {}
+    if platform:
+        campaign_scope["provider"] = "eq." + platform
+    if account:
+        campaign_scope["asset_id"] = "eq." + account
+    if cleaned_search:
+        campaign_scope["or"] = f'(source_label.ilike."*{cleaned_search}*",external_id.ilike."*{cleaned_search}*")'
+    campaigns = query(
+        token, "provider_evidence",
+        "provider,source_type,asset_id,external_id,source_label,source_status,source_updated_at,ingested_at",
+        tenant_id=scope, kind="eq.campaign",
+        order="provider,asset_id,source_label.asc.nullslast,external_id",
+        limit=100, **campaign_scope,
+    ) or []
+
+    by_provider = {}
+    for row in daily_raw:
+        prov = row["provider"]
+        bucket = by_provider.setdefault(prov, {"rows": [], "accounts": set(), "source_types": set()})
+        bucket["rows"].append(row)
+        if row.get("account_id"):
+            bucket["accounts"].add(row["account_id"])
+        if row.get("source_type"):
+            bucket["source_types"].add(row["source_type"])
+    campaign_counts = {}
+    for camp in campaigns:
+        prov = camp["provider"]
+        campaign_counts[prov] = campaign_counts.get(prov, 0) + 1
+        bucket = by_provider.setdefault(prov, {"rows": [], "accounts": set(), "source_types": set()})
+        if camp.get("asset_id"):
+            bucket["accounts"].add(camp["asset_id"])
+        if camp.get("source_type"):
+            bucket["source_types"].add(camp["source_type"])
+
+    priority_order = {"meta": 0, "tiktok": 1, "google": 2}
+    platform_comparison = []
+    for prov in sorted(by_provider.keys(), key=lambda p: (priority_order.get(p, 99), p)):
+        bucket = by_provider[prov]
+        platform_comparison.append({
+            "provider": prov,
+            "label": PROVIDER_NAMES.get(prov, prov),
+            "source_types": sorted(bucket["source_types"]),
+            "accounts": len(bucket["accounts"]),
+            "campaigns": campaign_counts.get(prov, 0),
+            **_rollup_ad_rows(bucket["rows"]),
+        })
+
+    source_types = {row.get("source_type") for row in daily_raw if row.get("source_type")} | {
+        camp.get("source_type") for camp in campaigns if camp.get("source_type")
+    }
+    if not source_types:
+        provenance = "No advertising data"
+    elif source_types == {"provider_fixture"}:
+        provenance = "Provider fixture"
+    elif "live" in source_types and "provider_fixture" in source_types:
+        provenance = "Mixed live and fixture evidence"
+    elif "live" in source_types:
+        provenance = "Provider live evidence"
+    else:
+        provenance = ", ".join(SOURCE_LABELS.get(st, st) for st in sorted(source_types))
+
+    return {
+        "currency": org["base_currency"],
+        "timezone": org["reporting_timezone"],
+        "period": {"from": start, "to": end},
+        "provenance": provenance,
+        "totals": _rollup_ad_rows(daily_raw),
+        "platform_comparison": platform_comparison,
+        "campaigns": campaigns,
+        "daily_rows": daily_rows,
+    }
+
+
+def execute_reporting_provider_action(token, tenant, payload):
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid provider action payload")
+    connection_id = str(UUID(str(payload["connection"])))
+    asset_id = str(payload["asset"]).strip()
+    operation = str(payload["operation"]).strip()
+    day = str(payload.get("day") or "").strip()
+    record_id = str(payload.get("record") or "").strip()
+    if not asset_id or len(asset_id) > 128:
+        raise ValueError("Invalid asset ID")
+    if operation != "fixture_sync" and operation not in LABELS:
+        raise ValueError("Invalid provider operation")
+    org, role = context(token, tenant)
+    if role not in ("admin", "operator"):
+        raise AccessDenied()
+    cfg = connections(token, "eq." + org["id"], id="eq." + connection_id)
+    connection = next((row for row in cfg if row["id"] == connection_id), None)
+    asset = next(
+        (row for row in integration_assets(token, "eq." + org["id"], connection_id="eq." + connection_id)
+         if row["asset_id"] == asset_id),
+        None,
+    )
+    if connection is None or asset is None:
+        raise AccessDenied()
+    if operation == "fixture_sync":
+        if not fixture_sync_available(tenant, connection, role):
+            raise AccessDenied()
+        run_fixture(os.environ, tenant, connection_id, "manual:" + secrets.token_hex(12))
+        return {
+            "ok": True,
+            "operation": "fixture_sync",
+            "provider": connection["provider"],
+            "connection_id": connection_id,
+            "asset_id": asset_id,
+            "provenance": "Provider fixture",
+            "synced": True,
+            "reload": True,
+        }
+    asset["tenant_id"] = org["id"]
+    allowed = available(tenant, role, connection, asset)
+    if operation not in allowed:
+        raise AccessDenied()
+    if operation in ("connect", "disconnect"):
+        supabase_request(
+            "rpc/set_integration_connection",
+            token,
+            dict(
+                p_tenant_id=tenant,
+                p_connection_id=connection_id,
+                p_asset_id=asset_id,
+                p_connect=operation == "connect",
+            ),
+        )
+        return {"reload": True, "operation": operation, "provider": connection["provider"], "asset_id": asset_id}
+    if asset["source_type"] == "provider_fixture":
+        day = DAY
+    elif (not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day)
+          or not date(2000, 1, 1) <= date.fromisoformat(day) < datetime.now(timezone.utc).date()):
+        raise ValueError("Choose a completed reporting date")
+    if operation == "campaign" and not re.fullmatch(r"[0-9]{1,32}", record_id):
+        raise ValueError("Invalid campaign ID")
+    if operation == "order" and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", record_id):
+        raise ValueError("Invalid order ID")
+    result = run_provider_operation(asset, operation, day, record_id, "manual:" + secrets.token_hex(12))
+    if operation in ("performance", "campaign_performance"):
+        result["rows"] = [
+            ad_metrics(row | {"platform_conversions": row["platformConversions"], "platform_value": row["platformValue"]})
+            for row in result["rows"]
+        ]
+        for row in result["rows"]:
+            del row["platform_conversions"], row["platform_value"]
+    return result
+
+
 def audit_result(token, tenant, connection_id, account, day):
     snapshot = audit_snapshot(token, "eq." + tenant, connection_id, account, day, day)
     runner_root = os.environ.get("MARCOM_CLAUDE_ADS_ROOT")
@@ -1415,6 +1625,21 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(200, json_safe(attribution_report(read_token, expected_tenant)))
             except (AccessDenied, HTTPError):
                 return self.json(400, {"error": "Invalid attribution request"})
+        if path.path == "/reporting/advertising":
+            params = parse_qs(path.query, keep_blank_values=True)
+            try:
+                read_token, expected_tenant = reporting_scope(self.headers, params)
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            try:
+                start = parse_date_param(params, "from", default=DAY)
+                end = parse_date_param(params, "to", default=start)
+                platform = params.get("platform", [""])[0]
+                account = params.get("account", [""])[0]
+                search = params.get("search", [""])[0]
+                return self.json(200, json_safe(advertising_report(read_token, expected_tenant, start, end, platform, account, search)))
+            except (ValueError, AccessDenied, HTTPError):
+                return self.json(400, {"error": "Invalid advertising request"})
         if path.path == "/reporting/audit":
             expected_token = os.environ.get("MARCOM_REPORTING_TOKEN")
             read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
@@ -1507,6 +1732,49 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(status, {"error": "Zalo OA webhook persistence unavailable"})
             except (URLError, TimeoutError):
                 return self.json(502, {"error": "Zalo OA webhook persistence unavailable"})
+        if path.path == "/reporting/provider-action":
+            origin = self.headers.get("Origin")
+            if origin is not None and origin != "http://" + self.headers["Host"]:
+                return self.json(403, {"error": "Invalid origin"})
+            try:
+                raw_body = self.read_body(8192)
+                payload = json.loads(raw_body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid provider action payload")
+                tenant_value = str(UUID(str(payload.get("tenant", ""))))
+                read_token, expected_tenant = reporting_scope(self.headers, {"tenant": [tenant_value]})
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+                return self.json(400, {"error": "Invalid provider action payload"})
+            try:
+                result = execute_reporting_provider_action(read_token, expected_tenant, payload)
+                return self.json(200, json_safe(result))
+            except AccessDenied:
+                return self.json(403, {"error": "Provider operation unavailable"})
+            except (KeyError, ValueError):
+                return self.json(400, {"error": "Invalid provider action request"})
+            except subprocess.TimeoutExpired:
+                return self.json(504, {"error": "Provider operation timed out"})
+            except HTTPError as exc:
+                status = 403 if exc.code in (401, 403) else 502
+                exc.close()
+                return self.json(status, {"error": "Provider operation unavailable"})
+            except RuntimeError as exc:
+                detail = str(exc)
+                allowed_errors = {
+                    "Provider operation unavailable",
+                    "Provider operation failed",
+                    "Provider operation failed (auth)",
+                    "Provider operation failed (rate_limit)",
+                    "Provider operation failed (schema)",
+                    "Provider operation failed (transient)",
+                    "Provider operation failed (validation)",
+                    "Provider operation failed (provider)",
+                }
+                return self.json(502, {"error": detail if detail in allowed_errors else "Provider operation failed"})
+            except (URLError, OSError):
+                return self.json(502, {"error": "Provider operation failed"})
         if path.path == "/attribution/events":
             origin = self.headers.get("Origin")
             if origin is not None and origin != "http://" + self.headers["Host"]:
