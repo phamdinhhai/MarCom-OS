@@ -42,7 +42,7 @@ function mapMetrics(row, scope, account, sourceDate) {
     sourceTimezone: account.timezone, currency: account.currency,
     spend: metric(metrics.spend), impressions: metric(metrics.impressions, true), clicks: metric(metrics.clicks, true),
     platformConversions: metric(metrics.conversion),
-    platformValue: metric(metrics.total_complete_payment_rate),
+    platformValue: metric(metrics.total_complete_payment_value),
   };
 }
 
@@ -147,7 +147,7 @@ async function createTikTokReader(scope, credentials, fetchImpl = fetch) {
       report_type: 'BASIC',
       data_level: level.dataLevel,
       dimensions: [level.dimension],
-      metrics: [level.nameMetric, 'spend', 'impressions', 'clicks', 'conversion', 'total_complete_payment_rate'],
+      metrics: [level.nameMetric, 'spend', 'impressions', 'clicks', 'conversion', 'total_complete_payment_value'],
       start_date: sourceDate,
       end_date: sourceDate,
     }, 100, 1);
@@ -282,7 +282,7 @@ async function createTikTokReader(scope, credentials, fetchImpl = fetch) {
       const rows = await paged('report/integrated/get', {
         advertiser_id: account.id, report_type: 'BASIC', data_level: 'AUCTION_ADVERTISER',
         dimensions: ['advertiser_id'],
-        metrics: ['spend', 'impressions', 'clicks', 'conversion', 'total_complete_payment_rate'],
+        metrics: ['spend', 'impressions', 'clicks', 'conversion', 'total_complete_payment_value'],
         start_date: sourceDate, end_date: sourceDate,
       }, 100, 2);
       if (rows.length > 1) throw new TypeError('TikTok returned more than one account/day row');

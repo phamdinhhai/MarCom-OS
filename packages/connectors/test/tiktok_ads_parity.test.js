@@ -118,11 +118,14 @@ function makeFixtureFetch(calls, overrides = {}) {
     }
     if (url.pathname.endsWith('/report/integrated/get/')) {
       const level = url.searchParams.get('data_level');
+      const requestedMetrics = JSON.parse(url.searchParams.get('metrics'));
+      assert.ok(requestedMetrics.includes('total_complete_payment_value'));
+      assert.ok(!requestedMetrics.includes('total_complete_payment_rate'));
       if (level === 'AUCTION_ADVERTISER') {
         return respond({
           list: [{
             dimensions: { advertiser_id: ADVERTISER_ID },
-            metrics: { spend: '500000.50', impressions: '12000', clicks: '240', conversion: '12', total_complete_payment_rate: '2400000' },
+            metrics: { spend: '500000.50', impressions: '12000', clicks: '240', conversion: '12', total_complete_payment_value: '2400000' },
           }],
           page_info: { page: 1, total_page: 1, page_size: 100 },
         });
@@ -131,7 +134,7 @@ function makeFixtureFetch(calls, overrides = {}) {
         return respond({
           list: [{
             dimensions: { campaign_id: '1700000000000001' },
-            metrics: { campaign_name: 'Prospecting VN', spend: '300000', impressions: '8000', clicks: '160', conversion: '8', total_complete_payment_rate: '1500000.25' },
+            metrics: { campaign_name: 'Prospecting VN', spend: '300000', impressions: '8000', clicks: '160', conversion: '8', total_complete_payment_value: '1500000.25' },
           }],
           page_info: { page: 1, total_page: 1, page_size: 100 },
         });
@@ -149,7 +152,7 @@ function makeFixtureFetch(calls, overrides = {}) {
         return respond({
           list: [{
             dimensions: { ad_id: '1900000000000001' },
-            metrics: { ad_name: 'UGC Video A', spend: '75000', impressions: '2500', clicks: '0', conversion: '0', total_complete_payment_rate: '0' },
+            metrics: { ad_name: 'UGC Video A', spend: '75000', impressions: '2500', clicks: '0', conversion: '0', total_complete_payment_value: '0' },
           }],
           page_info: { page: 1, total_page: 1, page_size: 100 },
         });
@@ -202,7 +205,7 @@ test('TikTok Ads reader supports campaign detail, paged ad groups and ads, and c
     { id: '1900000000000001', accountId: ADVERTISER_ID, campaignId: '1700000000000001', adGroupId: '1800000000000001', name: 'UGC Video A', status: 'ENABLE' },
   ]);
 
-  // Advertiser daily report with platformValue mapped from total_complete_payment_rate
+  // Advertiser daily report with platformValue mapped from total_complete_payment_value
   assert.deepEqual(await reader.readDaily(ADVERTISER_ID, DAY), [{
     tenantId: SCOPE.tenantId,
     connectionId: SCOPE.connectionId,
@@ -371,4 +374,88 @@ test('TikTok Ads reader rejects cross-advertiser rows, filter drift, duplicate r
     assert.ok(!err.message.includes(CREDS.accessToken));
     return true;
   });
+});
+
+test('TikTok Ads platformValue maps monetary total_complete_payment_value, retains explicit zero, and never substitutes total_complete_payment_rate', async () => {
+  // Rate-only payload (total_complete_payment_rate present, total_complete_payment_value absent) -> platformValue must stay null
+  const rateOnlyCalls = [];
+  const rateOnlyReader = await createTikTokReader(SCOPE, CREDS, makeFixtureFetch(rateOnlyCalls, {
+    '/open_api/v1.3/report/integrated/get/': (url) => {
+      const requestedMetrics = JSON.parse(url.searchParams.get('metrics'));
+      assert.ok(requestedMetrics.includes('total_complete_payment_value'));
+      assert.ok(!requestedMetrics.includes('total_complete_payment_rate'));
+      const level = url.searchParams.get('data_level');
+      const dimensions = level === 'AUCTION_ADVERTISER'
+        ? { advertiser_id: ADVERTISER_ID }
+        : { campaign_id: '1700000000000001' };
+      return Response.json({
+        code: 0,
+        data: {
+          list: [{
+            dimensions,
+            metrics: {
+              ...(level === 'AUCTION_CAMPAIGN' ? { campaign_name: 'Rate Only Campaign' } : {}),
+              spend: '200000',
+              impressions: '5000',
+              clicks: '100',
+              conversion: '5',
+              total_complete_payment_rate: '0.05',
+            },
+          }],
+          page_info: { page: 1, total_page: 1, page_size: 100 },
+        },
+      });
+    },
+  }));
+
+  const [advRateOnly] = await rateOnlyReader.readDaily(ADVERTISER_ID, DAY);
+  assert.equal(advRateOnly.platformValue, null);
+  const [campRateOnly] = await rateOnlyReader.readCampaignDaily(ADVERTISER_ID, DAY);
+  assert.equal(campRateOnly.platformValue, null);
+
+  // Both rate and monetary value present -> uses total_complete_payment_value, never total_complete_payment_rate
+  const monetaryReader = await createTikTokReader(SCOPE, CREDS, makeFixtureFetch([], {
+    '/open_api/v1.3/report/integrated/get/': () => Response.json({
+      code: 0,
+      data: {
+        list: [{
+          dimensions: { advertiser_id: ADVERTISER_ID },
+          metrics: {
+            spend: '200000',
+            impressions: '5000',
+            clicks: '100',
+            conversion: '5',
+            total_complete_payment_rate: '0.05',
+            total_complete_payment_value: '950000.75',
+          },
+        }],
+        page_info: { page: 1, total_page: 1, page_size: 100 },
+      },
+    }),
+  }));
+  const [advMonetary] = await monetaryReader.readDaily(ADVERTISER_ID, DAY);
+  assert.equal(advMonetary.platformValue, '950000.75');
+
+  // Explicit zero monetary value alongside non-zero rate -> retains '0' distinct from null
+  const zeroValueReader = await createTikTokReader(SCOPE, CREDS, makeFixtureFetch([], {
+    '/open_api/v1.3/report/integrated/get/': () => Response.json({
+      code: 0,
+      data: {
+        list: [{
+          dimensions: { advertiser_id: ADVERTISER_ID },
+          metrics: {
+            spend: '200000',
+            impressions: '5000',
+            clicks: '100',
+            conversion: '0',
+            total_complete_payment_rate: '0.12',
+            total_complete_payment_value: '0',
+          },
+        }],
+        page_info: { page: 1, total_page: 1, page_size: 100 },
+      },
+    }),
+  }));
+  const [advZero] = await zeroValueReader.readDaily(ADVERTISER_ID, DAY);
+  assert.equal(advZero.platformValue, '0');
 });
