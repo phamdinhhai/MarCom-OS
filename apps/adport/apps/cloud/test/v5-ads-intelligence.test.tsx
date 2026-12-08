@@ -16,6 +16,9 @@ import { OverviewClient } from '@/app/dashboard/marcom/overview-client';
 import { ReportsBuilderClient } from '@/app/dashboard/marcom/reports/reports-builder-client';
 import { CreativesClient } from '@/app/dashboard/marcom/creatives/creatives-client';
 import { DataSyncClient } from '@/app/dashboard/marcom/sync/data-sync-client';
+import { DataSourcesClient } from '@/app/dashboard/marcom/sources/data-sources-client';
+import { BiHubClient } from '@/app/dashboard/marcom/bi/bi-hub-client';
+import { OptimizationClient } from '@/app/dashboard/marcom/optimization/optimization-client';
 import type { V5QueryResponse } from '@/lib/marcom-v5';
 
 const SAMPLE_QUERY_RESPONSE: V5QueryResponse = {
@@ -78,6 +81,7 @@ describe('V5.0 Meta & TikTok Ads Intelligence catalog & UI', () => {
       'video',
       'engagement',
       'messaging_leads',
+      'business_funnel',
       'platform_specific',
     ]);
     expect(DEFAULT_COLUMN_PRESETS.map((p) => p.id)).toEqual([
@@ -85,6 +89,7 @@ describe('V5.0 Meta & TikTok Ads Intelligence catalog & UI', () => {
       'conversion',
       'lead_gen',
       'creative_video',
+      'business_funnel',
     ]);
     expect(METRIC_CATALOG.length).toBeGreaterThanOrEqual(40);
     expect(formatMetricValue('spend', null, 'VND')).toBe('—');
@@ -150,6 +155,26 @@ describe('V5.0 Meta & TikTok Ads Intelligence catalog & UI', () => {
     );
     expect(syncHtml).toContain('Data Sync &amp; Historical Coverage');
     expect(syncHtml).toContain('Sync All Platforms');
+
+    const sourcesHtml = renderToStaticMarkup(
+      <DataSourcesClient
+        initialVault={{ hasServiceAccount: false, clientEmail: null, projectId: null, sources: [], updatedAt: null }}
+        initialDb={null}
+      />,
+    );
+    expect(sourcesHtml).toContain('Google Service Account JSON');
+    expect(sourcesHtml).toContain('EDURA_MARKETING_V1');
+    expect(sourcesHtml).toContain('EDURA_SALE_V1');
+
+    const biHtml = renderToStaticMarkup(
+      <BiHubClient initialOverview={null} initialFrom="2026-12-01" initialTo="2026-12-07" />,
+    );
+    expect(biHtml).toContain('Marketing &amp; Sale Business Intelligence');
+
+    const optHtml = renderToStaticMarkup(
+      <OptimizationClient initialData={null} initialKpis={[]} initialFrom="2026-12-01" initialTo="2026-12-07" />,
+    );
+    expect(optHtml).toContain('Disable All Automation');
   });
 
   it('defines all V5 button, badge, alignment, inline input, and responsive CSS rules in globals.css', () => {

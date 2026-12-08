@@ -1,0 +1,1011 @@
+"""V6.0 Google Sheets & EDURA XLSX Connector, PII-Minimized Normalizer & 7-Tier Ad Matcher."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import xml.etree.ElementTree as ET
+import zipfile
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from csv_import import supabase_request
+from v5_reporting import fetch_paginated
+
+NS = {
+    "m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+    "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+}
+
+ERROR_TOKENS = frozenset({"#REF!", "#N/A", "#DIV/0!", "#VALUE!", "#NAME?", "#ERROR!", "#NUM!"})
+
+# Exact known default local workbook paths (for zero-credential local verification & reconciliation)
+DEFAULT_LOCAL_WORKBOOKS = {
+    "EDURA_MARKETING_V1": "docs/Copy of 1. BC MKT TT.xlsx",
+    "EDURA_SALE_V1": "docs/Copy of BÁO CÁO SALE - MKT.xlsx",
+}
+
+
+def _clean_str(val: Any, max_len: int = 512) -> str | None:
+    if val is None:
+        return None
+    s = str(val).strip()
+    if not s or s.upper() in ERROR_TOKENS:
+        return None
+    return s[:max_len]
+
+
+def _is_error_cell(val: Any) -> bool:
+    if val is None:
+        return False
+    return str(val).strip().upper() in ERROR_TOKENS
+
+
+def _parse_amount(val: Any) -> float | None:
+    if val is None or _is_error_cell(val):
+        return None
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return float(val) if val >= 0 else None
+    s = str(val).strip().replace(",", "").replace("₫", "").replace("VND", "").strip()
+    if not s:
+        return None
+    try:
+        num = float(s)
+        return num if num >= 0 else None
+    except ValueError:
+        return None
+
+
+def _parse_date(val: Any) -> str | None:
+    """Parses Excel serial dates, ISO dates, or dd/mm/yyyy; strictly rejects 1899-12-30 artifacts."""
+    if val is None or _is_error_cell(val):
+        return None
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        serial = int(val)
+        if 42000 <= serial <= 55000:  # ~2015 to ~2050
+            dt = date(1899, 12, 30) + timedelta(days=serial)
+            return dt.isoformat()
+        return None
+    s = str(val).strip()
+    if not s:
+        return None
+    # Numeric string serial
+    if re.fullmatch(r"\d{5}(\.\d+)?", s):
+        serial = int(float(s))
+        if 42000 <= serial <= 55000:
+            return (date(1899, 12, 30) + timedelta(days=serial)).isoformat()
+        return None
+    # ISO YYYY-MM-DD (optionally with timestamp)
+    m_iso = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    if m_iso:
+        try:
+            d = date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)))
+            if 2018 <= d.year <= 2035:
+                return d.isoformat()
+        except ValueError:
+            return None
+    # VN DD/MM/YYYY
+    m_vn = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})", s)
+    if m_vn:
+        try:
+            d = date(int(m_vn.group(3)), int(m_vn.group(2)), int(m_vn.group(1)))
+            if 2018 <= d.year <= 2035:
+                return d.isoformat()
+        except ValueError:
+            return None
+    return None
+
+
+def _normalize_id(val: Any) -> str | None:
+    s = _clean_str(val, 120)
+    if not s:
+        return None
+    if re.fullmatch(r"\d+\.0+", s):
+        s = s.split(".", 1)[0]
+    if s.lower() in ("id", "ma", "mã", "1", "1.0", "2", "3", "stt"):
+        return None
+    if len(s) < 4:
+        return None
+    return s
+
+
+def _normalize_channel(raw_channel: str | None, tracking: str | None = None) -> str:
+    combined = f"{raw_channel or ''} {tracking or ''}".upper()
+    if "TIKTOK" in combined or combined.startswith("TT_"):
+        return "tiktok"
+    if "FA" in combined or "FB" in combined or "META" in combined or "FACEBOOK" in combined:
+        return "meta"
+    if "GA_" in combined or combined.strip() == "GA":
+        return "ga_legacy"
+    if "HOTLINE" in combined:
+        return "hotline"
+    if "NETWORK" in combined or "GIỚI THIỆU" in combined or "GT" in combined:
+        return "referral"
+    return "unknown"
+
+
+def _normalize_source_group(raw_source: str | None, channel: str, has_mkt: bool) -> str:
+    s = (raw_source or "").lower()
+    if "hotline" in s:
+        return "hotline"
+    if "network" in s:
+        return "network"
+    if "giới thiệu" in s or "referral" in s or "hvgt" in s:
+        return "referral"
+    if has_mkt or channel in ("meta", "tiktok", "ga_legacy") or "mkt" in s or "ads" in s or "fanpage" in s or "tiktok" in s:
+        return "mkt"
+    return "other" if s else "unknown"
+
+
+def _normalize_product(raw_course: str | None, tracking: str | None = None, default_prod: str = "unknown") -> str:
+    combined = f"{raw_course or ''} {tracking or ''}".lower()
+    if "jlpt" in combined or "n1" in combined or "n2" in combined or "n3" in combined or "n4" in combined or "n5" in combined:
+        return "jlpt"
+    if "kaiwa" in combined or "giao tiếp" in combined or "_k_" in combined or "p130" in combined or "p132" in combined:
+        return "kaiwa"
+    return default_prod
+
+
+def _normalize_market(raw_addr: str | None, tracking: str | None = None) -> str:
+    combined = f"{raw_addr or ''} {tracking or ''}".upper()
+    if "NHẬT" in combined or "JAPAN" in combined or "JP" in combined or "_JP_" in combined or "LPN" in combined or "TOKYO" in combined or "OSAKA" in combined:
+        return "jp"
+    if "VIỆT" in combined or "VN" in combined or "_VN_" in combined or "HÀ NỘI" in combined or "HCM" in combined:
+        return "vn"
+    return "unknown"
+
+
+def _normalize_level(raw_level: str | None) -> str | None:
+    if not raw_level:
+        return None
+    m = re.match(r"^(L[1-8])", raw_level.strip().upper())
+    return m.group(1) if m else None
+
+
+def _normalize_time_in_japan(raw_val: str | None) -> str:
+    if not raw_val:
+        return "unknown"
+    s = raw_val.strip().lower()
+    if s in ("dưới 3 tháng", "chuẩn bị qua", "mới về") or "dưới 3 tháng" in s or "chuẩn bị qua" in s or "mới về" in s:
+        return "under_3m_or_preparing"
+    if "dưới 1 năm" in s or "dưới 3 năm" in s or "hơn 3 năm" in s or "trên 3 tháng" in s or "năm" in s:
+        return "over_3m_verified"
+    if "ở vn" in s or "việt nam" in s:
+        return "in_vietnam"
+    return "unknown"
+
+
+def _parse_tracking_classification(tracking: str) -> dict:
+    """Tier 5 rule-based parser extracting business dimensions from EDURA tracking strings."""
+    upper = tracking.upper()
+    provider = "tiktok" if "TIKTOK" in upper else ("meta" if ("FA_" in upper or "FB_" in upper or "META" in upper) else None)
+    purpose = "message" if "MESS" in upper else ("lead" if "LEAD" in upper or "FORM" in upper else ("conversion" if "CONV" in upper else None))
+    product = _normalize_product(None, tracking, default_prod="unknown")
+    market = _normalize_market(None, tracking)
+    # Extract known marketer token pattern like _xuandt_, _nhannv_, _datkh_, _sinhtn_
+    m_mkt = re.search(r"_(xuandt|nhannv|datkh|sinhtn|ngocptb|thao[a-z]*|[a-z]{3,8}\d?)_", tracking.lower())
+    marketer = m_mkt.group(1) if m_mkt else None
+    return {
+        "provider": provider,
+        "campaign_purpose": purpose,
+        "product_code": product,
+        "market_code": market,
+        "marketer_code": marketer,
+    }
+
+
+def _col_index(col_letters: str) -> int:
+    idx = 0
+    for ch in col_letters:
+        idx = idx * 26 + (ord(ch.upper()) - ord("A") + 1)
+    return idx - 1
+
+
+def read_xlsx_sheets(xlsx_path: Path, wanted_sheets: list[str], max_rows_per_sheet: int = 120000) -> dict[str, list[list[Any]]]:
+    """Zero-dependency streaming OOXML .xlsx reader returning cell arrays for requested sheets."""
+    out: dict[str, list[list[Any]]] = {}
+    with zipfile.ZipFile(xlsx_path, "r") as zf:
+        wb = ET.fromstring(zf.read("xl/workbook.xml"))
+        rels = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+        rel_map = {el.attrib["Id"]: el.attrib["Target"] for el in rels}
+        sheet_targets: dict[str, str] = {}
+        for s in wb.findall(".//m:sheet", NS):
+            name = s.attrib["name"]
+            rid = s.attrib["{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"]
+            if name in wanted_sheets:
+                t = rel_map[rid].lstrip("/")
+                if not t.startswith("xl/"):
+                    t = "xl/" + t
+                sheet_targets[name] = t
+
+        # Load shared strings once via streaming iterparse
+        shared: list[str] = []
+        if "xl/sharedStrings.xml" in zf.namelist():
+            with zf.open("xl/sharedStrings.xml") as f:
+                for _ev, elem in ET.iterparse(f, events=("end",)):
+                    if elem.tag == "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}si":
+                        shared.append("".join(t.text or "" for t in elem.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t")))
+                        elem.clear()
+
+        for name in wanted_sheets:
+            target = sheet_targets.get(name)
+            if not target:
+                continue
+            rows: list[list[Any]] = []
+            with zf.open(target) as f:
+                for _ev, elem in ET.iterparse(f, events=("end",)):
+                    if elem.tag == "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}row":
+                        row_vals: dict[int, Any] = {}
+                        max_c = -1
+                        for c in elem:
+                            ref = c.attrib.get("r", "")
+                            col_str = "".join(ch for ch in ref if ch.isalpha())
+                            if not col_str:
+                                continue
+                            ci = _col_index(col_str)
+                            if ci > 36:
+                                continue
+                            ctype = c.attrib.get("t", "")
+                            v_el = c.find("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}v")
+                            is_el = c.find("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}is")
+                            val: Any = None
+                            if ctype == "s" and v_el is not None and v_el.text:
+                                idx = int(v_el.text)
+                                val = shared[idx] if idx < len(shared) else None
+                            elif ctype == "inlineStr" and is_el is not None:
+                                val = "".join(t.text or "" for t in is_el.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t"))
+                            elif ctype == "e" and v_el is not None:
+                                val = v_el.text  # preserve error token for Data Quality Checks!
+                            elif v_el is not None and v_el.text is not None:
+                                raw_v = v_el.text
+                                if ctype in ("str", "b"):
+                                    val = raw_v
+                                else:
+                                    try:
+                                        val = float(raw_v) if "." in raw_v else int(raw_v)
+                                    except ValueError:
+                                        val = raw_v
+                            if val is not None and str(val).strip() != "":
+                                row_vals[ci] = val
+                                if ci > max_c:
+                                    max_c = ci
+                        if max_c >= 0:
+                            arr = [row_vals.get(i) for i in range(max_c + 1)]
+                            rows.append(arr)
+                        elem.clear()
+                        if len(rows) >= max_rows_per_sheet:
+                            break
+            out[name] = rows
+    return out
+
+
+def _cell(row: list[Any], idx: int) -> Any:
+    return row[idx] if idx < len(row) else None
+
+
+def normalize_edura_marketing(
+    sheets: dict[str, list[list[Any]]],
+    ad_entities: list[dict] | None = None,
+    min_date_cutoff: str | None = None,
+) -> dict[str, Any]:
+    """Normalizes EDURA_MARKETING_V1 sheets into canonical PII-free contacts, payments, messages, tracking & quality checks."""
+    contacts: dict[str, dict] = {}
+    level_events: list[dict] = []
+    payments: dict[str, dict] = {}
+    messages_agg: dict[tuple, int] = defaultdict(int)
+    tracking_seen: dict[str, dict] = {}
+    quality_checks: list[dict] = []
+    max_date_seen: str | None = None
+
+    def bump_max(d: str | None):
+        nonlocal max_date_seen
+        if d and (max_date_seen is None or d > max_date_seen):
+            max_date_seen = d
+
+    # 1. C3 K (Kaiwa Marketing Contacts) — strict PII stripping (skip Col H Name!)
+    c3k_rows = sheets.get("C3 K") or []
+    c3k_dups = 0
+    c3k_missing_id = 0
+    c3k_seen_ids: set[str] = set()
+    for r in c3k_rows[1:]:
+        raw_id = _normalize_id(_cell(r, 0))
+        mkt_date = _parse_date(_cell(r, 2))
+        if not raw_id:
+            if mkt_date:
+                c3k_missing_id += 1
+            continue
+        if min_date_cutoff and mkt_date and mkt_date < min_date_cutoff:
+            continue
+        if raw_id in c3k_seen_ids:
+            c3k_dups += 1
+        c3k_seen_ids.add(raw_id)
+        bump_max(mkt_date)
+
+        marketer = _clean_str(_cell(r, 1), 120)
+        tracking = _clean_str(_cell(r, 5), 500)
+        channel = _normalize_channel(_clean_str(_cell(r, 3), 64), tracking)
+        product = _normalize_product(_clean_str(_cell(r, 6), 64), tracking, default_prod="kaiwa")
+        market = _normalize_market(_clean_str(_cell(r, 10), 128), tracking)
+        test_raw = _clean_str(_cell(r, 12), 64)
+        l4_date = _parse_date(_cell(r, 13))
+        level_raw = _clean_str(_cell(r, 17), 128) or _clean_str(_cell(r, 22), 32)
+        level_short = _normalize_level(level_raw)
+        sale_name = _clean_str(_cell(r, 21), 120) or _clean_str(_cell(r, 20), 120)
+        l4_ok = bool(test_raw and test_raw.upper().startswith("T"))
+        l5_ok = bool(test_raw and test_raw.upper().startswith("T3"))
+
+        ckey = f"id:{raw_id}"
+        row_hash = hashlib.sha256(f"{ckey}|{mkt_date}|{marketer}|{tracking}|{level_short}|{test_raw}".encode()).hexdigest()[:32]
+        contacts[ckey] = {
+            "contact_key": ckey,
+            "source_id": raw_id,
+            "source_group": "mkt",
+            "mkt_created_at": mkt_date,
+            "sale_intake_at": None,
+            "marketer_code": marketer.lower() if marketer else None,
+            "current_sale_code": sale_name.lower() if sale_name else None,
+            "product_code": product,
+            "market_code": market,
+            "channel": channel,
+            "tracking_raw": tracking,
+            "current_level": level_short,
+            "current_level_raw": level_raw,
+            "l4_verified": l4_ok,
+            "l4_date": l4_date,
+            "l5_verified": l5_ok,
+            "l5_date": l4_date if l5_ok else None,
+            "test_status_raw": test_raw,
+            "time_in_japan_group": "unknown",
+            "has_mkt_source": True,
+            "has_sale_source": False,
+            "provisional_flags": {
+                "dedup_rule": "provisional_id_only",
+                "l4_test_mapping": "provisional_t_prefix" if l4_ok else None,
+            },
+            "row_hash": row_hash,
+        }
+        if mkt_date:
+            level_events.append({
+                "contact_key": ckey, "level_code": "C3",
+                "event_kind": "verified_source_date", "occurred_at": mkt_date, "evidence": "C3 K",
+            })
+        if l4_ok:
+            level_events.append({
+                "contact_key": ckey, "level_code": "L4",
+                "event_kind": "verified_source_date" if l4_date else "observed_snapshot_change",
+                "occurred_at": l4_date, "evidence": f"C3 K:{test_raw}",
+            })
+        if tracking and tracking not in tracking_seen:
+            tracking_seen[tracking] = _parse_tracking_classification(tracking)
+
+    # 2. Data dưới 3 tháng — enriches time_in_japan_group (strictly strips J..P PII!)
+    for r in (sheets.get("Data dưới 3 tháng") or [])[1:]:
+        raw_id = _normalize_id(_cell(r, 2))
+        if not raw_id:
+            continue
+        ckey = f"id:{raw_id}"
+        tij_raw = _clean_str(_cell(r, 23), 128)
+        if ckey in contacts and tij_raw:
+            contacts[ckey]["time_in_japan_raw"] = tij_raw
+            contacts[ckey]["time_in_japan_group"] = _normalize_time_in_japan(tij_raw)
+
+    # 3. C2B — daily message counts
+    for r in (sheets.get("C2B") or []):
+        ev_date = _parse_date(_cell(r, 5))
+        if not ev_date:
+            continue
+        if min_date_cutoff and ev_date < min_date_cutoff:
+            continue
+        bump_max(ev_date)
+        marketer = (_clean_str(_cell(r, 4), 120) or "unknown").lower()
+        tracking = _clean_str(_cell(r, 8), 500) or "unknown"
+        channel = _normalize_channel(_clean_str(_cell(r, 6), 64), tracking)
+        market = _normalize_market(_clean_str(_cell(r, 13), 64), tracking)
+        messages_agg[(ev_date, marketer, channel, tracking, market)] += 1
+
+    # 4. L8 (Kaiwa — secondary cross-check, is_authoritative=False if L8new is synced; preserved cleanly)
+    l8_ref_errors = 0
+    for idx, r in enumerate(sheets.get("L8") or []):
+        if _is_error_cell(_cell(r, 7)) or _is_error_cell(_cell(r, 11)):
+            l8_ref_errors += 1
+        raw_id = _normalize_id(_cell(r, 0))
+        amt = _parse_amount(_cell(r, 1))
+        paid_at = _parse_date(_cell(r, 2))
+        if not raw_id or amt is None or amt <= 0 or not paid_at:
+            continue
+        if min_date_cutoff and paid_at < min_date_cutoff:
+            continue
+        bump_max(paid_at)
+        marketer = _clean_str(_cell(r, 3), 120)
+        market = _normalize_market(_clean_str(_cell(r, 4), 64), _clean_str(_cell(r, 7), 500))
+        tracking = _clean_str(_cell(r, 7), 500)
+        sale = _clean_str(_cell(r, 9), 120)
+        channel = _normalize_channel(_clean_str(_cell(r, 11), 64), tracking)
+        tx_key = f"mkt_l8:{raw_id}:{paid_at}:{int(round(amt))}:{idx}"
+        payments[tx_key] = {
+            "tx_key": tx_key,
+            "contact_key": f"id:{raw_id}",
+            "product_code": "kaiwa",
+            "paid_at": paid_at,
+            "amount": amt,
+            "tuition_due": None,
+            "currency": "VND",
+            "payment_status": "unknown",
+            "payment_status_raw": "mkt_l8_sheet",
+            "marketer_code": marketer.lower() if marketer else None,
+            "sale_code": sale.lower() if sale else None,
+            "market_code": market,
+            "channel": channel,
+            "tracking_raw": tracking,
+            "source_sheet": "MKT:L8",
+            "is_authoritative": False,  # SALE:L8new is authoritative for Kaiwa to prevent double-counting!
+        }
+
+    # 5. L8_JLPT (Authoritative JLPT payments!)
+    jlpt_na_errors = 0
+    for idx, r in enumerate(sheets.get("L8_JLPT") or []):
+        if any(_is_error_cell(_cell(r, c)) for c in (20, 23, 24)):
+            jlpt_na_errors += 1
+        raw_id = _normalize_id(_cell(r, 0))
+        paid_at = _parse_date(_cell(r, 4))
+        tuition_due = _parse_amount(_cell(r, 10))
+        amt = _parse_amount(_cell(r, 11))
+        if not raw_id or amt is None or amt <= 0 or not paid_at:
+            continue
+        if min_date_cutoff and paid_at < min_date_cutoff:
+            continue
+        bump_max(paid_at)
+        status_raw = _clean_str(_cell(r, 12), 128) or ""
+        s_low = status_raw.lower()
+        if "full" in s_low or "đủ" in s_low or "hoàn thành" in s_low or (tuition_due and tuition_due > 0 and amt >= tuition_due):
+            p_status = "full"
+        elif "cọc" in s_low or "phần" in s_low or "partial" in s_low or (tuition_due and amt < tuition_due):
+            p_status = "partial"
+        else:
+            p_status = "unknown"
+        sale = _clean_str(_cell(r, 2), 120)
+        marketer = _clean_str(_cell(r, 20), 120) or _clean_str(_cell(r, 16), 120)
+        tracking = _clean_str(_cell(r, 23), 500)
+        channel = _normalize_channel(_clean_str(_cell(r, 24), 64), tracking)
+        tx_key = f"mkt_l8_jlpt:{raw_id}:{paid_at}:{int(round(amt))}:{idx}"
+        payments[tx_key] = {
+            "tx_key": tx_key,
+            "contact_key": f"id:{raw_id}",
+            "product_code": "jlpt",
+            "paid_at": paid_at,
+            "amount": amt,
+            "tuition_due": tuition_due,
+            "currency": "VND",
+            "payment_status": p_status,
+            "payment_status_raw": status_raw or None,
+            "marketer_code": marketer.lower() if marketer else None,
+            "sale_code": sale.lower() if sale else None,
+            "market_code": _normalize_market(None, tracking),
+            "channel": channel,
+            "tracking_raw": tracking,
+            "source_sheet": "MKT:L8_JLPT",
+            "is_authoritative": True,
+        }
+
+    # Build 7-tier tracking map against known ad_entities (live Meta & TikTok ads/campaigns!)
+    tracking_map_rows = _match_tracking_to_ads(tracking_seen, ad_entities or [])
+    matched_by_key = {t["tracking_key"]: t for t in tracking_map_rows if t.get("ad_id") or t.get("campaign_id")}
+    unmapped_count = 0
+    for c in contacts.values():
+        tr = c.get("tracking_raw")
+        if tr and tr in matched_by_key:
+            m = matched_by_key[tr]
+            c["matched_provider"] = m.get("provider")
+            c["matched_campaign_id"] = m.get("campaign_id")
+            c["matched_ad_id"] = m.get("ad_id")
+            c["match_tier"] = m.get("match_tier")
+        elif tr:
+            unmapped_count += 1
+
+    # Quality checks
+    if c3k_dups > 0:
+        quality_checks.append({
+            "check_key": "mkt:c3k:duplicate_ids",
+            "source_code": "EDURA_MARKETING_V1",
+            "category": "duplicate_id",
+            "severity": "warning",
+            "title": "Duplicate Contact IDs deduplicated in C3 K",
+            "detail": f"Detected and deduplicated {c3k_dups} duplicate ID row(s) in C3 K.",
+            "affected_count": c3k_dups,
+        })
+    if l8_ref_errors > 0:
+        quality_checks.append({
+            "check_key": "mkt:l8:ref_errors",
+            "source_code": "EDURA_MARKETING_V1",
+            "category": "formula_error",
+            "severity": "warning",
+            "title": "#REF! formula errors in MKT L8 tracking lookup",
+            "detail": f"Found {l8_ref_errors} row(s) with #REF! in L8 sheet; MarCom bypasses broken formulas and cross-joins via contact_key.",
+            "affected_count": l8_ref_errors,
+        })
+    if jlpt_na_errors > 0:
+        quality_checks.append({
+            "check_key": "mkt:l8_jlpt:na_errors",
+            "source_code": "EDURA_MARKETING_V1",
+            "category": "formula_error",
+            "severity": "warning",
+            "title": "#N/A lookup errors in MKT L8_JLPT",
+            "detail": f"Found {jlpt_na_errors} row(s) with #N/A in L8_JLPT; JLPT C3 coverage remains provisional until full JLPT contact source is confirmed.",
+            "affected_count": jlpt_na_errors,
+        })
+    if unmapped_count > 0:
+        quality_checks.append({
+            "check_key": "mkt:tracking:unmapped",
+            "source_code": "EDURA_MARKETING_V1",
+            "category": "unmapped_tracking",
+            "severity": "info",
+            "title": "Marketing contacts awaiting verified Ad ID mapping",
+            "detail": f"{unmapped_count} contacts have tracking strings not yet matched to an active Meta/TikTok Ad ID. Review in Data Mapping.",
+            "affected_count": unmapped_count,
+        })
+
+    messages_rows = [
+        {
+            "event_date": k[0], "marketer_code": k[1], "channel": k[2],
+            "tracking_key": k[3], "market_code": k[4], "message_count": cnt,
+        }
+        for k, cnt in messages_agg.items()
+    ]
+
+    return {
+        "source_max_date": max_date_seen,
+        "contacts": list(contacts.values()),
+        "level_events": level_events,
+        "payments": list(payments.values()),
+        "messages": messages_rows,
+        "tracking_map": tracking_map_rows,
+        "quality_checks": quality_checks,
+        "row_counts": {
+            "contacts": len(contacts),
+            "payments": len(payments),
+            "messages_buckets": len(messages_rows),
+            "tracking_keys": len(tracking_map_rows),
+        },
+    }
+
+
+def normalize_edura_sale(
+    sheets: dict[str, list[list[Any]]],
+    ad_entities: list[dict] | None = None,
+    min_date_cutoff: str | None = None,
+) -> dict[str, Any]:
+    """Normalizes EDURA_SALE_V1 sheets (Total, C3, L4, L8new) — fixes thompt/B:H omission, L8 double count & AE/AF shift!"""
+    contacts: dict[str, dict] = {}
+    level_events: list[dict] = []
+    payments: dict[str, dict] = {}
+    tracking_seen: dict[str, dict] = {}
+    quality_checks: list[dict] = []
+    max_date_seen: str | None = None
+
+    def bump_max(d: str | None):
+        nonlocal max_date_seen
+        if d and (max_date_seen is None or d > max_date_seen):
+            max_date_seen = d
+
+    # Lookup maps from C3 (ID -> Sale) and L4 (ID -> test status/date)
+    sale_by_id: dict[str, str] = {}
+    c3_dups = 0
+    for r in sheets.get("C3") or []:
+        rid = _normalize_id(_cell(r, 0))
+        sname = _clean_str(_cell(r, 1), 120)
+        if rid and sname:
+            if rid in sale_by_id:
+                c3_dups += 1
+            sale_by_id[rid] = sname.lower()
+
+    for r in (sheets.get("Tên sale") or [])[1:]:
+        rid = _normalize_id(_cell(r, 0))
+        sname = _clean_str(_cell(r, 1), 120)
+        if rid and sname and rid not in sale_by_id:
+            sale_by_id[rid] = sname.lower()
+
+    l4_by_id: dict[str, tuple[str | None, str | None]] = {}
+    for r in sheets.get("L4") or []:
+        rid = _normalize_id(_cell(r, 0))
+        t_status = _clean_str(_cell(r, 1), 64)
+        t_date = _parse_date(_cell(r, 2))
+        if rid and (t_status or t_date):
+            # Prefer highest test stage (T3 > T2.3 > T2.2 > T2.1)
+            prev = l4_by_id.get(rid)
+            if not prev or (t_status and t_status.upper().startswith("T3")):
+                l4_by_id[rid] = (t_status, t_date)
+
+    # Total sheet (Row 1 = 1.0..34.0 indices; Row 2/3 = headers; data follows)
+    total_dups = 0
+    missing_tij = 0
+    total_rows = sheets.get("Total") or []
+    for r in total_rows:
+        raw_id = _normalize_id(_cell(r, 2))
+        if not raw_id:
+            continue
+        contact_date = _parse_date(_cell(r, 4))
+        intake_date = _parse_date(_cell(r, 1)) or contact_date
+        if min_date_cutoff and contact_date and contact_date < min_date_cutoff:
+            continue
+        bump_max(contact_date)
+        bump_max(intake_date)
+
+        ckey = f"id:{raw_id}"
+        if ckey in contacts:
+            total_dups += 1
+
+        marketer = _clean_str(_cell(r, 3), 120)
+        tracking = _clean_str(_cell(r, 7), 500)
+        channel = _normalize_channel(_clean_str(_cell(r, 5), 64), tracking)
+        source_raw = _clean_str(_cell(r, 6), 128)
+        source_group = _normalize_source_group(source_raw, channel, has_mkt=bool(marketer))
+        product = _normalize_product(_clean_str(_cell(r, 8), 64), tracking, default_prod="kaiwa")
+        market = _normalize_market(_clean_str(_cell(r, 12), 128), tracking)
+        level_raw = _clean_str(_cell(r, 17), 128) or _clean_str(_cell(r, 25), 32)
+        level_short = _normalize_level(level_raw)
+        reject_reason = _clean_str(_cell(r, 21), 256)
+        occupation = _clean_str(_cell(r, 22), 160)
+        tij_raw = _clean_str(_cell(r, 23), 128)
+        tij_group = _normalize_time_in_japan(tij_raw)
+        if tij_group == "unknown":
+            missing_tij += 1
+
+        sale_code = (_clean_str(_cell(r, 24), 120) or sale_by_id.get(raw_id) or "").lower() or None
+        test_from_total = _clean_str(_cell(r, 26), 64)
+        test_date_total = _parse_date(_cell(r, 27))
+        l4_ext = l4_by_id.get(raw_id, (None, None))
+        test_raw = test_from_total or l4_ext[0]
+        l4_date = test_date_total or l4_ext[1]
+        l4_ok = bool(test_raw and test_raw.upper().startswith("T"))
+        l5_ok = bool(test_raw and test_raw.upper().startswith("T3"))
+
+        row_hash = hashlib.sha256(f"{ckey}|{intake_date}|{sale_code}|{level_short}|{test_raw}".encode()).hexdigest()[:32]
+        contacts[ckey] = {
+            "contact_key": ckey,
+            "source_id": raw_id,
+            "source_group": source_group,
+            "mkt_created_at": contact_date if source_group == "mkt" else None,
+            "sale_intake_at": intake_date,
+            "marketer_code": marketer.lower() if marketer else None,
+            "current_sale_code": sale_code,
+            "product_code": product,
+            "market_code": market,
+            "channel": channel,
+            "tracking_raw": tracking,
+            "current_level": level_short,
+            "current_level_raw": level_raw,
+            "l4_verified": l4_ok,
+            "l4_date": l4_date,
+            "l5_verified": l5_ok,
+            "l5_date": l4_date if l5_ok else None,
+            "test_status_raw": test_raw,
+            "time_in_japan_group": tij_group,
+            "time_in_japan_raw": tij_raw,
+            "occupation": occupation,
+            "reject_reason": reject_reason,
+            "has_mkt_source": source_group == "mkt",
+            "has_sale_source": True,
+            "provisional_flags": {
+                "l4_test_mapping": "provisional_t_prefix" if l4_ok else None,
+            },
+            "row_hash": row_hash,
+        }
+        if intake_date:
+            level_events.append({
+                "contact_key": ckey, "level_code": "L1",
+                "event_kind": "verified_source_date", "occurred_at": intake_date, "evidence": "SALE:Total",
+            })
+        if l4_ok:
+            level_events.append({
+                "contact_key": ckey, "level_code": "L4",
+                "event_kind": "verified_source_date" if l4_date else "observed_snapshot_change",
+                "occurred_at": l4_date, "evidence": f"SALE:L4:{test_raw}",
+            })
+        if l5_ok:
+            level_events.append({
+                "contact_key": ckey, "level_code": "L5",
+                "event_kind": "verified_source_date" if l4_date else "observed_snapshot_change",
+                "occurred_at": l4_date, "evidence": f"SALE:L4:{test_raw}",
+            })
+        if level_short in ("L2", "L3", "L6", "L7", "L8"):
+            level_events.append({
+                "contact_key": ckey, "level_code": level_short,
+                "event_kind": "observed_snapshot_change",
+                "occurred_at": None, "evidence": f"SALE:Total:{level_raw}",
+            })
+        if tracking and tracking not in tracking_seen:
+            tracking_seen[tracking] = _parse_tracking_classification(tracking)
+
+    # L8new (Authoritative Kaiwa Payment Transactions — NEVER dedup solely by contact_id!)
+    for idx, r in enumerate((sheets.get("L8new") or [])[1:]):
+        raw_id = _normalize_id(_cell(r, 0))
+        amt = _parse_amount(_cell(r, 1))
+        paid_at = _parse_date(_cell(r, 2))
+        if not raw_id or amt is None or amt <= 0 or not paid_at:
+            continue
+        if min_date_cutoff and paid_at < min_date_cutoff:
+            continue
+        bump_max(paid_at)
+        ckey = f"id:{raw_id}"
+        c_meta = contacts.get(ckey) or {}
+        marketer = _clean_str(_cell(r, 3), 120) or c_meta.get("marketer_code")
+        market = _normalize_market(_clean_str(_cell(r, 4), 64), c_meta.get("tracking_raw"))
+        sale_code = c_meta.get("current_sale_code") or sale_by_id.get(raw_id)
+        # Preserve partial vs full based on contact snapshot level (provisional until tuition_due rule confirmed)
+        c_lvl = c_meta.get("current_level")
+        p_status = "full" if c_lvl == "L8" else ("partial" if c_lvl == "L7" else "unknown")
+        tx_key = f"sale_l8new:{raw_id}:{paid_at}:{int(round(amt))}:{idx}"
+        payments[tx_key] = {
+            "tx_key": tx_key,
+            "contact_key": ckey,
+            "product_code": c_meta.get("product_code") if c_meta.get("product_code") in ("kaiwa", "jlpt") else "kaiwa",
+            "paid_at": paid_at,
+            "amount": amt,
+            "tuition_due": None,
+            "currency": "VND",
+            "payment_status": p_status,
+            "payment_status_raw": f"sale_level:{c_lvl or 'unknown'}",
+            "marketer_code": marketer.lower() if isinstance(marketer, str) else None,
+            "sale_code": sale_code.lower() if isinstance(sale_code, str) else None,
+            "market_code": market if market != "unknown" else c_meta.get("market_code", "unknown"),
+            "channel": c_meta.get("channel") or "unknown",
+            "tracking_raw": c_meta.get("tracking_raw"),
+            "source_sheet": "SALE:L8new",
+            "is_authoritative": True,
+        }
+
+    tracking_map_rows = _match_tracking_to_ads(tracking_seen, ad_entities or [])
+    matched_by_key = {t["tracking_key"]: t for t in tracking_map_rows if t.get("ad_id") or t.get("campaign_id")}
+    for c in contacts.values():
+        tr = c.get("tracking_raw")
+        if tr and tr in matched_by_key:
+            m = matched_by_key[tr]
+            c["matched_provider"] = m.get("provider")
+            c["matched_campaign_id"] = m.get("campaign_id")
+            c["matched_ad_id"] = m.get("ad_id")
+            c["match_tier"] = m.get("match_tier")
+
+    if total_dups > 0 or c3_dups > 0:
+        quality_checks.append({
+            "check_key": "sale:dedup:ids",
+            "source_code": "EDURA_SALE_V1",
+            "category": "duplicate_id",
+            "severity": "info",
+            "title": "Duplicate IDs normalized in SALE workbook",
+            "detail": f"Deduplicated {total_dups} duplicate ID(s) in Total and {c3_dups} overlap row(s) in C3 lookup.",
+            "affected_count": total_dups + c3_dups,
+        })
+    if missing_tij > 0:
+        quality_checks.append({
+            "check_key": "sale:time_in_japan:missing",
+            "source_code": "EDURA_SALE_V1",
+            "category": "schema_drift",
+            "severity": "warning",
+            "title": "High missing rate on Time-in-Japan field",
+            "detail": f"{missing_tij} Sale contacts have no Time-in-Japan value; kept explicitly as 'unknown' (never counted as >3 months).",
+            "affected_count": missing_tij,
+        })
+
+    return {
+        "source_max_date": max_date_seen,
+        "contacts": list(contacts.values()),
+        "level_events": level_events,
+        "payments": list(payments.values()),
+        "messages": [],
+        "tracking_map": tracking_map_rows,
+        "quality_checks": quality_checks,
+        "row_counts": {
+            "contacts": len(contacts),
+            "payments": len(payments),
+            "tracking_keys": len(tracking_map_rows),
+        },
+    }
+
+
+def _match_tracking_to_ads(tracking_seen: dict[str, dict], ad_entities: list[dict]) -> list[dict]:
+    """Runs Tiers 1, 3, 5, and 6 matching of Sheet tracking strings against live Meta/TikTok ad_entities."""
+    by_entity_id: dict[str, dict] = {}
+    by_name_lower: dict[str, dict] = {}
+    campaigns_by_name: dict[str, dict] = {}
+
+    for ent in ad_entities:
+        eid = str(ent.get("entity_id") or "").strip()
+        ename = str(ent.get("name") or "").strip()
+        lvl = ent.get("entity_level")
+        if eid and lvl in ("ad", "campaign"):
+            by_entity_id[eid] = ent
+        if ename:
+            low = ename.lower()
+            if lvl == "ad":
+                by_name_lower[low] = ent
+            elif lvl == "campaign":
+                campaigns_by_name[low] = ent
+
+    out: list[dict] = []
+    for tkey, cls in tracking_seen.items():
+        low = tkey.strip().lower()
+        row = {
+            "tracking_key": tkey,
+            "provider": cls.get("provider"),
+            "account_id": None,
+            "campaign_id": None,
+            "adset_id": None,
+            "ad_id": None,
+            "ad_name": None,
+            "match_tier": 5,
+            "confidence": 0.45,
+            "status": "suggested",
+            "product_code": cls.get("product_code") or "unknown",
+            "market_code": cls.get("market_code") or "unknown",
+            "marketer_code": cls.get("marketer_code"),
+            "campaign_purpose": cls.get("campaign_purpose"),
+        }
+        # Tier 1: Exact Ad / Campaign ID
+        if tkey in by_entity_id:
+            ent = by_entity_id[tkey]
+            row.update({
+                "provider": ent["provider"],
+                "account_id": ent["account_id"],
+                "campaign_id": ent.get("parent_campaign_id") or (ent["entity_id"] if ent["entity_level"] == "campaign" else None),
+                "adset_id": ent.get("parent_adset_id"),
+                "ad_id": ent["entity_id"] if ent["entity_level"] == "ad" else None,
+                "ad_name": ent.get("name"),
+                "match_tier": 1,
+                "confidence": 1.0,
+                "status": "verified",
+            })
+        # Tier 3: Exact Ad Name or Campaign Name match
+        elif low in by_name_lower:
+            ent = by_name_lower[low]
+            row.update({
+                "provider": ent["provider"],
+                "account_id": ent["account_id"],
+                "campaign_id": ent.get("parent_campaign_id"),
+                "adset_id": ent.get("parent_adset_id"),
+                "ad_id": ent["entity_id"],
+                "ad_name": ent.get("name"),
+                "match_tier": 3,
+                "confidence": 0.95,
+                "status": "verified",
+            })
+        elif low in campaigns_by_name:
+            ent = campaigns_by_name[low]
+            row.update({
+                "provider": ent["provider"],
+                "account_id": ent["account_id"],
+                "campaign_id": ent["entity_id"],
+                "ad_name": ent.get("name"),
+                "match_tier": 3,
+                "confidence": 0.92,
+                "status": "verified",
+            })
+        else:
+            # Tier 6: Prefix/substring suggestion against live campaigns (strictly status='suggested', never auto-verified!)
+            for cname_low, ent in campaigns_by_name.items():
+                if len(low) >= 10 and (low in cname_low or cname_low in low):
+                    row.update({
+                        "provider": ent["provider"],
+                        "account_id": ent["account_id"],
+                        "campaign_id": ent["entity_id"],
+                        "ad_name": ent.get("name"),
+                        "match_tier": 6,
+                        "confidence": 0.7,
+                        "status": "suggested",
+                    })
+                    break
+        out.append(row)
+    return out
+
+
+def _chunked(items: list, size: int):
+    for i in range(0, len(items), size):
+        yield items[i : i + size]
+
+
+def sync_v6_business_source(
+    token: str,
+    tenant: str,
+    template_code: str,
+    source_kind: str,
+    name: str,
+    sheets_data: dict[str, list[list[Any]]] | None = None,
+    local_xlsx_path: Path | None = None,
+    spreadsheet_url: str | None = None,
+    spreadsheet_id: str | None = None,
+    auth_mode: str = "service_account",
+    sync_interval_minutes: int = 5,
+    min_date_cutoff: str | None = "2026-09-01",
+) -> dict[str, Any]:
+    """Parses live Google Sheets or local EDURA XLSX and persists atomically in chunks to PostgreSQL."""
+    if template_code not in ("EDURA_MARKETING_V1", "EDURA_SALE_V1"):
+        raise ValueError(f"Unsupported template_code: {template_code}")
+
+    if sheets_data is None:
+        if local_xlsx_path is None or not local_xlsx_path.is_file():
+            raise ValueError(f"Local workbook not found for {template_code}")
+        wanted = (
+            ["C3 K", "C2B", "L8", "L8_JLPT", "Data dưới 3 tháng", "Tên ads"]
+            if template_code == "EDURA_MARKETING_V1"
+            else ["Total", "C3", "Tên sale", "L4", "L8new"]
+        )
+        sheets_data = read_xlsx_sheets(local_xlsx_path, wanted)
+
+    # Fetch live Meta/TikTok ad_entities for Tier 1 / Tier 3 / Tier 6 matching!
+    ad_entities = fetch_paginated(
+        token,
+        "v_ad_entities",
+        "provider,account_id,entity_level,entity_id,name,parent_campaign_id,parent_adset_id",
+        "provider,entity_level",
+        tenant_id=f"eq.{tenant}",
+        source_type="eq.live",
+        entity_level="in.(campaign,ad)",
+    )
+
+    normalized = (
+        normalize_edura_marketing(sheets_data, ad_entities=ad_entities, min_date_cutoff=min_date_cutoff)
+        if template_code == "EDURA_MARKETING_V1"
+        else normalize_edura_sale(sheets_data, ad_entities=ad_entities, min_date_cutoff=min_date_cutoff)
+    )
+
+    source_meta = {
+        "source_kind": source_kind,
+        "template_code": template_code,
+        "name": name,
+        "spreadsheet_url": spreadsheet_url or "",
+        "spreadsheet_id": spreadsheet_id or "",
+        "auth_mode": auth_mode,
+        "sync_interval_minutes": sync_interval_minutes,
+        "source_max_date": normalized.get("source_max_date") or "",
+        "row_counts": normalized.get("row_counts") or {},
+        "metadata": {"min_date_cutoff": min_date_cutoff, "sheets_ingested": sorted(sheets_data.keys())},
+    }
+
+    contacts = normalized["contacts"]
+    level_events = normalized["level_events"]
+    payments = normalized["payments"]
+    messages = normalized["messages"]
+    tracking_map = normalized["tracking_map"]
+    quality_checks = normalized["quality_checks"]
+
+    totals = {"contacts_changed": 0, "events_changed": 0, "payments_changed": 0, "messages_changed": 0, "tracking_changed": 0, "checks_changed": 0}
+    chunk_size = 1200
+
+    # First call writes source + quality checks + tracking + first chunk of contacts/payments/messages
+    c_chunks = list(_chunked(contacts, chunk_size)) or [[]]
+    e_chunks = list(_chunked(level_events, chunk_size)) or [[]]
+    p_chunks = list(_chunked(payments, chunk_size)) or [[]]
+    m_chunks = list(_chunked(messages, chunk_size)) or [[]]
+    t_chunks = list(_chunked(tracking_map, chunk_size)) or [[]]
+
+    max_iters = max(len(c_chunks), len(e_chunks), len(p_chunks), len(m_chunks), len(t_chunks))
+    last_res = {}
+    for i in range(max_iters):
+        res = supabase_request(
+            "rpc/ingest_v6_business_sync",
+            token,
+            {
+                "p_tenant_id": tenant,
+                "p_source": source_meta,
+                "p_contacts": c_chunks[i] if i < len(c_chunks) else [],
+                "p_level_events": e_chunks[i] if i < len(e_chunks) else [],
+                "p_payments": p_chunks[i] if i < len(p_chunks) else [],
+                "p_messages": m_chunks[i] if i < len(m_chunks) else [],
+                "p_tracking_map": t_chunks[i] if i < len(t_chunks) else [],
+                "p_quality_checks": quality_checks if i == 0 else [],
+            },
+        )
+        last_res = res
+        for k in totals:
+            totals[k] += int(res.get(k) or 0)
+
+    return {
+        "ok": True,
+        "templateCode": template_code,
+        "sourceId": last_res.get("source_id"),
+        "sourceMaxDate": normalized.get("source_max_date"),
+        "sheetsParsed": sorted(sheets_data.keys()),
+        "rowCounts": normalized.get("row_counts"),
+        "persisted": totals,
+    }

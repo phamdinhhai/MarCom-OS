@@ -10,6 +10,7 @@ export type MetricGroupKey =
   | 'video'
   | 'engagement'
   | 'messaging_leads'
+  | 'business_funnel'
   | 'platform_specific';
 
 export type MetricFormat =
@@ -54,6 +55,7 @@ export const METRIC_GROUPS: MetricGroupDefinition[] = [
   { key: 'video', label: 'Video & Retention', description: 'Video plays, 2s/3s/6s views, ThruPlay, quartiles, hook/hold rates, and watch time' },
   { key: 'engagement', label: 'Engagement', description: 'Post engagements, likes, comments, shares, saves, follows, and profile visits' },
   { key: 'messaging_leads', label: 'Messaging & Leads', description: 'Leads, cost per lead, messaging conversations started, and cost per message' },
+  { key: 'business_funnel', label: 'Business Funnel (Sheets MKT/SALE)', description: 'Real deduplicated C3, L2/C3 quality, L4 test, L8 full payment, collected tuition, Business ROAS & PL' },
   { key: 'platform_specific', label: 'Platform-Specific', description: 'Platform-only attributes and funnel signals (Meta / TikTok)' },
 ];
 
@@ -625,6 +627,121 @@ export const METRIC_CATALOG: MetricDefinition[] = [
     higherIsBetter: false,
   },
 
+  // Business Funnel (Google Sheets MKT + SALE mapped to Ads)
+  {
+    key: 'c3',
+    label: 'C3 (Real Contacts)',
+    shortLabel: 'C3',
+    group: 'business_funnel',
+    format: 'number',
+    aggregation: 'sum',
+    platforms: ['meta', 'tiktok'],
+    entityLevels: ['account', 'campaign', 'adset', 'ad', 'creative'],
+    description: 'Deduplicated Marketing contacts from Google Sheets mapped to this Ad/Campaign.',
+    higherIsBetter: true,
+  },
+  {
+    key: 'cost_per_c3',
+    label: 'Cost / C3',
+    shortLabel: 'Giá C3',
+    group: 'business_funnel',
+    format: 'currency',
+    aggregation: 'ratio',
+    platforms: ['meta', 'tiktok'],
+    entityLevels: ['account', 'campaign', 'adset', 'ad', 'creative'],
+    description: 'Ad Spend divided by mapped deduplicated C3 contacts.',
+    formulaNote: 'spend / c3',
+    higherIsBetter: false,
+  },
+  {
+    key: 'l2_per_c3',
+    label: 'L2/C3 Quality %',
+    shortLabel: 'L2/C3',
+    group: 'business_funnel',
+    format: 'percent',
+    aggregation: 'ratio',
+    platforms: ['meta', 'tiktok'],
+    entityLevels: ['account', 'campaign', 'adset', 'ad', 'creative'],
+    description: 'Share of mapped C3 contacts verified as right target audience (L2).',
+    formulaNote: 'l2 / c3',
+    higherIsBetter: true,
+  },
+  {
+    key: 'l4',
+    label: 'L4 (Test Scheduled)',
+    shortLabel: 'L4',
+    group: 'business_funnel',
+    format: 'number',
+    aggregation: 'sum',
+    platforms: ['meta', 'tiktok'],
+    entityLevels: ['account', 'campaign', 'adset', 'ad', 'creative'],
+    description: 'Mapped C3 contacts confirmed as test-scheduled (Provisional T-status mapping).',
+    higherIsBetter: true,
+  },
+  {
+    key: 'cost_per_l4',
+    label: 'Cost / L4',
+    shortLabel: 'Giá L4',
+    group: 'business_funnel',
+    format: 'currency',
+    aggregation: 'ratio',
+    platforms: ['meta', 'tiktok'],
+    entityLevels: ['account', 'campaign', 'adset', 'ad', 'creative'],
+    description: 'Ad Spend divided by mapped L4 test-scheduled contacts.',
+    formulaNote: 'spend / l4',
+    higherIsBetter: false,
+  },
+  {
+    key: 'l8',
+    label: 'L8 (Full Tuition)',
+    shortLabel: 'L8',
+    group: 'business_funnel',
+    format: 'number',
+    aggregation: 'sum',
+    platforms: ['meta', 'tiktok'],
+    entityLevels: ['account', 'campaign', 'adset', 'ad', 'creative'],
+    description: 'Mapped C3 contacts confirmed paid in full (separate from L7 partial payment).',
+    higherIsBetter: true,
+  },
+  {
+    key: 'collected_revenue',
+    label: 'Collected Tuition',
+    shortLabel: 'Thực thu',
+    group: 'business_funnel',
+    format: 'currency',
+    aggregation: 'sum',
+    platforms: ['meta', 'tiktok'],
+    entityLevels: ['account', 'campaign', 'adset', 'ad', 'creative'],
+    description: 'Actual collected tuition payments from Sheets mapped to this Ad/Campaign (separate from platform conversion value).',
+    higherIsBetter: true,
+  },
+  {
+    key: 'business_roas',
+    label: 'Business ROAS',
+    shortLabel: 'Biz ROAS',
+    group: 'business_funnel',
+    format: 'roas',
+    aggregation: 'ratio',
+    platforms: ['meta', 'tiktok'],
+    entityLevels: ['account', 'campaign', 'adset', 'ad', 'creative'],
+    description: 'Actual Collected Tuition divided by Ad Spend.',
+    formulaNote: 'collected_revenue / spend',
+    higherIsBetter: true,
+  },
+  {
+    key: 'pl_pct',
+    label: 'PL (Spend / Tuition)',
+    shortLabel: 'PL %',
+    group: 'business_funnel',
+    format: 'percent',
+    aggregation: 'ratio',
+    platforms: ['meta', 'tiktok'],
+    entityLevels: ['account', 'campaign', 'adset', 'ad', 'creative'],
+    description: 'Marketing cost ratio: Ad Spend divided by Collected Tuition (lower is better).',
+    formulaNote: 'spend / collected_revenue',
+    higherIsBetter: false,
+  },
+
   // Platform-specific funnel metrics
   {
     key: 'add_to_cart',
@@ -689,6 +806,12 @@ export const DEFAULT_COLUMN_PRESETS: ColumnPreset[] = [
     label: 'Creative & Video Engagement',
     description: 'Video views, hook/hold retention, completion rate, watch time & social engagement',
     columns: ['spend', 'impressions', 'video_views', 'video_views_3s', 'video_views_2s', 'thruplay', 'hook_rate', 'hold_rate', 'video_completion_rate', 'likes', 'comments', 'shares', 'ctr', 'conversions'],
+  },
+  {
+    id: 'business_funnel',
+    label: 'Business Funnel (C3 → L8 → Revenue)',
+    description: 'Ad Spend joined with real Sheets C3, Cost/C3, L2/C3 quality, L4, L8, Collected Tuition, Business ROAS & PL',
+    columns: ['spend', 'impressions', 'clicks', 'ctr', 'c3', 'cost_per_c3', 'l2_per_c3', 'l4', 'cost_per_l4', 'l8', 'collected_revenue', 'business_roas', 'pl_pct'],
   },
 ];
 

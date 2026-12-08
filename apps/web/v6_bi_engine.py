@@ -1,0 +1,1021 @@
+"""MarCom OS V6.0 Business Intelligence, Funnel, Cohort, 3-View Revenue, Rule Engine & AI Agent."""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+from csv_import import supabase_request
+from v5_reporting import fetch_paginated, query_v5_ads
+
+LEVEL_RANK = {"L1": 1, "L2": 2, "L3": 3, "L4": 4, "L5": 5, "L6": 6, "L7": 7, "L8": 8}
+
+
+def _safe_div(num: float | None, den: float | None, scale: float = 1.0) -> float | None:
+    if num is None or den is None or den <= 0:
+        return None
+    return (num / den) * scale
+
+
+def _to_float(val: Any) -> float | None:
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    try:
+        n = float(val)
+        return n if math.isfinite(n) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _in_range(d: str | None, start: str, end: str) -> bool:
+    return bool(d and start <= d <= end)
+
+
+def _load_v6_datasets(token: str, tenant: str, fetcher=None) -> dict[str, list[dict]]:
+    fetch = fetcher or fetch_paginated
+    sources = fetch(
+        token,
+        "v_business_data_sources",
+        "id,source_kind,template_code,name,spreadsheet_url,spreadsheet_id,auth_mode,sync_interval_minutes,status,last_synced_at,source_max_date,last_error,row_counts,metadata",
+        "template_code.asc",
+        tenant_id=f"eq.{tenant}",
+    )
+    contacts = fetch(
+        token,
+        "v_business_contacts",
+        "contact_key,source_id,source_group,mkt_created_at,sale_intake_at,marketer_code,current_sale_code,"
+        "product_code,market_code,channel,tracking_raw,matched_provider,matched_ad_id,matched_campaign_id,match_tier,"
+        "current_level,current_level_raw,l4_verified,l4_date,l5_verified,l5_date,test_status_raw,"
+        "time_in_japan_group,time_in_japan_raw,occupation,reject_reason,has_mkt_source,has_sale_source,provisional_flags",
+        "mkt_created_at.desc.nullslast",
+        tenant_id=f"eq.{tenant}",
+    )
+    payments = fetch(
+        token,
+        "v_business_payments",
+        "tx_key,contact_key,product_code,paid_at,amount,tuition_due,currency,payment_status,payment_status_raw,"
+        "marketer_code,sale_code,market_code,channel,tracking_raw,source_sheet,is_authoritative",
+        "paid_at.desc",
+        tenant_id=f"eq.{tenant}",
+        is_authoritative="eq.true",
+    )
+    messages = fetch(
+        token,
+        "v_message_events",
+        "event_date,marketer_code,channel,tracking_key,market_code,message_count",
+        "event_date.desc",
+        tenant_id=f"eq.{tenant}",
+    )
+    quality_checks = fetch(
+        token,
+        "v_data_quality_checks",
+        "check_key,source_code,category,severity,title,detail,affected_count,sample_keys,status,detected_at",
+        "detected_at.desc",
+        tenant_id=f"eq.{tenant}",
+    )
+    return {
+        "sources": sources,
+        "contacts": contacts,
+        "payments": payments,
+        "messages": messages,
+        "quality_checks": quality_checks,
+    }
+
+
+def _filter_contacts(contacts: list[dict], req: dict) -> list[dict]:
+    product = str(req.get("product") or "all").lower()
+    market = str(req.get("market") or "all").lower()
+    platform = str(req.get("platform") or "all").lower()
+    marketer = str(req.get("marketer") or "all").lower()
+    sale = str(req.get("sale") or "all").lower()
+    source_group = str(req.get("sourceGroup") or "all").lower()
+
+    out = []
+    for c in contacts:
+        if product != "all" and (c.get("product_code") or "unknown").lower() != product:
+            continue
+        if market != "all" and (c.get("market_code") or "unknown").lower() != market:
+            continue
+        if platform != "all":
+            ch = (c.get("matched_provider") or c.get("channel") or "").lower()
+            if ch != platform:
+                continue
+        if marketer != "all" and (c.get("marketer_code") or "").lower() != marketer:
+            continue
+        if sale != "all" and (c.get("current_sale_code") or "").lower() != sale:
+            continue
+        if source_group != "all" and (c.get("source_group") or "unknown").lower() != source_group:
+            continue
+        out.append(c)
+    return out
+
+
+def _contact_reached_level(c: dict, target_level: str) -> bool:
+    """Evaluates level attainment truthfully: L4/L5 use verified test flags; snapshot levels tracked explicitly."""
+    if target_level == "L4":
+        return bool(c.get("l4_verified"))
+    if target_level == "L5":
+        return bool(c.get("l5_verified"))
+    lvl = c.get("current_level")
+    if not lvl or lvl not in LEVEL_RANK:
+        return False
+    return LEVEL_RANK[lvl] >= LEVEL_RANK[target_level]
+
+
+def _summarize_contact_funnel(
+    contacts: list[dict],
+    payments_by_contact: dict[str, list[dict]],
+    date_from: str,
+    date_to: str,
+    spend: float | None = None,
+    c2b: int | None = None,
+    period_revenue: float | None = None,
+) -> dict[str, Any]:
+    """Computes deduplicated C3, L1–L8, paid_any, cohort revenue, cost-per-stage, Business ROAS & PL."""
+    c3_contacts = [c for c in contacts if c.get("has_mkt_source") and _in_range(c.get("mkt_created_at"), date_from, date_to)]
+    l1_contacts = [c for c in contacts if c.get("has_sale_source") and _in_range(c.get("sale_intake_at") or c.get("mkt_created_at"), date_from, date_to)]
+
+    c3_count = len(c3_contacts)
+    l1_count = len(l1_contacts)
+
+    # Cohort metrics evaluated strictly on the C3 Marketing cohort (numerator subset of denominator!)
+    l2_cohort = sum(1 for c in c3_contacts if _contact_reached_level(c, "L2"))
+    l3_cohort = sum(1 for c in c3_contacts if _contact_reached_level(c, "L3"))
+    l4_verified_cohort = sum(1 for c in c3_contacts if c.get("l4_verified"))
+    l4_snapshot_cohort = sum(1 for c in c3_contacts if _contact_reached_level(c, "L4") or (c.get("current_level") in ("L4", "L5", "L6", "L7", "L8")))
+    l5_verified_cohort = sum(1 for c in c3_contacts if c.get("l5_verified"))
+    l6_cohort = sum(1 for c in c3_contacts if _contact_reached_level(c, "L6"))
+
+    paid_any_keys = set()
+    l7_partial_keys = set()
+    l8_full_keys = set()
+    cohort_rev = 0.0
+    for c in c3_contacts:
+        ck = c["contact_key"]
+        txs = payments_by_contact.get(ck) or []
+        tx_sum = sum(_to_float(t.get("amount")) or 0.0 for t in txs)
+        if tx_sum > 0:
+            paid_any_keys.add(ck)
+            cohort_rev += tx_sum
+        lvl = c.get("current_level")
+        has_full_tx = any(t.get("payment_status") == "full" for t in txs)
+        if lvl == "L8" or has_full_tx:
+            l8_full_keys.add(ck)
+        elif lvl == "L7" or tx_sum > 0:
+            l7_partial_keys.add(ck)
+
+    paid_any = len(paid_any_keys)
+    l7_count = len(l7_partial_keys)
+    l8_count = len(l8_full_keys)
+
+    effective_rev = period_revenue if period_revenue is not None else cohort_rev
+    return {
+        "spend": spend,
+        "c2b": c2b,
+        "c3": c3_count,
+        "l1": l1_count,
+        "l2": l2_cohort,
+        "l3": l3_cohort,
+        "l4": l4_verified_cohort,
+        "l4_snapshot": l4_snapshot_cohort,
+        "l5": l5_verified_cohort,
+        "l6": l6_cohort,
+        "l7": l7_count,
+        "l8": l8_count,
+        "paid_any": paid_any,
+        "cohort_revenue": cohort_rev,
+        "collected_revenue": effective_rev,
+        "cost_per_c2b": _safe_div(spend, float(c2b) if c2b else None),
+        "cost_per_c3": _safe_div(spend, float(c3_count) if c3_count else None),
+        "cost_per_l2": _safe_div(spend, float(l2_cohort) if l2_cohort else None),
+        "cost_per_l4": _safe_div(spend, float(l4_verified_cohort) if l4_verified_cohort else None),
+        "cost_per_l8": _safe_div(spend, float(l8_count) if l8_count else None),
+        "l2_per_c3": _safe_div(float(l2_cohort), float(c3_count) if c3_count else None),
+        "l4_per_c3": _safe_div(float(l4_verified_cohort), float(c3_count) if c3_count else None),
+        "l5_per_l4": _safe_div(float(l5_verified_cohort), float(l4_verified_cohort) if l4_verified_cohort else None),
+        "l8_per_c3": _safe_div(float(l8_count), float(c3_count) if c3_count else None),
+        "l8_per_l4": _safe_div(float(l8_count), float(l4_verified_cohort) if l4_verified_cohort else None),
+        "business_roas": _safe_div(effective_rev, spend),
+        "pl_pct": _safe_div(spend, effective_rev if effective_rev > 0 else None),
+        "arpu_paid": _safe_div(cohort_rev, float(paid_any) if paid_any else None),
+    }
+
+
+def query_v6_overview(token: str, tenant: str, req: dict, fetcher=None) -> dict[str, Any]:
+    """Executive Marketing & Sale Overview combining live Meta/TikTok Ads + Google Sheets Business Data."""
+    today_iso = datetime.now(timezone.utc).date().isoformat()
+    dr = req.get("dateRange") or {}
+    date_from = str(dr.get("from") or (datetime.now(timezone.utc).date() - timedelta(days=29)).isoformat())
+    date_to = str(dr.get("to") or today_iso)
+    platform = str(req.get("platform") or "all").lower()
+    platforms = [platform] if platform in ("meta", "tiktok") else ["meta", "tiktok"]
+
+    ads_res = query_v5_ads(
+        token,
+        tenant,
+        {
+            "entityLevel": "account",
+            "platforms": platforms,
+            "dateRange": {"from": date_from, "to": date_to},
+            "groupBy": "platform",
+            "pagination": {"page": 1, "pageSize": 20},
+        },
+        fetcher=fetcher,
+    )
+    ds = _load_v6_datasets(token, tenant, fetcher=fetcher)
+    contacts = _filter_contacts(ds["contacts"], req)
+    payments = ds["payments"]
+    messages = ds["messages"]
+
+    payments_by_contact: dict[str, list[dict]] = defaultdict(list)
+    payments_in_period: list[dict] = []
+    rev_by_day: dict[str, float] = defaultdict(float)
+
+    product_filter = str(req.get("product") or "all").lower()
+    market_filter = str(req.get("market") or "all").lower()
+    marketer_filter = str(req.get("marketer") or "all").lower()
+
+    for p in payments:
+        payments_by_contact[p["contact_key"]].append(p)
+        if not _in_range(p.get("paid_at"), date_from, date_to):
+            continue
+        if product_filter != "all" and (p.get("product_code") or "unknown").lower() != product_filter:
+            continue
+        if market_filter != "all" and (p.get("market_code") or "unknown").lower() != market_filter:
+            continue
+        if marketer_filter != "all" and (p.get("marketer_code") or "").lower() != marketer_filter:
+            continue
+        amt = _to_float(p.get("amount")) or 0.0
+        payments_in_period.append(p)
+        rev_by_day[p["paid_at"]] += amt
+
+    period_revenue = sum(_to_float(p.get("amount")) or 0.0 for p in payments_in_period)
+
+    c2b_total = 0
+    for m in messages:
+        if not _in_range(m.get("event_date"), date_from, date_to):
+            continue
+        if platform != "all" and (m.get("channel") or "").lower() != platform:
+            continue
+        if market_filter != "all" and (m.get("market_code") or "unknown").lower() != market_filter:
+            continue
+        if marketer_filter != "all" and (m.get("marketer_code") or "").lower() != marketer_filter:
+            continue
+        c2b_total += int(m.get("message_count") or 0)
+
+    ads_totals = ads_res.get("totals") or {}
+    total_spend = _to_float(ads_totals.get("spend"))
+    summary = _summarize_contact_funnel(
+        contacts,
+        payments_by_contact,
+        date_from,
+        date_to,
+        spend=total_spend,
+        c2b=c2b_total if messages else None,
+        period_revenue=period_revenue,
+    )
+    summary["impressions"] = _to_float(ads_totals.get("impressions"))
+    summary["clicks"] = _to_float(ads_totals.get("clicks"))
+    summary["platform_conversions"] = _to_float(ads_totals.get("conversions"))
+    summary["platform_roas"] = _to_float(ads_totals.get("roas"))
+    summary["currency"] = ads_totals.get("currency") or "VND"
+
+    # Daily Spend vs Collected Revenue chart series
+    spend_by_day = {pt["date"]: (_to_float(pt.get("spend")) or 0.0) for pt in (ads_res.get("timeSeries") or [])}
+    c3_by_day: dict[str, int] = defaultdict(int)
+    for c in contacts:
+        d = c.get("mkt_created_at")
+        if c.get("has_mkt_source") and _in_range(d, date_from, date_to):
+            c3_by_day[d] += 1
+    all_days = sorted(set(spend_by_day.keys()) | set(rev_by_day.keys()) | set(c3_by_day.keys()))
+    daily_series = [
+        {
+            "date": d,
+            "spend": spend_by_day.get(d, 0.0),
+            "collected_revenue": rev_by_day.get(d, 0.0),
+            "c3": c3_by_day.get(d, 0),
+        }
+        for d in all_days
+    ]
+
+    # Breakdowns by Product & Marketer
+    by_product = []
+    for prod in ("kaiwa", "jlpt", "unknown"):
+        p_contacts = [c for c in contacts if (c.get("product_code") or "unknown").lower() == prod]
+        p_rev = sum(_to_float(p.get("amount")) or 0.0 for p in payments_in_period if (p.get("product_code") or "unknown").lower() == prod)
+        if not p_contacts and p_rev == 0:
+            continue
+        f = _summarize_contact_funnel(p_contacts, payments_by_contact, date_from, date_to, period_revenue=p_rev)
+        by_product.append({"product": prod.upper(), **f})
+
+    marketer_names = sorted({c["marketer_code"] for c in contacts if c.get("marketer_code") and _in_range(c.get("mkt_created_at"), date_from, date_to)})
+    by_marketer = []
+    for mkt in marketer_names[:20]:
+        m_contacts = [c for c in contacts if c.get("marketer_code") == mkt]
+        m_rev = sum(_to_float(p.get("amount")) or 0.0 for p in payments_in_period if p.get("marketer_code") == mkt)
+        f = _summarize_contact_funnel(m_contacts, payments_by_contact, date_from, date_to, period_revenue=m_rev)
+        by_marketer.append({"marketer": mkt, **f})
+    by_marketer.sort(key=lambda x: x["c3"], reverse=True)
+
+    # Available filter options
+    all_marketers = sorted({c["marketer_code"] for c in ds["contacts"] if c.get("marketer_code")})
+    all_sales = sorted({c["current_sale_code"] for c in ds["contacts"] if c.get("current_sale_code")})
+
+    return {
+        "dateRange": {"from": date_from, "to": date_to},
+        "summary": summary,
+        "dailySeries": daily_series,
+        "platformRows": ads_res.get("rows") or [],
+        "byProduct": by_product,
+        "byMarketer": by_marketer,
+        "sources": ds["sources"],
+        "qualityChecks": ds["quality_checks"][:15],
+        "filterOptions": {"marketers": all_marketers, "sales": all_sales},
+        "provisionalNotice": "L4/L5 test mapping (T2.1-T3), C3 ID dedup, and L8 full-payment status are marked Provisional until confirmed by Owner.",
+    }
+
+
+def query_v6_bi(token: str, tenant: str, req: dict, fetcher=None) -> dict[str, Any]:
+    """Unified V6 Marketing & Sale BI query (marketing, sale, quality, cohort, revenue)."""
+    view = str(req.get("view") or "marketing").lower()
+    today = datetime.now(timezone.utc).date()
+    dr = req.get("dateRange") or {}
+    date_from = str(dr.get("from") or (today - timedelta(days=29)).isoformat())
+    date_to = str(dr.get("to") or today.isoformat())
+    as_of_date = date.fromisoformat(str(req.get("asOfDate") or today.isoformat()))
+
+    ds = _load_v6_datasets(token, tenant, fetcher=fetcher)
+    contacts = _filter_contacts(ds["contacts"], req)
+    payments = ds["payments"]
+
+    payments_by_contact: dict[str, list[dict]] = defaultdict(list)
+    for p in payments:
+        payments_by_contact[p["contact_key"]].append(p)
+
+    # Filter payments by Payment Date in range
+    payments_in_period = [p for p in payments if _in_range(p.get("paid_at"), date_from, date_to)]
+
+    if view == "sale":
+        # Group strictly by Sale (ALL sales dynamically — fixes thompt/B:H bug & NEVER duplicates Ad Spend!)
+        sale_buckets: dict[str, list[dict]] = defaultdict(list)
+        for c in contacts:
+            if not c.get("has_sale_source"):
+                continue
+            ref_d = c.get("sale_intake_at") or c.get("mkt_created_at")
+            if not _in_range(ref_d, date_from, date_to):
+                continue
+            sc = c.get("current_sale_code") or "unassigned"
+            sale_buckets[sc].append(c)
+
+        sale_rows = []
+        for sale_code, s_contacts in sale_buckets.items():
+            l1 = len(s_contacts)
+            mkt_c3 = sum(1 for c in s_contacts if c.get("source_group") == "mkt")
+            other_src = l1 - mkt_c3
+            l2 = sum(1 for c in s_contacts if _contact_reached_level(c, "L2"))
+            l3 = sum(1 for c in s_contacts if _contact_reached_level(c, "L3"))
+            l4 = sum(1 for c in s_contacts if c.get("l4_verified"))
+            l5 = sum(1 for c in s_contacts if c.get("l5_verified"))
+            l6 = sum(1 for c in s_contacts if _contact_reached_level(c, "L6"))
+            l7 = 0
+            l8 = 0
+            paid_any = 0
+            cohort_rev = 0.0
+            for c in s_contacts:
+                txs = payments_by_contact.get(c["contact_key"]) or []
+                amt = sum(_to_float(t.get("amount")) or 0.0 for t in txs)
+                if amt > 0:
+                    paid_any += 1
+                    cohort_rev += amt
+                if c.get("current_level") == "L8" or any(t.get("payment_status") == "full" for t in txs):
+                    l8 += 1
+                elif c.get("current_level") == "L7" or amt > 0:
+                    l7 += 1
+
+            period_rev = sum(_to_float(p.get("amount")) or 0.0 for p in payments_in_period if (p.get("sale_code") or "unassigned") == sale_code)
+            sale_rows.append({
+                "sale": sale_code,
+                "l1": l1,
+                "mkt_c3": mkt_c3,
+                "non_mkt": other_src,
+                "l2": l2,
+                "l2_per_l1": _safe_div(float(l2), float(l1)),
+                "l3": l3,
+                "l4": l4,
+                "l4_per_l3": _safe_div(float(l4), float(l3)),
+                "l5": l5,
+                "l5_per_l4": _safe_div(float(l5), float(l4)),
+                "l6": l6,
+                "l7": l7,
+                "l8": l8,
+                "l8_per_l4": _safe_div(float(l8), float(l4)),
+                "l8_per_l1": _safe_div(float(l8), float(l1)),
+                "paid_any": paid_any,
+                "cohort_revenue": cohort_rev,
+                "period_revenue": period_rev,
+            })
+        sale_rows.sort(key=lambda r: r["l1"], reverse=True)
+        return {
+            "view": "sale",
+            "dateRange": {"from": date_from, "to": date_to},
+            "spendNote": "Ad Spend is intentionally excluded at Sale grain to prevent multiplying spend across Sales.",
+            "rows": sale_rows,
+        }
+
+    if view == "quality":
+        scoped = [c for c in contacts if _in_range(c.get("mkt_created_at") or c.get("sale_intake_at"), date_from, date_to)]
+        def group_quality(field: str):
+            buckets: dict[str, list[dict]] = defaultdict(list)
+            for c in scoped:
+                buckets[str(c.get(field) or "unknown")].append(c)
+            rows = []
+            for label, grp in buckets.items():
+                n = len(grp)
+                l2 = sum(1 for c in grp if _contact_reached_level(c, "L2"))
+                l4 = sum(1 for c in grp if c.get("l4_verified"))
+                l8 = sum(1 for c in grp if c.get("current_level") == "L8")
+                rows.append({
+                    "group": label,
+                    "contacts": n,
+                    "share": _safe_div(float(n), float(len(scoped)) if scoped else None),
+                    "l2": l2,
+                    "l2_rate": _safe_div(float(l2), float(n)),
+                    "l4": l4,
+                    "l4_rate": _safe_div(float(l4), float(n)),
+                    "l8": l8,
+                    "l8_rate": _safe_div(float(l8), float(n)),
+                })
+            rows.sort(key=lambda x: x["contacts"], reverse=True)
+            return rows
+
+        return {
+            "view": "quality",
+            "dateRange": {"from": date_from, "to": date_to},
+            "totalContacts": len(scoped),
+            "byTimeInJapan": group_quality("time_in_japan_group"),
+            "byMarket": group_quality("market_code"),
+            "bySourceGroup": group_quality("source_group"),
+            "byOccupation": group_quality("occupation")[:15],
+            "byRejectReason": group_quality("reject_reason")[:15],
+        }
+
+    if view == "cohort":
+        # Weekly C3 Cohort Conversion Matrix (D1 / D7 / D14 / D30) — unmatured cells MUST be None, NEVER 0%!
+        weekly: dict[str, list[dict]] = defaultdict(list)
+        for c in contacts:
+            d_str = c.get("mkt_created_at")
+            if not c.get("has_mkt_source") or not _in_range(d_str, date_from, date_to):
+                continue
+            dt = date.fromisoformat(d_str)
+            week_start = dt - timedelta(days=dt.weekday())
+            weekly[week_start.isoformat()].append(c)
+
+        matrix = []
+        for ws_iso in sorted(weekly.keys()):
+            ws = date.fromisoformat(ws_iso)
+            we = ws + timedelta(days=6)
+            cohort_list = weekly[ws_iso]
+            n = len(cohort_list)
+            row: dict[str, Any] = {
+                "cohort": f"{ws_iso} .. {we.isoformat()}",
+                "weekStart": ws_iso,
+                "c3": n,
+            }
+            for horizon in (1, 7, 14, 30):
+                # Only matured if every contact in the cohort week has at least `horizon` days elapsed
+                if (as_of_date - we).days < horizon:
+                    row[f"d{horizon}_paid_rate"] = None
+                    row[f"d{horizon}_revenue"] = None
+                    row[f"d{horizon}_mature"] = False
+                    continue
+                paid_cnt = 0
+                rev_sum = 0.0
+                for c in cohort_list:
+                    c_dt = date.fromisoformat(c["mkt_created_at"])
+                    cutoff = (c_dt + timedelta(days=horizon)).isoformat()
+                    txs = [t for t in (payments_by_contact.get(c["contact_key"]) or []) if t.get("paid_at") and t["paid_at"] <= cutoff]
+                    amt = sum(_to_float(t.get("amount")) or 0.0 for t in txs)
+                    if amt > 0:
+                        paid_cnt += 1
+                        rev_sum += amt
+                row[f"d{horizon}_paid_rate"] = _safe_div(float(paid_cnt), float(n))
+                row[f"d{horizon}_revenue"] = rev_sum
+                row[f"d{horizon}_mature"] = True
+            matrix.append(row)
+
+        return {
+            "view": "cohort",
+            "dateRange": {"from": date_from, "to": date_to},
+            "asOfDate": as_of_date.isoformat(),
+            "rows": matrix,
+        }
+
+    if view == "revenue":
+        # Three strictly separated Revenue Views: Payment Date vs Contact Cohort vs Mapped Ads
+        # 1. By Payment Date
+        by_pay_date_prod: dict[str, dict] = defaultdict(lambda: {"transactions": 0, "unique_payers": set(), "amount": 0.0})
+        for p in payments_in_period:
+            pr = (p.get("product_code") or "unknown").upper()
+            by_pay_date_prod[pr]["transactions"] += 1
+            by_pay_date_prod[pr]["unique_payers"].add(p["contact_key"])
+            by_pay_date_prod[pr]["amount"] += _to_float(p.get("amount")) or 0.0
+        payment_date_rows = [
+            {"product": k, "transactions": v["transactions"], "uniquePayers": len(v["unique_payers"]), "amount": v["amount"]}
+            for k, v in sorted(by_pay_date_prod.items())
+        ]
+
+        # 2. By Contact Cohort (contacts created in range, all payments up to as_of_date)
+        cohort_by_prod: dict[str, dict] = defaultdict(lambda: {"c3": 0, "paid_any": 0, "l8": 0, "amount": 0.0})
+        for c in contacts:
+            if not c.get("has_mkt_source") or not _in_range(c.get("mkt_created_at"), date_from, date_to):
+                continue
+            pr = (c.get("product_code") or "unknown").upper()
+            cohort_by_prod[pr]["c3"] += 1
+            txs = [t for t in (payments_by_contact.get(c["contact_key"]) or []) if t.get("paid_at") and t["paid_at"] <= as_of_date.isoformat()]
+            amt = sum(_to_float(t.get("amount")) or 0.0 for t in txs)
+            if amt > 0:
+                cohort_by_prod[pr]["paid_any"] += 1
+                cohort_by_prod[pr]["amount"] += amt
+            if c.get("current_level") == "L8" or any(t.get("payment_status") == "full" for t in txs):
+                cohort_by_prod[pr]["l8"] += 1
+        cohort_rows = [{"product": k, **v} for k, v in sorted(cohort_by_prod.items())]
+
+        # 3. By Mapped Ads (only contacts with verified/matched ad or campaign ID)
+        contact_map = {c["contact_key"]: c for c in contacts}
+        by_ad: dict[str, dict] = defaultdict(lambda: {"provider": None, "tracking": "", "transactions": 0, "amount": 0.0, "payers": set()})
+        unmapped_rev = 0.0
+        for p in payments_in_period:
+            c = contact_map.get(p["contact_key"])
+            amt = _to_float(p.get("amount")) or 0.0
+            if c and (c.get("matched_ad_id") or c.get("matched_campaign_id")):
+                key = c.get("matched_ad_id") or c.get("matched_campaign_id")
+                by_ad[key]["provider"] = c.get("matched_provider")
+                by_ad[key]["tracking"] = c.get("tracking_raw") or key
+                by_ad[key]["transactions"] += 1
+                by_ad[key]["amount"] += amt
+                by_ad[key]["payers"].add(p["contact_key"])
+            else:
+                unmapped_rev += amt
+        mapped_ad_rows = sorted(
+            [
+                {"entityId": k, "provider": v["provider"], "tracking": v["tracking"], "transactions": v["transactions"], "uniquePayers": len(v["payers"]), "amount": v["amount"]}
+                for k, v in by_ad.items()
+            ],
+            key=lambda x: x["amount"],
+            reverse=True,
+        )[:40]
+
+        return {
+            "view": "revenue",
+            "dateRange": {"from": date_from, "to": date_to},
+            "asOfDate": as_of_date.isoformat(),
+            "paymentDateTotal": sum(r["amount"] for r in payment_date_rows),
+            "cohortTotal": sum(r["amount"] for r in cohort_rows),
+            "mappedAdsTotal": sum(r["amount"] for r in mapped_ad_rows),
+            "unmappedPaymentTotal": unmapped_rev,
+            "byPaymentDate": payment_date_rows,
+            "byContactCohort": cohort_rows,
+            "byMappedAds": mapped_ad_rows,
+        }
+
+    # Default view == "marketing": breakdown by marketer, channel, market, product
+    group_dim = str(req.get("groupDim") or "marketer_code")
+    if group_dim not in ("marketer_code", "channel", "market_code", "product_code", "tracking_raw"):
+        group_dim = "marketer_code"
+
+    grouped: dict[str, list[dict]] = defaultdict(list)
+    for c in contacts:
+        if c.get("has_mkt_source") and _in_range(c.get("mkt_created_at"), date_from, date_to):
+            grouped[str(c.get(group_dim) or "unknown")].append(c)
+
+    rows = []
+    for dim_val, g_contacts in grouped.items():
+        rev = sum(
+            _to_float(p.get("amount")) or 0.0
+            for p in payments_in_period
+            if str(p.get(group_dim if group_dim != "tracking_raw" else "tracking_raw") or "unknown") == dim_val
+        )
+        f = _summarize_contact_funnel(g_contacts, payments_by_contact, date_from, date_to, period_revenue=rev)
+        rows.append({"dimension": dim_val, **f})
+    rows.sort(key=lambda x: x["c3"], reverse=True)
+
+    return {
+        "view": "marketing",
+        "groupDim": group_dim,
+        "dateRange": {"from": date_from, "to": date_to},
+        "rows": rows[:150],
+    }
+
+
+def enrich_ads_with_business_metrics(
+    token: str,
+    tenant: str,
+    ads_response: dict[str, Any],
+    fetcher=None,
+) -> dict[str, Any]:
+    """Attaches mapped Business Metrics (C3, Cost/C3, L2/C3, L4, L8, Collected Revenue, Business ROAS, PL) onto V5 Ads rows."""
+    dr = ads_response.get("dateRange") or {}
+    date_from = str(dr.get("from") or "")
+    date_to = str(dr.get("to") or "")
+    entity_level = ads_response.get("entityLevel") or "campaign"
+
+    ds = _load_v6_datasets(token, tenant, fetcher=fetcher)
+    contacts = [c for c in ds["contacts"] if c.get("has_mkt_source") and _in_range(c.get("mkt_created_at"), date_from, date_to)]
+    payments_by_contact: dict[str, list[dict]] = defaultdict(list)
+    for p in ds["payments"]:
+        payments_by_contact[p["contact_key"]].append(p)
+
+    # Index contacts by campaign_id, ad_id, tracking_raw (lowercase), and provider
+    by_campaign: dict[str, list[dict]] = defaultdict(list)
+    by_ad: dict[str, list[dict]] = defaultdict(list)
+    by_name: dict[str, list[dict]] = defaultdict(list)
+    by_provider: dict[str, list[dict]] = defaultdict(list)
+
+    for c in contacts:
+        if c.get("matched_campaign_id"):
+            by_campaign[c["matched_campaign_id"]].append(c)
+        if c.get("matched_ad_id"):
+            by_ad[c["matched_ad_id"]].append(c)
+        if c.get("tracking_raw"):
+            by_name[c["tracking_raw"].strip().lower()].append(c)
+        prov = c.get("matched_provider") or c.get("channel")
+        if prov in ("meta", "tiktok"):
+            by_provider[prov].append(c)
+
+    for row in ads_response.get("rows") or []:
+        eid = str(row.get("entity_id") or "")
+        ename_low = str(row.get("name") or "").strip().lower()
+        prov = str(row.get("provider") or "")
+        matched_list: list[dict] = []
+        if entity_level == "campaign":
+            matched_list = by_campaign.get(eid) or by_name.get(ename_low) or []
+        elif entity_level in ("ad", "creative"):
+            matched_list = by_ad.get(eid) or by_name.get(ename_low) or []
+        elif entity_level == "account" and ads_response.get("groupBy") == "platform":
+            matched_list = by_provider.get(prov) or []
+
+        spend = _to_float(row.get("spend"))
+        if matched_list:
+            f = _summarize_contact_funnel(matched_list, payments_by_contact, date_from, date_to, spend=spend)
+            row["c3"] = f["c3"]
+            row["cost_per_c3"] = f["cost_per_c3"]
+            row["l2_per_c3"] = f["l2_per_c3"]
+            row["l4"] = f["l4"]
+            row["cost_per_l4"] = f["cost_per_l4"]
+            row["l8"] = f["l8"]
+            row["cost_per_l8"] = f["cost_per_l8"]
+            row["collected_revenue"] = f["cohort_revenue"]
+            row["business_roas"] = f["business_roas"]
+            row["pl_pct"] = f["pl_pct"]
+        else:
+            for mk in ("c3", "cost_per_c3", "l2_per_c3", "l4", "cost_per_l4", "l8", "cost_per_l8", "collected_revenue", "business_roas", "pl_pct"):
+                row.setdefault(mk, None)
+
+    return ads_response
+
+
+def evaluate_v6_alerts_and_rules(token: str, tenant: str, req: dict, fetcher=None) -> dict[str, Any]:
+    """Deterministic Monitoring & Rule Evaluation Engine across 6 alert categories + freshness guards."""
+    fetch = fetcher or fetch_paginated
+    today = datetime.now(timezone.utc).date()
+    dr = req.get("dateRange") or {}
+    date_from = str(dr.get("from") or (today - timedelta(days=6)).isoformat())
+    date_to = str(dr.get("to") or today.isoformat())
+
+    ds = _load_v6_datasets(token, tenant, fetcher=fetcher)
+    rules = fetch(
+        token,
+        "v_optimization_rules",
+        "id,name,rule_type,scope,entity_level,conditions,observation_days,min_evidence,action_type,execution_mode,cooldown_minutes,limits,enabled,last_evaluated_at",
+        "created_at.desc",
+        tenant_id=f"eq.{tenant}",
+    )
+    recs = fetch(
+        token,
+        "v_optimization_recommendations",
+        "id,source,category,severity,rule_id,entity_ref,title,summary,evidence,proposed_action,preconditions,status,created_at",
+        "created_at.desc",
+        tenant_id=f"eq.{tenant}",
+    )
+    actions = fetch(
+        token,
+        "v_optimization_actions",
+        "id,recommendation_id,rule_id,provider,entity_id,action_type,idempotency_key,status,before_state,after_state,note,created_at",
+        "created_at.desc",
+        tenant_id=f"eq.{tenant}",
+    )
+
+    ads_camp = query_v5_ads(
+        token,
+        tenant,
+        {
+            "entityLevel": "campaign",
+            "platforms": ["meta", "tiktok"],
+            "dateRange": {"from": date_from, "to": date_to},
+            "pagination": {"page": 1, "pageSize": 100},
+        },
+        fetcher=fetcher,
+    )
+    enrich_ads_with_business_metrics(token, tenant, ads_camp, fetcher=fetcher)
+
+    live_alerts: list[dict[str, Any]] = []
+
+    # 1. Data Quality & Freshness Alerts (hard safety precondition!)
+    stale_sources = False
+    now_utc = datetime.now(timezone.utc)
+    for src in ds["sources"]:
+        last_sync = src.get("last_synced_at")
+        if not last_sync:
+            stale_sources = True
+            live_alerts.append({
+                "id": f"stale:{src['template_code']}",
+                "category": "data_quality",
+                "severity": "critical",
+                "title": f"{src['name']} has never synced",
+                "summary": "Business optimization rules depending on Sheets data are paused until fresh sync completes.",
+                "deepLink": "/dashboard/marcom/sources",
+                "evidence": {"template": src["template_code"]},
+            })
+        else:
+            try:
+                ts = datetime.fromisoformat(str(last_sync).replace("Z", "+00:00"))
+                age_min = int((now_utc - ts).total_seconds() / 60)
+                max_age = max(60, int(src.get("sync_interval_minutes") or 5) * 12)
+                if age_min > max_age:
+                    stale_sources = True
+                    live_alerts.append({
+                        "id": f"stale:{src['template_code']}",
+                        "category": "data_quality",
+                        "severity": "warning",
+                        "title": f"{src['name']} data is {age_min} min old",
+                        "summary": "Auto-optimization rules depending on Sheets are paused until next sync.",
+                        "deepLink": "/dashboard/marcom/sources",
+                        "evidence": {"age_minutes": age_min, "source_max_date": src.get("source_max_date")},
+                    })
+            except ValueError:
+                pass
+
+    for dq in ds["quality_checks"][:6]:
+        if dq.get("affected_count", 0) > 0:
+            live_alerts.append({
+                "id": f"dq:{dq['check_key']}",
+                "category": "data_quality",
+                "severity": dq.get("severity") or "warning",
+                "title": dq["title"],
+                "summary": dq["detail"],
+                "deepLink": "/dashboard/marcom/sources",
+                "evidence": {"affected_count": dq["affected_count"]},
+            })
+
+    # 2. Ads Performance & Business Efficiency Alerts (Spend without conversions / High Cost C3 / Strong Scale Candidate)
+    for row in ads_camp.get("rows") or []:
+        spend = _to_float(row.get("spend")) or 0.0
+        conv = _to_float(row.get("conversions")) or 0.0
+        c3 = _to_float(row.get("c3"))
+        cost_c3 = _to_float(row.get("cost_per_c3"))
+        l2_rate = _to_float(row.get("l2_per_c3"))
+        b_roas = _to_float(row.get("business_roas"))
+        eid = row.get("entity_id")
+        prov = row.get("provider")
+        deep = f"/dashboard/marcom/explorer?level=campaign&platform={prov}&campaignId={eid}&from={date_from}&to={date_to}"
+
+        if spend >= 1_000_000 and conv == 0 and (c3 is None or c3 == 0):
+            live_alerts.append({
+                "id": f"nospendconv:{prov}:{eid}",
+                "category": "budget_monitoring",
+                "severity": "critical",
+                "title": f"High spend with 0 conversions: {row['name'][:60]}",
+                "summary": f"Spent {spend:,.0f} VND in {date_from}..{date_to} with 0 platform conversions and 0 mapped C3. Verify tracking before pausing.",
+                "deepLink": deep,
+                "evidence": {"spend": spend, "conversions": conv, "c3": c3, "provider": prov},
+            })
+        elif cost_c3 is not None and cost_c3 > 250_000 and (c3 or 0) >= 5:
+            live_alerts.append({
+                "id": f"highc3:{prov}:{eid}",
+                "category": "ads_performance",
+                "severity": "warning",
+                "title": f"High Cost/C3 ({cost_c3:,.0f} VND): {row['name'][:55]}",
+                "summary": f"Cost per C3 exceeds 250,000 VND across {int(c3 or 0)} mapped contacts.",
+                "deepLink": deep,
+                "evidence": {"spend": spend, "c3": c3, "cost_per_c3": cost_c3},
+            })
+        if l2_rate is not None and (c3 or 0) >= 8 and l2_rate < 0.45:
+            live_alerts.append({
+                "id": f"lowqual:{prov}:{eid}",
+                "category": "contact_quality",
+                "severity": "warning",
+                "title": f"Low Contact Quality (L2/C3 {l2_rate*100:.1f}%): {row['name'][:50]}",
+                "summary": "High proportion of unqualified contacts; review ad creative hook and targeting.",
+                "deepLink": deep,
+                "evidence": {"c3": c3, "l2_per_c3": l2_rate},
+            })
+        if b_roas is not None and b_roas >= 3.0 and spend >= 1_000_000:
+            live_alerts.append({
+                "id": f"scale:{prov}:{eid}",
+                "category": "revenue",
+                "severity": "opportunity",
+                "title": f"Scale Candidate (Business ROAS {b_roas:.2f}x): {row['name'][:50]}",
+                "summary": f"Strong Business ROAS on {spend:,.0f} VND spend. Verify cohort maturity before incremental budget increase.",
+                "deepLink": deep,
+                "evidence": {"spend": spend, "business_roas": b_roas, "collected_revenue": row.get("collected_revenue")},
+            })
+
+    return {
+        "dateRange": {"from": date_from, "to": date_to},
+        "staleSources": stale_sources,
+        "automationWriteStatus": {
+            "meta_mcp_write": "DISABLED_UNVERIFIED_SCOPE",
+            "tiktok_mcp_write": "DISABLED_READ_ONLY_MCP",
+            "policy": "Read-only by default. Level 3/4 mutations require explicit provider write-scope audit and Owner confirmation.",
+        },
+        "alerts": live_alerts[:30],
+        "rules": rules,
+        "recommendations": recs[:30],
+        "actions": actions[:30],
+    }
+
+
+def backtest_v6_rule(token: str, tenant: str, req: dict, fetcher=None) -> dict[str, Any]:
+    """Point-in-time Rule Backtesting over historical days with ZERO future leakage."""
+    metric = str(req.get("metric") or "cpa")
+    operator = str(req.get("operator") or "gt")
+    threshold = float(req.get("threshold") or 150000)
+    min_spend = float(req.get("minSpend") or 300000)
+    obs_days = max(1, min(30, int(req.get("observationDays") or 3)))
+    lookback = max(7, min(60, int(req.get("lookbackDays") or 21)))
+    today = datetime.now(timezone.utc).date()
+    start_iso = (today - timedelta(days=lookback + obs_days)).isoformat()
+    end_iso = today.isoformat()
+
+    fetch = fetcher or fetch_paginated
+    facts = fetch(
+        token,
+        "v_ad_fact_daily",
+        "provider,account_id,entity_id,report_date,spend,impressions,clicks,conversions",
+        "report_date.asc",
+        tenant_id=f"eq.{tenant}",
+        source_type="eq.live",
+        entity_level="eq.campaign",
+        report_date=[f"gte.{start_iso}", f"lte.{end_iso}"],
+    )
+    entities = fetch(
+        token,
+        "v_ad_entities",
+        "provider,entity_id,name",
+        "entity_id.asc",
+        tenant_id=f"eq.{tenant}",
+        source_type="eq.live",
+        entity_level="eq.campaign",
+    )
+    name_map = {(e["provider"], e["entity_id"]): e.get("name") or e["entity_id"] for e in entities}
+
+    by_entity: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for f in facts:
+        by_entity[(f["provider"], f["entity_id"])].append(f)
+
+    triggers: list[dict] = []
+    later_converted_count = 0
+
+    for (prov, eid), rows in by_entity.items():
+        rows.sort(key=lambda x: x["report_date"])
+        # Step through historical evaluation dates (point-in-time: ONLY rows <= eval_day!)
+        eval_days = sorted({r["report_date"] for r in rows})
+        already_triggered = False
+        for ev_day_str in eval_days:
+            if already_triggered:
+                break
+            ev_dt = date.fromisoformat(ev_day_str)
+            win_start = (ev_dt - timedelta(days=obs_days - 1)).isoformat()
+            # Strictly point-in-time window [win_start, ev_day_str]
+            win_rows = [r for r in rows if win_start <= r["report_date"] <= ev_day_str]
+            spend = sum(_to_float(r.get("spend")) or 0.0 for r in win_rows)
+            if spend < min_spend:
+                continue
+            impr = sum(_to_float(r.get("impressions")) or 0.0 for r in win_rows)
+            clicks = sum(_to_float(r.get("clicks")) or 0.0 for r in win_rows)
+            conv = sum(_to_float(r.get("conversions")) or 0.0 for r in win_rows)
+
+            if metric == "cpa":
+                val = _safe_div(spend, conv) if conv > 0 else spend  # 0 conv with high spend treated as exceeding CPA cap
+            elif metric == "cpc":
+                val = _safe_div(spend, clicks)
+            elif metric == "ctr":
+                val = (_safe_div(clicks, impr) or 0.0) * 100.0
+            else:
+                val = spend
+
+            if val is None:
+                continue
+            fired = (val > threshold) if operator == "gt" else (val < threshold)
+            if fired:
+                already_triggered = True
+                # Check subsequent performance AFTER ev_day_str (diagnostic ONLY — never used to trigger!)
+                later_rows = [r for r in rows if r["report_date"] > ev_day_str]
+                later_conv = sum(_to_float(r.get("conversions")) or 0.0 for r in later_rows)
+                if later_conv > 0:
+                    later_converted_count += 1
+                triggers.append({
+                    "provider": prov,
+                    "entityId": eid,
+                    "name": name_map.get((prov, eid), eid),
+                    "evalDate": ev_day_str,
+                    "windowSpend": spend,
+                    "windowConversions": conv,
+                    "metricValue": val,
+                    "laterConversions": later_conv,
+                })
+
+    return {
+        "rulePreview": {"metric": metric, "operator": operator, "threshold": threshold, "minSpend": min_spend, "observationDays": obs_days, "lookbackDays": lookback},
+        "entitiesEvaluated": len(by_entity),
+        "triggeredCount": len(triggers),
+        "laterConvertedCount": later_converted_count,
+        "potentialFalsePositiveRate": _safe_div(float(later_converted_count), float(len(triggers)) if triggers else None),
+        "triggers": sorted(triggers, key=lambda x: x["windowSpend"], reverse=True)[:25],
+        "disclaimer": "Point-in-time diagnostic backtest (zero future leakage). Measures rule sensitivity, not counterfactual revenue impact.",
+    }
+
+
+def run_v6_ai_agent_query(token: str, tenant: str, req: dict, fetcher=None) -> dict[str, Any]:
+    """Deterministic Read-Only Marketing Intelligence Agent executing typed PostgreSQL BI tools (zero PII, prompt-injection safe)."""
+    question = str(req.get("question") or "").strip()[:500]
+    today = datetime.now(timezone.utc).date()
+    dr = req.get("dateRange") or {}
+    date_from = str(dr.get("from") or (today - timedelta(days=29)).isoformat())
+    date_to = str(dr.get("to") or today.isoformat())
+
+    q_low = question.lower()
+    tools_used: list[str] = []
+    findings: list[dict[str, Any]] = []
+
+    # Always pull Executive Overview + Alerts for grounded context
+    overview = query_v6_overview(token, tenant, {"dateRange": {"from": date_from, "to": date_to}}, fetcher=fetcher)
+    tools_used.append("query_marketing_funnel")
+    summary = overview["summary"]
+
+    answer_lines: list[str] = []
+    answer_lines.append(
+        f"Phân tích dữ liệu thực tế từ PostgreSQL kỳ **{date_from} → {date_to}** "
+        f"(Meta + TikTok Ads kết hợp Google Sheets MKT/SALE):"
+    )
+    spend_v = summary.get("spend") or 0.0
+    c3_v = summary.get("c3") or 0
+    rev_v = summary.get("collected_revenue") or 0.0
+    cost_c3 = summary.get("cost_per_c3")
+    pl = summary.get("pl_pct")
+
+    answer_lines.append(
+        f"- **Tổng quan:** Spend Ads `{spend_v:,.0f} VND`, C3 đã lọc trùng `{c3_v:,}`, "
+        f"Giá C3 `{f'{cost_c3:,.0f} VND' if cost_c3 else '—'}`, "
+        f"L4 (lịch test) `{summary.get('l4', 0):,}`, L8 (đóng full) `{summary.get('l8', 0):,}`, "
+        f"Học phí thực thu `{rev_v:,.0f} VND`, PL `{f'{pl*100:.1f}%' if pl else '—'}`."
+    )
+
+    if any(k in q_low for k in ("sale", "nhân sự", "chăm sóc", "l4", "l8", "thompt", "duyen", "trang")):
+        sale_bi = query_v6_bi(token, tenant, {"view": "sale", "dateRange": {"from": date_from, "to": date_to}}, fetcher=fetcher)
+        tools_used.append("query_sale_funnel")
+        top_sales = sale_bi.get("rows") or []
+        if top_sales:
+            top3 = ", ".join(f"{r['sale']} ({r['l1']} L1, {r['l4']} L4, {r['period_revenue']:,.0f} đ)" for r in top_sales[:5])
+            answer_lines.append(f"- **Top Sale trong kỳ (không cộng thiếu cột):** {top3}.")
+            findings.append({"title": "Sale Performance Snapshot", "rows": top_sales[:8]})
+
+    if any(k in q_low for k in ("chất lượng", "quality", "nhật", "dưới 3 tháng", "l2", "từ chối")):
+        qual_bi = query_v6_bi(token, tenant, {"view": "quality", "dateRange": {"from": date_from, "to": date_to}}, fetcher=fetcher)
+        tools_used.append("check_contact_quality")
+        tij = qual_bi.get("byTimeInJapan") or []
+        tij_txt = ", ".join(f"{r['group']}: {r['contacts']}" for r in tij[:4])
+        answer_lines.append(f"- **Chất lượng theo thời gian qua Nhật:** {tij_txt or 'Chưa có dữ liệu'}.")
+        findings.append({"title": "Contact Quality Breakdown", "rows": tij})
+
+    if any(k in q_low for k in ("cohort", "d7", "d14", "d30", "trưởng thành", "chu kỳ")):
+        coh = query_v6_bi(token, tenant, {"view": "cohort", "dateRange": {"from": date_from, "to": date_to}}, fetcher=fetcher)
+        tools_used.append("query_cohort_performance")
+        findings.append({"title": "Weekly Cohort Matrix (D1/D7/D14/D30)", "rows": coh.get("rows") or []})
+        answer_lines.append(f"- **Phân tích Cohort:** Đã tính {len(coh.get('rows') or [])} tuần cohort (các ô chưa đủ tuổi giữ nguyên `—`, không làm tròn về `0%`).")
+
+    # Always check Ads anomalies & recommendations
+    alerts_res = evaluate_v6_alerts_and_rules(token, tenant, {"dateRange": {"from": date_from, "to": date_to}}, fetcher=fetcher)
+    tools_used.extend(["query_ads_performance", "evaluate_rule"])
+    alerts = alerts_res.get("alerts") or []
+    crit = [a for a in alerts if a["severity"] == "critical"]
+    opp = [a for a in alerts if a["severity"] == "opportunity"]
+    if crit:
+        answer_lines.append(f"- **Cảnh báo cần kiểm tra ngay ({len(crit)}):** " + "; ".join(a["title"] for a in crit[:3]))
+    if opp:
+        answer_lines.append(f"- **Cơ hội tăng ngân sách ({len(opp)}):** " + "; ".join(a["title"] for a in opp[:3]))
+    if overview.get("byMarketer"):
+        mk_txt = ", ".join(f"{m['marketer']} ({m['c3']} C3, {m['collected_revenue']:,.0f} đ)" for m in overview["byMarketer"][:5])
+        answer_lines.append(f"- **Theo Marketer:** {mk_txt}.")
+
+    return {
+        "question": question,
+        "dateRange": {"from": date_from, "to": date_to},
+        "toolsUsed": tools_used,
+        "answerMarkdown": "\n".join(answer_lines),
+        "alertsPreview": alerts[:6],
+        "findings": findings,
+        "safetyNote": "Read-only analytical response strictly grounded in PostgreSQL data. Zero customer PII passed; no live ad mutations executed.",
+    }

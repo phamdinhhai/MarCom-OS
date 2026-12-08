@@ -36,10 +36,20 @@ from v5_reporting import (
     delete_saved_report,
     export_v5_csv,
     export_v5_xlsx,
+    fetch_paginated,
     ingest_v5_ads_payload,
     list_saved_reports,
     query_v5_ads,
     save_report_config,
+)
+from v6_sheets_connector import DEFAULT_LOCAL_WORKBOOKS, sync_v6_business_source
+from v6_bi_engine import (
+    backtest_v6_rule,
+    enrich_ads_with_business_metrics,
+    evaluate_v6_alerts_and_rules,
+    query_v6_bi,
+    query_v6_overview,
+    run_v6_ai_agent_query,
 )
 
 PAGES = {
@@ -2003,6 +2013,43 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(200, json_safe({"items": list_saved_reports(read_token, expected_tenant, kind)}))
             except (ValueError, AccessDenied, HTTPError):
                 return self.json(400, {"error": "Invalid saved-reports request"})
+        if path.path == "/reporting/v6/sources":
+            params = parse_qs(path.query, keep_blank_values=True)
+            try:
+                read_token, expected_tenant = reporting_scope(self.headers, params)
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            try:
+                sources = fetch_paginated(
+                    read_token, "v_business_data_sources",
+                    "id,source_kind,template_code,name,spreadsheet_url,spreadsheet_id,auth_mode,sync_interval_minutes,status,last_synced_at,source_max_date,last_error,row_counts,metadata",
+                    "template_code.asc", tenant_id=f"eq.{expected_tenant}",
+                )
+                checks = fetch_paginated(
+                    read_token, "v_data_quality_checks",
+                    "check_key,source_code,category,severity,title,detail,affected_count,status,detected_at",
+                    "detected_at.desc", tenant_id=f"eq.{expected_tenant}",
+                )
+                tracking = fetch_paginated(
+                    read_token, "v_ad_tracking_map",
+                    "tracking_key,provider,account_id,campaign_id,adset_id,ad_id,ad_name,match_tier,confidence,status,product_code,market_code,marketer_code,creative_concept,campaign_purpose,updated_at",
+                    "confidence.desc,updated_at.desc", tenant_id=f"eq.{expected_tenant}",
+                )
+                kpis = fetch_paginated(
+                    read_token, "v_kpi_targets",
+                    "id,kpi_code,label,target_value,comparison_op,unit,product_code,platform,market_code,marketer_code,sale_code,effective_from,effective_to,is_provisional,updated_at",
+                    "updated_at.desc", tenant_id=f"eq.{expected_tenant}",
+                )
+                local_available = {k: (ROOT / v).is_file() for k, v in DEFAULT_LOCAL_WORKBOOKS.items()}
+                return self.json(200, json_safe({
+                    "sources": sources,
+                    "qualityChecks": checks[:40],
+                    "trackingMap": tracking[:200],
+                    "kpiTargets": kpis[:100],
+                    "localWorkbooksAvailable": local_available,
+                }))
+            except (ValueError, AccessDenied, HTTPError):
+                return self.json(400, {"error": "Invalid V6 sources request"})
         if path.path == "/reporting/audit":
             expected_token = os.environ.get("MARCOM_REPORTING_TOKEN")
             read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
@@ -2137,7 +2184,13 @@ class Dashboard(BaseHTTPRequestHandler):
             except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
                 return self.json(400, {"error": "Invalid V5 query payload"})
             try:
-                return self.json(200, json_safe(query_v5_ads(read_token, expected_tenant, payload)))
+                res_v5 = query_v5_ads(read_token, expected_tenant, payload)
+                if payload.get("includeBusinessMetrics", True):
+                    try:
+                        res_v5 = enrich_ads_with_business_metrics(read_token, expected_tenant, res_v5)
+                    except Exception:
+                        pass
+                return self.json(200, json_safe(res_v5))
             except (KeyError, ValueError) as exc:
                 return self.json(400, {"error": f"Invalid V5 query parameters: {exc}"})
             except HTTPError as exc:
@@ -2217,6 +2270,95 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(status, {"error": "Saved report database rejected request"})
             except (URLError, TimeoutError):
                 return self.json(502, {"error": "Saved report database unavailable"})
+        if path.path == "/reporting/v6/sync-sheets":
+            origin = self.headers.get("Origin")
+            if origin is not None and origin != "http://" + self.headers["Host"]:
+                return self.json(403, {"error": "Invalid origin"})
+            try:
+                raw_body = self.read_body(32 * 1024 * 1024)
+                payload = json.loads(raw_body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid V6 sync payload")
+                tenant_value = str(UUID(str(payload.get("tenant", ""))))
+                read_token, expected_tenant = reporting_scope(self.headers, {"tenant": [tenant_value]})
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+                return self.json(400, {"error": "Invalid V6 sync payload"})
+            try:
+                template_code = str(payload.get("templateCode") or "")
+                mode = str(payload.get("mode") or "local_xlsx")
+                local_path = (ROOT / DEFAULT_LOCAL_WORKBOOKS[template_code]) if (mode == "local_xlsx" and template_code in DEFAULT_LOCAL_WORKBOOKS) else None
+                res = sync_v6_business_source(
+                    read_token,
+                    expected_tenant,
+                    template_code=template_code,
+                    source_kind="xlsx_local" if mode == "local_xlsx" else "google_sheets",
+                    name=str(payload.get("name") or template_code),
+                    sheets_data=payload.get("sheetsData") if mode == "google_sheets" else None,
+                    local_xlsx_path=local_path,
+                    spreadsheet_url=payload.get("spreadsheetUrl"),
+                    spreadsheet_id=payload.get("spreadsheetId"),
+                    auth_mode="local_file" if mode == "local_xlsx" else str(payload.get("authMode") or "service_account"),
+                    sync_interval_minutes=int(payload.get("syncIntervalMinutes") or 5),
+                    min_date_cutoff=payload.get("minDateCutoff") if "minDateCutoff" in payload else "2026-09-01",
+                )
+                return self.json(200, json_safe(res))
+            except (KeyError, ValueError) as exc:
+                return self.json(400, {"error": f"Invalid V6 sync parameters: {exc}"})
+            except HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")[:200]
+                status = 403 if exc.code in (401, 403) else 400 if exc.code == 400 else 502
+                exc.close()
+                return self.json(status, {"error": f"V6 sync database error: {err_body}"})
+            except (URLError, TimeoutError):
+                return self.json(502, {"error": "V6 sync database unavailable"})
+        if path.path in ("/reporting/v6/overview", "/reporting/v6/bi", "/reporting/v6/optimization", "/reporting/v6/backtest", "/reporting/v6/agent", "/reporting/v6/manage"):
+            origin = self.headers.get("Origin")
+            if origin is not None and origin != "http://" + self.headers["Host"]:
+                return self.json(403, {"error": "Invalid origin"})
+            try:
+                raw_body = self.read_body(1024 * 1024)
+                payload = json.loads(raw_body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid V6 payload")
+                tenant_value = str(UUID(str(payload.get("tenant", ""))))
+                read_token, expected_tenant = reporting_scope(self.headers, {"tenant": [tenant_value]})
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+                return self.json(400, {"error": "Invalid V6 payload"})
+            try:
+                if path.path == "/reporting/v6/overview":
+                    return self.json(200, json_safe(query_v6_overview(read_token, expected_tenant, payload)))
+                if path.path == "/reporting/v6/bi":
+                    return self.json(200, json_safe(query_v6_bi(read_token, expected_tenant, payload)))
+                if path.path == "/reporting/v6/optimization":
+                    return self.json(200, json_safe(evaluate_v6_alerts_and_rules(read_token, expected_tenant, payload)))
+                if path.path == "/reporting/v6/backtest":
+                    return self.json(200, json_safe(backtest_v6_rule(read_token, expected_tenant, payload)))
+                if path.path == "/reporting/v6/agent":
+                    return self.json(200, json_safe(run_v6_ai_agent_query(read_token, expected_tenant, payload)))
+                # /reporting/v6/manage -> Tracking Map, KPI Targets, Rules, Recommendations, Actions
+                kind = str(payload.get("kind") or "")
+                action = str(payload.get("action") or "upsert")
+                item = payload.get("item") or {}
+                if kind == "tracking_map":
+                    return self.json(200, json_safe(supabase_request("rpc/upsert_v6_tracking_map", read_token, {"p_tenant_id": expected_tenant, "p_item": item})))
+                if kind == "kpi":
+                    return self.json(200, json_safe(supabase_request("rpc/manage_v6_kpi_target", read_token, {"p_tenant_id": expected_tenant, "p_action": action, "p_item": item})))
+                if kind in ("rule", "recommendation", "action"):
+                    return self.json(200, json_safe(supabase_request("rpc/manage_v6_optimization", read_token, {"p_tenant_id": expected_tenant, "p_kind": kind, "p_action": action, "p_item": item})))
+                raise ValueError(f"Unsupported V6 manage kind: {kind}")
+            except (KeyError, ValueError) as exc:
+                return self.json(400, {"error": f"Invalid V6 request: {exc}"})
+            except HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")[:200]
+                status = 403 if exc.code in (401, 403) else 400 if exc.code == 400 else 502
+                exc.close()
+                return self.json(status, {"error": f"V6 database error: {err_body}"})
+            except (URLError, TimeoutError):
+                return self.json(502, {"error": "V6 database unavailable"})
         if path.path == "/reporting/live-ingest":
             origin = self.headers.get("Origin")
             if origin is not None and origin != "http://" + self.headers["Host"]:

@@ -1,5 +1,28 @@
 # Current state — handoff snapshot
 
+## 2026-12-08 V6.0 Marketing Performance & Ads Optimization (`MARCOM PERFORMANCE & OPTIMIZATION V6`)
+
+- **Authoritative Directive & ADR:**
+  - Authored [MASTER_INSTRUCTION_V6_0.md](../north-star/MASTER_INSTRUCTION_V6_0.md) and [ADR-0011](../adr/0011-v6-marketing-sale-bi-and-ads-optimization.md) extending V5.0 (`6e0025e`) with **Google Sheets URL Connector & Near-Realtime Sync**, **Marketing–Sale Business Intelligence (C2B/C3/L1–L8/Cohort/3-View Revenue)**, and **Monitoring + Deterministic Rule Engine/Backtesting + Read-Only AI Marketing Agent**.
+- **PostgreSQL V6 Schema & PII-Minimized Connector (`EDURA_MARKETING_V1` & `EDURA_SALE_V1`):**
+  - Added additive migration `supabase/migrations/20261209000100_v6_business_intelligence.sql` (`business_data_sources`, `business_contacts`, `contact_level_events`, `business_payments`, `message_events`, `ad_tracking_map`, `kpi_targets`, `data_quality_checks`, `optimization_rules`, `optimization_recommendations`, `optimization_actions`, RLS views `v_*`, atomic RPCs `ingest_v6_business_sync`, `upsert_v6_tracking_map`, `manage_v6_kpi_target`, `manage_v6_optimization`).
+  - Built UI-configurable **Encrypted Google Service Account JSON Vault** (`apps/adport/apps/cloud/lib/cloud/google-sheets-vault.ts`, AES-256-GCM in `.marcom-vault/google-sheets-config.enc.json`, zero-dependency RS256 JWT token minting + Google Sheets API v4 `spreadsheets.values.batchGet`, private key never returned to browser).
+  - Built zero-dependency streaming **Google Sheets & EDURA XLSX Connector** (`apps/web/v6_sheets_connector.py`): strips all customer PII (`TÊN`, `Email`, `SĐT`, `ZALO/LINE`, `LINK FB`), handles headerless/numeric-index/empty-top sheets and `1899-12-30` Excel serial guards, and performs 7-Tier Ad→Tracking matching.
+- **Exact Live Reconciliation Against Real EDURA Workbooks (`Copy of 1. BC MKT TT.xlsx` & `Copy of BÁO CÁO SALE - MKT.xlsx`, cutoff `2026-09-01`):**
+  - **Marketing (`EDURA_MARKETING_V1`):** `3,693` deduplicated contacts, `687` payments, `2,592` C2B daily buckets, `296` tracking keys; automatically logged `6,799` `#REF!` errors in `L8` and `3,875` `#N/A` errors in `L8_JLPT`.
+  - **Sale (`EDURA_SALE_V1`):** `3,431` deduplicated contacts, `447` payments (`L8new`), `280` tracking keys; deduplicated `156` overlap IDs and kept `2,282` missing Time-in-Japan rows explicitly as `unknown`.
+  - **Financial Reconciliation (Exact to the Dong):**
+    - `SALE:L8new` (`2026-12-01..2026-12-07`, `xuandt`): **`10` txns = `56,705,500 VND`** (100% exact match to `HANDOFF_Marketing_Sale.md`).
+    - `MKT:L8_JLPT` (`2026-12-01..2026-12-08`): **`22` txns = `107,777,210 VND`** (100% exact match to `HANDOFF_Marketing_Sale.md`).
+- **V6 BI, Ads Tracking Enrichment & Optimization Center:**
+  - Extended `apps/web/v6_bi_engine.py` + `apps/web/server.py` (`/reporting/v6/*`) and enriched `/reporting/v5/query` with **Business Funnel** columns (`C3`, `Giá C3`, `L2/C3`, `L4`, `Giá L4`, `L8`, `Thực thu`, `Business ROAS`, `PL %`) right inside Ads Explorer.
+  - Added 3 new custom V6 pages + API routes: **Data Sources & JSON Setup** (`/dashboard/marcom/sources`), **Marketing & Sale BI Hub** (`/dashboard/marcom/bi` — Executive Funnel, Marketing Performance, Sale Performance with anti-spend-duplication, Contact Quality, Weekly Cohort D1/D7/D14/D30 Matrix, 3-View Revenue), and **Optimization & AI Center** (`/dashboard/marcom/optimization` — 6-Category Alert Center, Deterministic Rule Builder + Point-in-Time Backtesting, Read-Only AI Marketing Agent, KPI Targets & Action Ledger + `Disable All Automation` Kill Switch).
+- **Verification Summary:**
+  - Python unit suite (`tests/` including `tests/test_v6_business_intelligence.py` T01–T17 & backtesting): **28/28 PASS**.
+  - Cloud Vitest (`v5-ads-intelligence.test.tsx`, `marcom-pages.test.tsx`, `marcom-campaigns-and-social.test.tsx`): **9/9 PASS**.
+  - `npx tsc --noEmit`: **0 errors**; `npm.cmd run build`: **63/63 routes built cleanly** in 50s.
+  - Note: Docker Desktop was stopped during this turn; running `python -B scripts/start_product.py` with Docker Desktop started will automatically apply `20261209000100_v6_business_intelligence.sql` onto persistent `marcom-engine-pgdata` (preserving all V5 live Meta/TikTok rows) and enable 1-click live Google Sheets / XLSX sync in UI.
+
 ## 2026-12-08 V5.0 Meta & TikTok Ads Intelligence Product (`MARCOM ADS INTELLIGENCE V1`)
 
 - **Strategic Product Reset (Master Directive V5.0):**

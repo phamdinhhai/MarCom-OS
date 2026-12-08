@@ -39,8 +39,11 @@ const PRIMARY_ITEMS: NavItem[] = [
 const SINGLE_USER_PRIMARY_ITEMS: NavItem[] = [
   { label: 'Overview', href: '/dashboard/marcom', icon: icon.overview, exact: true },
   { label: 'Ads Explorer', href: '/dashboard/marcom/explorer', icon: icon.explorer, paths: ['/dashboard/marcom/explorer'] },
+  { label: 'Marketing & Sale BI', href: '/dashboard/marcom/bi', icon: icon.accounts, paths: ['/dashboard/marcom/bi'] },
+  { label: 'Creatives', href: '/dashboard/marcom/creatives', icon: icon.library, paths: ['/dashboard/marcom/creatives'] },
   { label: 'Reports', href: '/dashboard/marcom/reports', icon: icon.reports, paths: ['/dashboard/marcom/reports'] },
-  { label: 'Creative Analytics', href: '/dashboard/marcom/creatives', icon: icon.library, paths: ['/dashboard/marcom/creatives'] },
+  { label: 'Optimization & AI', href: '/dashboard/marcom/optimization', icon: icon.findings, paths: ['/dashboard/marcom/optimization'] },
+  { label: 'Data Sources', href: '/dashboard/marcom/sources', icon: icon.policies, paths: ['/dashboard/marcom/sources'] },
   { label: 'Connections', href: '/dashboard/connections', icon: icon.connections, paths: ['/dashboard/connections'] },
   { label: 'Data Sync', href: '/dashboard/marcom/sync', icon: icon.sync, paths: ['/dashboard/marcom/sync'] },
   { label: 'Settings', href: '/dashboard/marcom/settings', icon: icon.settings, paths: ['/dashboard/marcom/settings', '/dashboard/preferences'] },
