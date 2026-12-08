@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
@@ -8,6 +10,7 @@ import {
   resolveComparisonRange,
   resolveDatePreset,
 } from '@/lib/cloud/ads-metric-catalog';
+import { ColumnSelectorModal, DeltaBadge, PlatformBadge } from '@/components/v5/ads-ui-primitives';
 import { AdsExplorerClient } from '@/app/dashboard/marcom/explorer/ads-explorer-client';
 import { OverviewClient } from '@/app/dashboard/marcom/overview-client';
 import { ReportsBuilderClient } from '@/app/dashboard/marcom/reports/reports-builder-client';
@@ -147,5 +150,51 @@ describe('V5.0 Meta & TikTok Ads Intelligence catalog & UI', () => {
     );
     expect(syncHtml).toContain('Data Sync &amp; Historical Coverage');
     expect(syncHtml).toContain('Sync All Platforms');
+  });
+
+  it('defines all V5 button, badge, alignment, inline input, and responsive CSS rules in globals.css', () => {
+    const css = readFileSync(resolve(process.cwd(), 'app/globals.css'), 'utf8');
+    for (const selector of [
+      '.btn {',
+      '.btn-sm {',
+      '.btn-primary {',
+      '.btn-ghost {',
+      '.v5-platform-pill {',
+      '.v5-toolbar-group {',
+      '.v5-kpi-value, .v5-kpi-val {',
+      '.v5-kpi-delta.is-up {',
+      '.v5-kpi-delta.is-down {',
+      '.is-num {',
+      '.is-up {',
+      '.is-down {',
+      '.v5-tab.is-active {',
+      '.v5-toolbar input[type="search"]',
+      '.v5-toolbar input[type="number"]',
+      '.v5-modal-body {',
+      '@media (max-width: 960px)',
+      '@media (max-width: 900px)',
+      '@media (max-width: 760px)',
+      '@media (max-width: 640px)',
+    ]) {
+      expect(css).toContain(selector);
+    }
+
+    const primitivesHtml = renderToStaticMarkup(
+      <div>
+        <PlatformBadge platform="meta" />
+        <DeltaBadge deltaPct={12.5} higherIsBetter />
+        <ColumnSelectorModal
+          open
+          onClose={() => {}}
+          selectedColumns={['spend', 'impressions']}
+          onChangeColumns={() => {}}
+        />
+      </div>,
+    );
+    expect(primitivesHtml).toContain('v5-platform-pill');
+    expect(primitivesHtml).toContain('v5-kpi-delta is-up');
+    expect(primitivesHtml).toContain('v5-modal-body');
+    expect(primitivesHtml).toContain('btn btn-sm btn-primary');
+    expect(primitivesHtml).toContain('btn btn-sm btn-ghost');
   });
 });
