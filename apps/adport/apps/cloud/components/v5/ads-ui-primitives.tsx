@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ProviderLogo } from '@/components/logos';
 import {
   DEFAULT_COLUMN_PRESETS,
@@ -296,12 +296,8 @@ export function ComparisonBarChart({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       {valid.slice(0, 8).map((item) => {
         const pct = Math.max(2, Math.min(100, ((item.value ?? 0) / maxVal) * 100));
-        return (
-          <div
-            key={item.id}
-            onClick={() => onSelect?.(item.id)}
-            style={{ cursor: onSelect ? 'pointer' : 'default' }}
-          >
+        const inner = (
+          <>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: '0.8rem', marginBottom: 3 }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {item.provider && <PlatformBadge platform={item.provider} />}
@@ -321,7 +317,26 @@ export function ComparisonBarChart({
                 }}
               />
             </div>
-          </div>
+          </>
+        );
+        return onSelect ? (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => onSelect(item.id)}
+            style={{
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              textAlign: 'left',
+              width: '100%',
+              cursor: 'pointer',
+            }}
+          >
+            {inner}
+          </button>
+        ) : (
+          <div key={item.id}>{inner}</div>
         );
       })}
     </div>
@@ -347,6 +362,41 @@ export function ColumnSelectorModal({
   const [draft, setDraft] = useState<string[]>(selectedColumns);
   const [presetName, setPresetName] = useState('');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const titleId = useId();
+  const descId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    setDraft(selectedColumns);
+    setSearch('');
+    setSaveError(null);
+  }, [open, selectedColumns]);
+
+  useEffect(() => {
+    if (!open) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    (searchInputRef.current ?? dialogRef.current)?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus();
+      }
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -380,7 +430,12 @@ export function ColumnSelectorModal({
       onClick={onClose}
     >
       <div
-        className="v5-modal"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descId}
+        tabIndex={-1}
         style={{
           width: 'min(920px, 100%)',
           maxHeight: '86vh',
@@ -394,11 +449,11 @@ export function ColumnSelectorModal({
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="v5-modal-head" style={{ padding: '14px 18px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ padding: '14px 18px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: '1rem' }}>Customize Columns</h3>
-            <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748b' }}>
-              Choose metrics from the catalog, apply a preset, or reorder columns for table & export.
+            <h3 id={titleId} style={{ margin: 0, fontSize: '1rem' }}>Customize Columns</h3>
+            <p id={descId} style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748b' }}>
+              Choose metrics from the catalog, apply a preset, or reorder columns for table &amp; export.
             </p>
           </div>
           <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
@@ -432,11 +487,13 @@ export function ColumnSelectorModal({
           ))}
         </div>
 
-        <div className="v5-modal-body" style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', flex: 1, minHeight: 0, overflow: 'hidden' }}>
           {/* Left: searchable grouped catalog */}
-          <div className="v5-modal-catalog" style={{ padding: '12px 18px', overflowY: 'auto', borderRight: '1px solid #e2e8f0' }}>
+          <div style={{ padding: '12px 18px', overflowY: 'auto', borderRight: '1px solid #e2e8f0' }}>
             <input
+              ref={searchInputRef}
               type="search"
+              aria-label="Search metrics"
               placeholder="Search metrics (e.g., ROAS, ThruPlay, Leads, Hook Rate)..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -454,7 +511,7 @@ export function ColumnSelectorModal({
                   <div style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', color: '#475569', letterSpacing: '0.04em', marginBottom: 6 }}>
                     {grp.label}
                   </div>
-                  <div className="v5-modal-metric-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
                     {items.map((m) => (
                       <label
                         key={m.key}
@@ -486,61 +543,98 @@ export function ColumnSelectorModal({
           </div>
 
           {/* Right: active order + save preset */}
-          <div className="v5-modal-selected" style={{ padding: '12px 16px', overflowY: 'auto', background: '#f8fafc', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ padding: '12px 16px', overflowY: 'auto', background: '#f8fafc', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#334155' }}>
               Selected columns ({draft.length})
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
-              {draft.map((key, idx) => (
-                <div
-                  key={key}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 6,
-                    padding: '5px 8px',
-                    background: '#fff',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: 6,
-                    fontSize: '0.8rem',
-                  }}
-                >
-                  <span>{METRIC_MAP[key]?.label ?? key}</span>
-                  <span style={{ display: 'inline-flex', gap: 2 }}>
-                    <button type="button" className="btn btn-sm btn-ghost" disabled={idx === 0} onClick={() => moveCol(key, -1)}>↑</button>
-                    <button type="button" className="btn btn-sm btn-ghost" disabled={idx === draft.length - 1} onClick={() => moveCol(key, 1)}>↓</button>
-                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => toggleCol(key)}>×</button>
-                  </span>
-                </div>
-              ))}
+              {draft.map((key, idx) => {
+                const label = METRIC_MAP[key]?.label ?? key;
+                return (
+                  <div
+                    key={key}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 6,
+                      padding: '5px 8px',
+                      background: '#fff',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: 6,
+                      fontSize: '0.8rem',
+                    }}
+                  >
+                    <span>{label}</span>
+                    <span style={{ display: 'inline-flex', gap: 2 }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        aria-label={`Move ${label} up`}
+                        disabled={idx === 0}
+                        onClick={() => moveCol(key, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        aria-label={`Move ${label} down`}
+                        disabled={idx === draft.length - 1}
+                        onClick={() => moveCol(key, 1)}
+                      >
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        aria-label={`Remove ${label}`}
+                        onClick={() => toggleCol(key)}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  </div>
+                );
+              })}
             </div>
 
             {onSavePreset && (
-              <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 10, display: 'flex', gap: 6 }}>
-                <input
-                  type="text"
-                  placeholder="Save as preset name..."
-                  value={presetName}
-                  onChange={(e) => setPresetName(e.target.value)}
-                  style={{ flex: 1, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-                />
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  disabled={!presetName.trim() || saving || draft.length === 0}
-                  onClick={async () => {
-                    setSaving(true);
-                    try {
-                      await onSavePreset(presetName.trim(), draft);
-                      setPresetName('');
-                    } finally {
-                      setSaving(false);
-                    }
-                  }}
-                >
-                  {saving ? '...' : 'Save'}
-                </button>
+              <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    type="text"
+                    aria-label="Save as preset name"
+                    placeholder="Save as preset name..."
+                    value={presetName}
+                    onChange={(e) => setPresetName(e.target.value)}
+                    style={{ flex: 1, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    disabled={!presetName.trim() || saving || draft.length === 0}
+                    onClick={async () => {
+                      setSaving(true);
+                      setSaveError(null);
+                      try {
+                        await onSavePreset(presetName.trim(), draft);
+                        setPresetName('');
+                      } catch (err) {
+                        setSaveError(err instanceof Error ? err.message : 'Failed to save preset.');
+                      } finally {
+                        setSaving(false);
+                      }
+                    }}
+                  >
+                    {saving ? '...' : 'Save'}
+                  </button>
+                </div>
+                {saveError && (
+                  <div role="alert" style={{ fontSize: '0.75rem', color: '#991b1b' }}>
+                    {saveError}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -602,7 +696,6 @@ export function FilterBuilderPanel({
 
   return (
     <div
-      className="v5-filter-panel"
       style={{
         background: '#fff',
         border: '1px solid #cbd5e1',
@@ -614,7 +707,7 @@ export function FilterBuilderPanel({
         gap: 10,
       }}
     >
-      <div className="v5-filter-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <strong style={{ fontSize: '0.84rem' }}>Filter Conditions</strong>
           <select

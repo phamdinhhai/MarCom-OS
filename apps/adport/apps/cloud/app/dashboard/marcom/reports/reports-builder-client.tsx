@@ -124,6 +124,10 @@ export function ReportsBuilderClient({
 
   const [showColumns, setShowColumns] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(100);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [data, setData] = useState<V5QueryResponse | null>(initialData);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -135,6 +139,19 @@ export function ReportsBuilderClient({
     () => resolveComparisonRange(cfg.dateFrom, cfg.dateTo, cfg.compareMode),
     [cfg.dateFrom, cfg.dateTo, cfg.compareMode],
   );
+
+  const updateCfg = (updater: (prev: ReportConfigState) => ReportConfigState) => {
+    setCfg(updater);
+    setPage(1);
+  };
+
+  const handleSort = (colKey: string) => {
+    updateCfg((prev) => ({
+      ...prev,
+      sortField: colKey,
+      sortDir: prev.sortField === colKey ? (prev.sortDir === 'desc' ? 'asc' : 'desc') : 'desc',
+    }));
+  };
 
   const runReport = useCallback(async () => {
     setLoading(true);
@@ -152,7 +169,7 @@ export function ReportsBuilderClient({
           groupBy: cfg.groupBy === 'none' ? 'entity' : cfg.groupBy,
           filters: { logic: cfg.filterLogic, conditions: cfg.filterConditions },
           sort: { field: cfg.sortField, direction: cfg.sortDir },
-          pagination: { page: 1, pageSize: 100 },
+          pagination: { page, pageSize },
         }),
       });
       const body = (await res.json()) as V5QueryResponse & { error?: string };
@@ -163,7 +180,7 @@ export function ReportsBuilderClient({
     } finally {
       setLoading(false);
     }
-  }, [cfg, compareRange]);
+  }, [cfg, compareRange, page, pageSize]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -201,24 +218,38 @@ export function ReportsBuilderClient({
     }
   };
 
-  const handleDelete = async (id: string) => {
-    const res = await fetch('/api/marcom/v5/saved-reports', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'delete', id }),
-    });
-    if (res.ok) {
+  const handleDelete = async (id: string, name: string) => {
+    setDeletingId(id);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/marcom/v5/saved-reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete', id }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(body.error ?? `Failed to delete saved report (${res.status})`);
+      }
       setSavedReports((prev) => prev.filter((r) => r.id !== id));
       if (activeReportId === id) setActiveReportId(null);
+      setPendingDeleteId(null);
+      setNotice(`Deleted saved report "${name}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete saved report.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
   const loadSaved = (rep: V5SavedReport) => {
     setActiveReportId(rep.id);
+    setPendingDeleteId(null);
     setReportName(rep.name);
     setReportDesc(rep.description ?? '');
     const c = rep.config as Partial<ReportConfigState>;
-    setCfg((prev) => ({
+    updateCfg((prev) => ({
       ...prev,
       ...c,
       platforms: Array.isArray(c.platforms) && c.platforms.length > 0 ? c.platforms : prev.platforms,
@@ -277,6 +308,9 @@ export function ReportsBuilderClient({
   const totals = data?.totals ?? {};
   const currency = typeof totals.currency === 'string' ? totals.currency : 'VND';
   const accounts = data?.availableAccounts ?? [];
+  const pagination = data?.pagination ?? { page: 1, pageSize, totalRows: rows.length, totalPages: 1 };
+  const startRow = pagination.totalRows === 0 ? 0 : (pagination.page - 1) * pagination.pageSize + 1;
+  const endRow = Math.min(pagination.totalRows, pagination.page * pagination.pageSize);
 
   return (
     <div className="v5-page">
@@ -346,14 +380,36 @@ export function ReportsBuilderClient({
                       <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#0f172a' }}>{rep.name}</div>
                       {rep.description && <div style={{ fontSize: '0.7rem', color: '#64748b' }}>{rep.description}</div>}
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-ghost"
-                      title="Delete saved report"
-                      onClick={() => void handleDelete(rep.id)}
-                    >
-                      ×
-                    </button>
+                    {pendingDeleteId === rep.id ? (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={deletingId === rep.id}
+                          onClick={() => void handleDelete(rep.id, rep.name)}
+                        >
+                          {deletingId === rep.id ? '...' : 'Delete'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          disabled={deletingId === rep.id}
+                          onClick={() => setPendingDeleteId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        title="Delete saved report"
+                        aria-label={`Delete saved report ${rep.name}`}
+                        onClick={() => setPendingDeleteId(rep.id)}
+                      >
+                        ×
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -371,7 +427,7 @@ export function ReportsBuilderClient({
                     setActiveReportId(null);
                     setReportName(tpl.name);
                     setReportDesc(tpl.description);
-                    setCfg((prev) => ({ ...prev, ...tpl.patch }));
+                    updateCfg((prev) => ({ ...prev, ...tpl.patch }));
                   }}
                   style={{
                     padding: '8px 10px',
@@ -418,7 +474,7 @@ export function ReportsBuilderClient({
                 aria-label="Report platforms"
                 value={cfg.platforms.length === 2 ? 'all' : cfg.platforms[0]}
                 onChange={(e) =>
-                  setCfg((p) => ({
+                  updateCfg((p) => ({
                     ...p,
                     platforms: e.target.value === 'all' ? ['meta', 'tiktok'] : [e.target.value as AdsPlatform],
                     accountIds: [],
@@ -434,21 +490,23 @@ export function ReportsBuilderClient({
               <select
                 aria-label="Report account"
                 value={cfg.accountIds[0] ?? ''}
-                onChange={(e) => setCfg((p) => ({ ...p, accountIds: e.target.value ? [e.target.value] : [] }))}
+                onChange={(e) => updateCfg((p) => ({ ...p, accountIds: e.target.value ? [e.target.value] : [] }))}
                 style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', maxWidth: 200 }}
               >
                 <option value="">All Accounts</option>
-                {accounts.map((a) => (
-                  <option key={`${a.provider}:${a.account_id}`} value={a.account_id}>
-                    [{a.provider}] {a.name}
-                  </option>
-                ))}
+                {accounts
+                  .filter((a) => cfg.platforms.includes(a.provider))
+                  .map((a) => (
+                    <option key={`${a.provider}:${a.account_id}`} value={a.account_id}>
+                      [{a.provider}] {a.name}
+                    </option>
+                  ))}
               </select>
 
               <select
                 aria-label="Report entity level"
                 value={cfg.entityLevel}
-                onChange={(e) => setCfg((p) => ({ ...p, entityLevel: e.target.value as AdsEntityLevel }))}
+                onChange={(e) => updateCfg((p) => ({ ...p, entityLevel: e.target.value as AdsEntityLevel }))}
                 style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
               >
                 <option value="account">Level: Accounts</option>
@@ -461,7 +519,7 @@ export function ReportsBuilderClient({
               <select
                 aria-label="Report group by"
                 value={cfg.groupBy}
-                onChange={(e) => setCfg((p) => ({ ...p, groupBy: e.target.value as BreakdownKey }))}
+                onChange={(e) => updateCfg((p) => ({ ...p, groupBy: e.target.value as BreakdownKey }))}
                 style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
               >
                 {BREAKDOWN_CATALOG.map((b) => (
@@ -475,10 +533,10 @@ export function ReportsBuilderClient({
                 onChange={(e) => {
                   const preset = e.target.value as DatePresetKey;
                   if (preset === 'custom') {
-                    setCfg((p) => ({ ...p, datePreset: 'custom' }));
+                    updateCfg((p) => ({ ...p, datePreset: 'custom' }));
                   } else {
                     const r = resolveDatePreset(preset);
-                    setCfg((p) => ({ ...p, datePreset: preset, dateFrom: r.from, dateTo: r.to }));
+                    updateCfg((p) => ({ ...p, datePreset: preset, dateFrom: r.from, dateTo: r.to }));
                   }
                 }}
                 style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
@@ -490,16 +548,31 @@ export function ReportsBuilderClient({
 
               <input
                 type="date"
+                aria-label="Report date from"
                 value={cfg.dateFrom}
-                onChange={(e) => setCfg((p) => ({ ...p, datePreset: 'custom', dateFrom: e.target.value }))}
+                onChange={(e) => updateCfg((p) => ({ ...p, datePreset: 'custom', dateFrom: e.target.value }))}
                 style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
               />
               <input
                 type="date"
+                aria-label="Report date to"
                 value={cfg.dateTo}
-                onChange={(e) => setCfg((p) => ({ ...p, datePreset: 'custom', dateTo: e.target.value }))}
+                onChange={(e) => updateCfg((p) => ({ ...p, datePreset: 'custom', dateTo: e.target.value }))}
                 style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
               />
+
+              <select
+                aria-label="Report comparison period"
+                value={cfg.compareMode}
+                onChange={(e) => updateCfg((p) => ({ ...p, compareMode: e.target.value as ComparisonMode }))}
+                style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
+              >
+                <option value="none">Compare: Off</option>
+                <option value="prev_period">vs Previous period</option>
+                <option value="prev_week">vs Previous week</option>
+                <option value="prev_month">vs Previous month</option>
+                <option value="prev_year">vs Previous year</option>
+              </select>
 
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowColumns(true)}>
                 Metrics ({cfg.columns.length})
@@ -542,18 +615,18 @@ export function ReportsBuilderClient({
             <FilterBuilderPanel
               logic={cfg.filterLogic}
               conditions={cfg.filterConditions}
-              onChange={({ logic, conditions }) => setCfg((p) => ({ ...p, filterLogic: logic, filterConditions: conditions }))}
+              onChange={({ logic, conditions }) => updateCfg((p) => ({ ...p, filterLogic: logic, filterConditions: conditions }))}
               onClose={() => setShowFilters(false)}
             />
           )}
 
           {notice && (
-            <div style={{ padding: '8px 12px', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 8, color: '#065f46', fontSize: '0.82rem' }}>
+            <div role="status" style={{ padding: '8px 12px', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 8, color: '#065f46', fontSize: '0.82rem' }}>
               {notice}
             </div>
           )}
           {error && (
-            <div style={{ padding: '8px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: '0.82rem' }}>
+            <div role="alert" style={{ padding: '8px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: '0.82rem' }}>
               {error}
             </div>
           )}
@@ -591,17 +664,82 @@ export function ReportsBuilderClient({
             <table className="v5-table">
               <thead>
                 <tr>
-                  <th>{cfg.groupBy === 'none' ? 'Entity' : BREAKDOWN_CATALOG.find((b) => b.key === cfg.groupBy)?.label}</th>
-                  {cfg.groupBy === 'none' && <th>Platform</th>}
+                  <th aria-sort={cfg.sortField === 'name' ? (cfg.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('name')}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        font: 'inherit',
+                        color: 'inherit',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <span>{cfg.groupBy === 'none' ? 'Entity' : BREAKDOWN_CATALOG.find((b) => b.key === cfg.groupBy)?.label}</span>
+                      {cfg.sortField === 'name' && <span aria-hidden="true">{cfg.sortDir === 'desc' ? '↓' : '↑'}</span>}
+                    </button>
+                  </th>
+                  {cfg.groupBy === 'none' && (
+                    <th aria-sort={cfg.sortField === 'provider' ? (cfg.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                      <button
+                        type="button"
+                        onClick={() => handleSort('provider')}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          font: 'inherit',
+                          color: 'inherit',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                        }}
+                      >
+                        <span>Platform</span>
+                        {cfg.sortField === 'provider' && <span aria-hidden="true">{cfg.sortDir === 'desc' ? '↓' : '↑'}</span>}
+                      </button>
+                    </th>
+                  )}
                   {cfg.columns.map((ck) => (
-                    <th key={ck} className="is-num">{METRIC_MAP[ck]?.shortLabel ?? ck}</th>
+                    <th
+                      key={ck}
+                      className="is-num"
+                      aria-sort={cfg.sortField === ck ? (cfg.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSort(ck)}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          font: 'inherit',
+                          color: 'inherit',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'flex-end',
+                          gap: 4,
+                          width: '100%',
+                        }}
+                      >
+                        <span>{METRIC_MAP[ck]?.shortLabel ?? ck}</span>
+                        {cfg.sortField === ck && <span aria-hidden="true">{cfg.sortDir === 'desc' ? '↓' : '↑'}</span>}
+                      </button>
+                    </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
                 {rows.length === 0 ? (
                   <tr>
-                    <td colSpan={cfg.columns.length + 2} style={{ textAlign: 'center', padding: 24, color: '#64748b' }}>
+                    <td colSpan={cfg.columns.length + (cfg.groupBy === 'none' ? 2 : 1)} style={{ textAlign: 'center', padding: 24, color: '#64748b' }}>
                       {loading ? 'Running report...' : 'No rows matched this report configuration.'}
                     </td>
                   </tr>
@@ -627,7 +765,7 @@ export function ReportsBuilderClient({
               {rows.length > 0 && (
                 <tfoot>
                   <tr>
-                    <td><strong>Total ({data?.pagination.totalRows.toLocaleString() ?? rows.length})</strong></td>
+                    <td><strong>Total ({pagination.totalRows.toLocaleString()})</strong></td>
                     {cfg.groupBy === 'none' && <td />}
                     {cfg.columns.map((ck) => (
                       <td key={ck} className="is-num">
@@ -639,6 +777,49 @@ export function ReportsBuilderClient({
               )}
             </table>
           </div>
+
+          <div className="v5-pagination">
+            <div>
+              Showing <strong>{startRow}–{endRow}</strong> of <strong>{pagination.totalRows.toLocaleString()}</strong> rows
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                Rows/page:
+                <select
+                  aria-label="Report rows per page"
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setPage(1);
+                  }}
+                  style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                >
+                  {[25, 50, 100, 250].map((sz) => (
+                    <option key={sz} value={sz}>{sz}</option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                disabled={pagination.page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Previous
+              </button>
+              <span>
+                Page {pagination.page} / {pagination.totalPages}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                disabled={pagination.page >= pagination.totalPages}
+                onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
+              >
+                Next
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -646,7 +827,13 @@ export function ReportsBuilderClient({
         open={showColumns}
         onClose={() => setShowColumns(false)}
         selectedColumns={cfg.columns}
-        onChangeColumns={(nextCols) => setCfg((p) => ({ ...p, columns: nextCols }))}
+        onChangeColumns={(nextCols) =>
+          setCfg((p) => ({
+            ...p,
+            columns: nextCols,
+            chartMetric: nextCols.includes(p.chartMetric) ? p.chartMetric : (nextCols[0] ?? p.chartMetric),
+          }))
+        }
       />
     </div>
   );

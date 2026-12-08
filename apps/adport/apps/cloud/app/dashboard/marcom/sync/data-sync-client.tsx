@@ -129,6 +129,7 @@ export function DataSyncClient({
             <>
               <input
                 type="date"
+                aria-label="Backfill date from"
                 value={customFrom}
                 onChange={(e) => setCustomFrom(e.target.value)}
                 style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
@@ -136,6 +137,7 @@ export function DataSyncClient({
               <span>→</span>
               <input
                 type="date"
+                aria-label="Backfill date to"
                 value={customTo}
                 onChange={(e) => setCustomTo(e.target.value)}
                 style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
@@ -178,12 +180,12 @@ export function DataSyncClient({
       </div>
 
       {notice && (
-        <div style={{ padding: '10px 14px', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 8, color: '#065f46', fontSize: '0.84rem' }}>
+        <div role="status" style={{ padding: '10px 14px', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 8, color: '#065f46', fontSize: '0.84rem' }}>
           {notice}
         </div>
       )}
       {error && (
-        <div style={{ padding: '10px 14px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: '0.84rem' }}>
+        <div role="alert" style={{ padding: '10px 14px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: '0.84rem' }}>
           {error}
         </div>
       )}

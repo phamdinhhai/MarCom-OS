@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   BREAKDOWN_CATALOG,
   DATE_PRESETS,
@@ -90,6 +90,12 @@ export function AdsExplorerClient({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [drawerRow, setDrawerRow] = useState<V5AdsRow | null>(null);
   const [drawerSeries, setDrawerSeries] = useState<Array<Record<string, unknown> & { date: string }>>([]);
+  const [drawerLoading, setDrawerLoading] = useState(false);
+  const [drawerError, setDrawerError] = useState<string | null>(null);
+  const drawerTitleId = useId();
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
+  const drawerPrevFocusRef = useRef<HTMLElement | null>(null);
 
   const [data, setData] = useState<V5QueryResponse | null>(initialData);
   const [loading, setLoading] = useState(false);
@@ -175,9 +181,13 @@ export function AdsExplorerClient({
   useEffect(() => {
     if (!drawerRow || !drawerRow.provider || !drawerRow.account_id) {
       setDrawerSeries([]);
+      setDrawerLoading(false);
+      setDrawerError(null);
       return;
     }
     let cancelled = false;
+    setDrawerLoading(true);
+    setDrawerError(null);
     (async () => {
       try {
         const res = await fetch('/api/marcom/v5/query', {
@@ -200,17 +210,47 @@ export function AdsExplorerClient({
             search: drawerRow.entity_level === 'ad' ? drawerRow.entity_id : '',
           }),
         });
-        if (!res.ok || cancelled) return;
-        const body = (await res.json()) as V5QueryResponse;
+        if (cancelled) return;
+        const body = (await res.json().catch(() => ({}))) as V5QueryResponse & { error?: string };
+        if (!res.ok) {
+          throw new Error(body.error ?? `Failed to load daily trend (${res.status})`);
+        }
         if (!cancelled) setDrawerSeries(body.timeSeries ?? []);
-      } catch {
-        if (!cancelled) setDrawerSeries([]);
+      } catch (err) {
+        if (!cancelled) {
+          setDrawerSeries([]);
+          setDrawerError(err instanceof Error ? err.message : 'Failed to load daily trend.');
+        }
+      } finally {
+        if (!cancelled) setDrawerLoading(false);
       }
     })();
     return () => {
       cancelled = true;
     };
   }, [drawerRow, entityLevel, dateFrom, dateTo]);
+
+  // Manage drawer Escape key and focus restoration
+  const drawerOpen = drawerRow !== null;
+  useEffect(() => {
+    if (!drawerOpen) return;
+    drawerPrevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    (drawerCloseRef.current ?? drawerRef.current)?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setDrawerRow(null);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      if (drawerPrevFocusRef.current?.isConnected) {
+        drawerPrevFocusRef.current.focus();
+      }
+    };
+  }, [drawerOpen]);
 
   const handlePresetChange = (nextPreset: DatePresetKey) => {
     setDatePreset(nextPreset);
@@ -331,10 +371,11 @@ export function AdsExplorerClient({
         config: { columns: presetCols },
       }),
     });
-    if (res.ok) {
-      const saved = (await res.json()) as V5SavedReport;
-      setSavedPresets((prev) => [saved, ...prev]);
+    const body = (await res.json().catch(() => ({}))) as V5SavedReport & { error?: string };
+    if (!res.ok) {
+      throw new Error(body.error ?? `Failed to save preset (${res.status})`);
     }
+    setSavedPresets((prev) => [body, ...prev]);
   };
 
   const totals = data?.totals ?? {};
@@ -649,7 +690,7 @@ export function AdsExplorerClient({
       </div>
 
       {error && (
-        <div style={{ padding: '10px 14px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: '0.84rem' }}>
+        <div role="alert" style={{ padding: '10px 14px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: '0.84rem' }}>
           {error}
         </div>
       )}
@@ -673,16 +714,75 @@ export function AdsExplorerClient({
                   }}
                 />
               </th>
-              <th onClick={() => handleSort('name')} style={{ cursor: 'pointer', minWidth: 260 }}>
-                {breakdown !== 'none'
-                  ? BREAKDOWN_CATALOG.find((b) => b.key === breakdown)?.label ?? 'Breakdown'
-                  : ENTITY_TABS.find((t) => t.key === entityLevel)?.label ?? 'Entity'}
-                {sortField === 'name' ? (sortDir === 'desc' ? ' ↓' : ' ↑') : ''}
+              <th
+                aria-sort={sortField === 'name' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                style={{ minWidth: 260 }}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleSort('name')}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    font: 'inherit',
+                    color: 'inherit',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                >
+                  <span>
+                    {breakdown !== 'none'
+                      ? BREAKDOWN_CATALOG.find((b) => b.key === breakdown)?.label ?? 'Breakdown'
+                      : ENTITY_TABS.find((t) => t.key === entityLevel)?.label ?? 'Entity'}
+                  </span>
+                  {sortField === 'name' && <span aria-hidden="true">{sortDir === 'desc' ? '↓' : '↑'}</span>}
+                </button>
               </th>
               {breakdown === 'none' && (
                 <>
-                  <th onClick={() => handleSort('provider')} style={{ cursor: 'pointer' }}>Platform</th>
-                  <th onClick={() => handleSort('status')} style={{ cursor: 'pointer' }}>Status</th>
+                  <th aria-sort={sortField === 'provider' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('provider')}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        font: 'inherit',
+                        color: 'inherit',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <span>Platform</span>
+                      {sortField === 'provider' && <span aria-hidden="true">{sortDir === 'desc' ? '↓' : '↑'}</span>}
+                    </button>
+                  </th>
+                  <th aria-sort={sortField === 'status' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('status')}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        font: 'inherit',
+                        color: 'inherit',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <span>Status</span>
+                      {sortField === 'status' && <span aria-hidden="true">{sortDir === 'desc' ? '↓' : '↑'}</span>}
+                    </button>
+                  </th>
                 </>
               )}
               {columns.map((colKey) => {
@@ -692,11 +792,28 @@ export function AdsExplorerClient({
                     key={colKey}
                     className="is-num"
                     title={def?.description}
-                    onClick={() => handleSort(colKey)}
-                    style={{ cursor: 'pointer' }}
+                    aria-sort={sortField === colKey ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
                   >
-                    {def?.shortLabel ?? colKey}
-                    {sortField === colKey ? (sortDir === 'desc' ? ' ↓' : ' ↑') : ''}
+                    <button
+                      type="button"
+                      onClick={() => handleSort(colKey)}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        font: 'inherit',
+                        color: 'inherit',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'flex-end',
+                        gap: 4,
+                        width: '100%',
+                      }}
+                    >
+                      <span>{def?.shortLabel ?? colKey}</span>
+                      {sortField === colKey && <span aria-hidden="true">{sortDir === 'desc' ? '↓' : '↑'}</span>}
+                    </button>
                   </th>
                 );
               })}
@@ -863,7 +980,15 @@ export function AdsExplorerClient({
       {/* Entity & Creative Detail Drawer */}
       {drawerRow && (
         <div className="v5-drawer-backdrop" onClick={() => setDrawerRow(null)}>
-          <div className="v5-drawer" onClick={(e) => e.stopPropagation()}>
+          <div
+            ref={drawerRef}
+            className="v5-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={drawerTitleId}
+            tabIndex={-1}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
               <div>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4 }}>
@@ -873,12 +998,12 @@ export function AdsExplorerClient({
                     {drawerRow.entity_level ?? entityLevel}
                   </span>
                 </div>
-                <h2 style={{ margin: 0, fontSize: '1.1rem' }}>{drawerRow.name}</h2>
+                <h2 id={drawerTitleId} style={{ margin: 0, fontSize: '1.1rem' }}>{drawerRow.name}</h2>
                 <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: 2 }}>
                   ID: <code>{drawerRow.entity_id}</code> · Currency: {drawerRow.currency}
                 </div>
               </div>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setDrawerRow(null)}>
+              <button ref={drawerCloseRef} type="button" className="btn btn-sm btn-ghost" onClick={() => setDrawerRow(null)}>
                 Close
               </button>
             </div>
@@ -936,7 +1061,17 @@ export function AdsExplorerClient({
               <div style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', color: '#475569', marginBottom: 6 }}>
                 Daily Spend Trend ({dateFrom} → {dateTo})
               </div>
-              <TrendLineChart series={drawerSeries} metricKey="spend" currency={drawerRow.currency || totalCurrency} height={170} />
+              {drawerLoading ? (
+                <div role="status" style={{ padding: '24px 12px', textAlign: 'center', color: '#64748b', fontSize: '0.82rem' }}>
+                  Loading daily trend...
+                </div>
+              ) : drawerError ? (
+                <div role="alert" style={{ padding: '10px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: '0.8rem' }}>
+                  {drawerError}
+                </div>
+              ) : (
+                <TrendLineChart series={drawerSeries} metricKey="spend" currency={drawerRow.currency || totalCurrency} height={170} />
+              )}
             </div>
 
             {/* Key Metrics Grid */}

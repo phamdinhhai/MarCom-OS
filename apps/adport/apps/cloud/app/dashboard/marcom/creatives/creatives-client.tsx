@@ -118,7 +118,10 @@ export function CreativesClient({
           <select
             aria-label="Creative platform"
             value={platform}
-            onChange={(e) => setPlatform(e.target.value as 'all' | AdsPlatform)}
+            onChange={(e) => {
+              setPlatform(e.target.value as 'all' | AdsPlatform);
+              setAccountId('');
+            }}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
             <option value="all">All Platforms</option>
@@ -133,11 +136,13 @@ export function CreativesClient({
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff', maxWidth: 210 }}
           >
             <option value="">All Accounts</option>
-            {accounts.map((a) => (
-              <option key={`${a.provider}:${a.account_id}`} value={a.account_id}>
-                [{a.provider}] {a.name}
-              </option>
-            ))}
+            {accounts
+              .filter((a) => platform === 'all' || a.provider === platform)
+              .map((a) => (
+                <option key={`${a.provider}:${a.account_id}`} value={a.account_id}>
+                  [{a.provider}] {a.name}
+                </option>
+              ))}
           </select>
 
           <select
@@ -171,6 +176,32 @@ export function CreativesClient({
             ))}
           </select>
 
+          {datePreset === 'custom' && (
+            <>
+              <input
+                type="date"
+                aria-label="Creative date from"
+                value={dateFrom}
+                onChange={(e) => {
+                  setDatePreset('custom');
+                  setDateFrom(e.target.value);
+                }}
+                style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+              />
+              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>→</span>
+              <input
+                type="date"
+                aria-label="Creative date to"
+                value={dateTo}
+                onChange={(e) => {
+                  setDatePreset('custom');
+                  setDateTo(e.target.value);
+                }}
+                style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+              />
+            </>
+          )}
+
           <select
             aria-label="Sort creatives"
             value={sortField}
@@ -196,7 +227,7 @@ export function CreativesClient({
       </div>
 
       {error && (
-        <div style={{ padding: '10px 14px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: '0.84rem' }}>
+        <div role="alert" style={{ padding: '10px 14px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: '0.84rem' }}>
           {error}
         </div>
       )}
@@ -255,7 +286,7 @@ export function CreativesClient({
             const key = `${cr.provider}:${cr.entity_id}`;
             const isCompared = compareIds.includes(key);
             return (
-              <article key={key} className="v5-creative-card">
+              <article key={key} className="v5-creative-card" data-selected={isCompared ? 'true' : undefined}>
                 <div className="v5-creative-thumb">
                   {cr.thumbnail_url ? (
                     <img src={cr.thumbnail_url} alt={cr.name} />
@@ -350,7 +381,12 @@ export function CreativesClient({
                 return (
                   <tr key={key}>
                     <td>
-                      <input type="checkbox" checked={compareIds.includes(key)} onChange={() => toggleCompare(key)} />
+                      <input
+                        type="checkbox"
+                        aria-label={`Compare ${cr.name}`}
+                        checked={compareIds.includes(key)}
+                        onChange={() => toggleCompare(key)}
+                      />
                     </td>
                     <td>
                       <strong>{cr.name}</strong>
