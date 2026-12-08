@@ -431,6 +431,7 @@ export function ColumnSelectorModal({
     >
       <div
         ref={dialogRef}
+        className="v5-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -449,7 +450,7 @@ export function ColumnSelectorModal({
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div style={{ padding: '14px 18px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="v5-modal-head" style={{ padding: '14px 18px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <h3 id={titleId} style={{ margin: 0, fontSize: '1rem' }}>Customize Columns</h3>
             <p id={descId} style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748b' }}>
@@ -487,7 +488,7 @@ export function ColumnSelectorModal({
           ))}
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+        <div className="v5-modal-body" style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', flex: 1, minHeight: 0, overflow: 'hidden' }}>
           {/* Left: searchable grouped catalog */}
           <div style={{ padding: '12px 18px', overflowY: 'auto', borderRight: '1px solid #e2e8f0' }}>
             <input
@@ -511,7 +512,7 @@ export function ColumnSelectorModal({
                   <div style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', color: '#475569', letterSpacing: '0.04em', marginBottom: 6 }}>
                     {grp.label}
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
+                  <div className="v5-modal-metric-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
                     {items.map((m) => (
                       <label
                         key={m.key}
@@ -543,7 +544,7 @@ export function ColumnSelectorModal({
           </div>
 
           {/* Right: active order + save preset */}
-          <div style={{ padding: '12px 16px', overflowY: 'auto', background: '#f8fafc', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="v5-modal-selected" style={{ padding: '12px 16px', overflowY: 'auto', background: '#f8fafc', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#334155' }}>
               Selected columns ({draft.length})
             </div>
