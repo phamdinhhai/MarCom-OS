@@ -13,6 +13,16 @@ export function marcomAnalyticsUrl(value: string | undefined, adportHost: string
   }
 }
 
+export function isSingleUserMode(
+  analyticsOrigin: string | undefined = process.env.MARCOM_ANALYTICS_ORIGIN,
+  hostHeader: string | null = null,
+  singleUserEnv: string | undefined = process.env.MARCOM_INTERNAL_SINGLE_USER,
+): boolean {
+  if (singleUserEnv === '1') return true;
+  if (singleUserEnv === '0') return false;
+  return Boolean(marcomAnalyticsUrl(analyticsOrigin, hostHeader));
+}
+
 export type MarcomAnalyticsStatus = {
   state: 'not_configured' | 'unavailable' | 'ready';
   origin: string | null;

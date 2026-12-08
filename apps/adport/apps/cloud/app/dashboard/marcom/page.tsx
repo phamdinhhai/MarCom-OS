@@ -10,13 +10,14 @@ import {
   getMarcomAnalyticsReport,
   getMarcomAnalyticsStatus,
   getMarcomAudit,
+  isSingleUserMode,
   marcomAnalyticsUrl,
   marcomTenantIdForOrganization,
 } from '@/lib/marcom-analytics';
 import { queryV5Ads, resolveV5EngineConfig } from '@/lib/marcom-v5';
 import { OverviewClient } from './overview-client';
 
-export const metadata = { title: 'MarCom Analytics' };
+export const metadata = { title: 'Overview' };
 
 function isoDaysAgo(days: number): string {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -32,7 +33,7 @@ export default async function MarcomAnalyticsPage({
   const hostHeader = requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host');
 
   // V5.0 Internal Single-User Meta & TikTok Ads Intelligence Overview
-  if (process.env.MARCOM_INTERNAL_SINGLE_USER === '1') {
+  if (isSingleUserMode(process.env.MARCOM_ANALYTICS_ORIGIN, hostHeader)) {
     const v5Config = resolveV5EngineConfig(tenant.organizationId, hostHeader);
     const range = resolveDatePreset('30d');
     let initialAccountData = null;

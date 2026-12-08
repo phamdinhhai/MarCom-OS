@@ -1,15 +1,18 @@
+import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import { sessionPrincipal } from '@/lib/cloud/auth';
+import { requireDashboardTenant } from '@/lib/cloud/dashboard';
 import { resolveDatePreset } from '@/lib/cloud/ads-metric-catalog';
 import { listV5SavedReports, queryV5Ads, resolveV5EngineConfig } from '@/lib/marcom-v5';
 import { ReportsBuilderClient } from './reports-builder-client';
 
+export const metadata: Metadata = { title: 'Reports' };
 export const dynamic = 'force-dynamic';
 
 export default async function ReportsPage() {
-  const principal = await sessionPrincipal();
+  const tenant = await requireDashboardTenant();
   const h = await headers();
-  const config = resolveV5EngineConfig(principal.organizationId, h.get('host'));
+  const hostHeader = h.get('x-forwarded-host') ?? h.get('host');
+  const config = resolveV5EngineConfig(tenant.organizationId, hostHeader);
   const range = resolveDatePreset('30d');
 
   let savedReports: Awaited<ReturnType<typeof listV5SavedReports>> = [];

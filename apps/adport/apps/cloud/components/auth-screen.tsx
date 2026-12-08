@@ -1,7 +1,7 @@
 import { Input } from '@/components/controls';
 import Link from 'next/link';
 import { signIn, signInWithSocialProvider, signUp } from '@/app/login/actions';
-import { BrandLockup } from '@/components/logos';
+import { MarcomBrandLockup } from '@/components/logos';
 import { AuthFrame } from '@/components/ui';
 import { PendingButton } from '@/components/pending-button';
 
@@ -16,8 +16,8 @@ export function AuthScreen({ mode, error, message, returnTo }: AuthScreenProps) 
   const signup = mode === 'signup';
   return (
     <AuthFrame label={signup ? 'create account' : 'sign in'}>
-      <BrandLockup size="large" />
-      <h1>{signup ? 'Create your Adport account.' : 'Sign in to Adport.'}</h1>
+      <MarcomBrandLockup />
+      <h1>{signup ? 'Create your MarCom OS account.' : 'Sign in to MarCom OS.'}</h1>
       {error ? <div className="error-callout" role="alert">{error}</div> : null}
       {message ? <div className="callout" role="status">{message}</div> : null}
       <div className="social-auth" aria-label="Social sign in">
@@ -46,7 +46,7 @@ export function AuthScreen({ mode, error, message, returnTo }: AuthScreenProps) 
         {signup ? (
           <label className="field">
             <span>Name</span>
-            <Input name="display_name" autoComplete="name" placeholder="How your team sees you" />
+            <Input name="display_name" autoComplete="name" placeholder="How your workspace sees you" />
           </label>
         ) : null}
         <label className="field">
@@ -66,13 +66,10 @@ export function AuthScreen({ mode, error, message, returnTo }: AuthScreenProps) 
       <p className="auth-switch">
         {signup
           ? <>Already have an account? <Link href={returnTo ? `/login?return_to=${encodeURIComponent(returnTo)}` : '/'}>Sign in</Link></>
-          : <>New to Adport? <Link href={returnTo ? `/login?mode=signup&return_to=${encodeURIComponent(returnTo)}` : '/?mode=signup'}>Create an account</Link></>}
+          : <>Need an account? <Link href={returnTo ? `/login?mode=signup&return_to=${encodeURIComponent(returnTo)}` : '/?mode=signup'}>Create an account</Link></>}
       </p>
       <div className="auth-foot">
-        <a href="https://adport.dev">adport<span className="wordmark-dot">.</span></a>
-        <a href="https://adport.dev/privacy">privacy</a>
-        <a href="https://adport.dev/terms">terms</a>
-        <a href="https://github.com/ynnickw/adport">source</a>
+        <span>MarCom OS · Internal Meta &amp; TikTok Ads Intelligence</span>
       </div>
     </AuthFrame>
   );

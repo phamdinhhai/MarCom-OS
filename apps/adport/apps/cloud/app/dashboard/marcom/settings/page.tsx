@@ -1,16 +1,19 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { headers } from 'next/headers';
-import { sessionPrincipal } from '@/lib/cloud/auth';
+import { requireDashboardTenant } from '@/lib/cloud/dashboard';
 import { listStoredMcpConnections } from '@/lib/cloud/mcp-connection-store';
 import { resolveV5EngineConfig } from '@/lib/marcom-v5';
 
+export const metadata: Metadata = { title: 'Settings' };
 export const dynamic = 'force-dynamic';
 
 export default async function MarcomSettingsPage() {
-  const principal = await sessionPrincipal();
+  const tenant = await requireDashboardTenant();
   const h = await headers();
-  const config = resolveV5EngineConfig(principal.organizationId, h.get('host'));
-  const connections = (await listStoredMcpConnections(principal.organizationId).catch(() => [])).filter(
+  const hostHeader = h.get('x-forwarded-host') ?? h.get('host');
+  const config = resolveV5EngineConfig(tenant.organizationId, hostHeader);
+  const connections = (await listStoredMcpConnections(tenant.organizationId).catch(() => [])).filter(
     (c) => c.platform === 'meta_ads' || c.platform === 'tiktok_ads',
   );
 

@@ -1,9 +1,11 @@
+import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import { sessionPrincipal } from '@/lib/cloud/auth';
+import { requireDashboardTenant } from '@/lib/cloud/dashboard';
 import { resolveDatePreset, type AdsEntityLevel, type AdsPlatform } from '@/lib/cloud/ads-metric-catalog';
 import { listV5SavedReports, queryV5Ads, resolveV5EngineConfig } from '@/lib/marcom-v5';
 import { AdsExplorerClient } from './ads-explorer-client';
 
+export const metadata: Metadata = { title: 'Ads Explorer' };
 export const dynamic = 'force-dynamic';
 
 export default async function AdsExplorerPage({
@@ -11,10 +13,11 @@ export default async function AdsExplorerPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const principal = await sessionPrincipal();
+  const tenant = await requireDashboardTenant();
   const params = await searchParams;
   const h = await headers();
-  const config = resolveV5EngineConfig(principal.organizationId, h.get('host'));
+  const hostHeader = h.get('x-forwarded-host') ?? h.get('host');
+  const config = resolveV5EngineConfig(tenant.organizationId, hostHeader);
 
   const defaultRange = resolveDatePreset('30d');
   const rawLevel = typeof params.level === 'string' ? params.level : 'campaign';

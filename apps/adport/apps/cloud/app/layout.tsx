@@ -16,8 +16,8 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: { default: 'Adport', template: '%s · Adport' },
-  description: 'Securely connect, report on, and manage advertising accounts from any AI agent.',
+  title: { default: 'MarCom OS', template: '%s · MarCom OS' },
+  description: 'Internal Meta & TikTok Ads Intelligence, reporting, and data synchronization.',
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

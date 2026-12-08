@@ -1,15 +1,18 @@
+import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import { sessionPrincipal } from '@/lib/cloud/auth';
+import { requireDashboardTenant } from '@/lib/cloud/dashboard';
 import { resolveDatePreset } from '@/lib/cloud/ads-metric-catalog';
 import { queryV5Ads, resolveV5EngineConfig } from '@/lib/marcom-v5';
 import { CreativesClient } from './creatives-client';
 
+export const metadata: Metadata = { title: 'Creatives' };
 export const dynamic = 'force-dynamic';
 
 export default async function CreativesPage() {
-  const principal = await sessionPrincipal();
+  const tenant = await requireDashboardTenant();
   const h = await headers();
-  const config = resolveV5EngineConfig(principal.organizationId, h.get('host'));
+  const hostHeader = h.get('x-forwarded-host') ?? h.get('host');
+  const config = resolveV5EngineConfig(tenant.organizationId, hostHeader);
   const range = resolveDatePreset('30d');
 
   const initialData = config

@@ -11,7 +11,7 @@ import { headers } from 'next/headers';
 import { REQUEST_PATH_HEADER, safeDashboardReturnPath } from '@/lib/return-path';
 import { UpgradeProvider } from '@/components/upgrade-context';
 import { upgradeBillingOptions } from '@/lib/cloud/billing-options';
-import { marcomAnalyticsUrl } from '@/lib/marcom-analytics';
+import { isSingleUserMode, marcomAnalyticsUrl } from '@/lib/marcom-analytics';
 import { listStoredMcpConnections } from '@/lib/cloud/mcp-connection-store';
 
 export const dynamic = 'force-dynamic';
@@ -31,9 +31,9 @@ export default async function DashboardLayout({ children }: { children: React.Re
     getOrganizationUsage(tenant.organizationId),
     listStoredMcpConnections(tenant.organizationId).catch(() => []),
   ]);
-  const analyticsUrl = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host'));
-  const singleUserMode = process.env.MARCOM_INTERNAL_SINGLE_USER === '1'
-    || (Boolean(analyticsUrl) && process.env.MARCOM_INTERNAL_SINGLE_USER !== '0');
+  const hostHeader = requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host');
+  const analyticsUrl = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, hostHeader);
+  const singleUserMode = isSingleUserMode(process.env.MARCOM_ANALYTICS_ORIGIN, hostHeader);
   const latestSyncIso = mcpConns
     .filter(c => c.platform === 'meta_ads' || c.platform === 'tiktok_ads')
     .map(c => c.syncState?.lastSyncAt)
@@ -49,7 +49,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       planUsage: singleUserMode ? undefined : <SidebarPlanUsage plan={entitlement.plan} usage={usage} /> }} pendingApprovals={pendingApprovals}
       analyticsUrl={analyticsUrl} singleUserMode={singleUserMode}>
       {children}
-      <ProductAnalytics key={`${tenant.userId}:${tenant.organizationId}`} />
+      {singleUserMode ? null : <ProductAnalytics key={`${tenant.userId}:${tenant.organizationId}`} />}
     </Shell>
     </UpgradeProvider>
   );

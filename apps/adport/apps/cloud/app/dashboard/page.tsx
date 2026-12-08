@@ -1,3 +1,4 @@
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { usesAdAccountSlot, providerConnectionsPath } from '@/lib/cloud/providers';
 import { DashboardLink as Link } from '@/components/dashboard-navigation';
@@ -13,14 +14,17 @@ import { getOnboardingState } from '@/lib/cloud/onboarding';
 import { SetupChecklist } from '@/components/setup-checklist';
 import { getAssistantConnectionStatus } from '@/lib/cloud/assistant-connection';
 import { overviewRangeFromParams, type OverviewRange } from '@/lib/overview-range';
+import { isSingleUserMode } from '@/lib/marcom-analytics';
 
 export const metadata = { title: 'Overview' };
 
 export default async function OverviewPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> } = {}) {
-  if (process.env.MARCOM_INTERNAL_SINGLE_USER === '1') {
+  const tenant = await requireDashboardTenant();
+  const requestHeaders = await headers();
+  const hostHeader = requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host');
+  if (isSingleUserMode(process.env.MARCOM_ANALYTICS_ORIGIN, hostHeader)) {
     redirect('/dashboard/marcom');
   }
-  const tenant = await requireDashboardTenant();
   const query = await searchParams ?? {};
   let initialRange: OverviewRange = 'last_7_days';
   try { initialRange = overviewRangeFromParams(new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))); } catch { /* Invalid shared links use the default reporting period. */ }
@@ -76,7 +80,7 @@ export default async function OverviewPage({ searchParams }: { searchParams?: Pr
           ) : null}
           <PendingAccountSelections connections={connections} canManage={canManage} />
           {!usableAccounts.length && !selectionPending ? <section className="setup-next-step">
-            <div><strong>{accounts.length ? 'Enable account access to get started' : 'Choose your ad accounts'}</strong><p>{canManage ? accounts.length ? 'Your platforms are connected. Choose which accounts Adport can use.' : 'The connection is ready. Add the accounts you want to use in this project.' : 'Ask a project owner or admin to make accounts available.'}</p></div>
+            <div><strong>{accounts.length ? 'Enable account access to get started' : 'Choose your ad accounts'}</strong><p>{canManage ? accounts.length ? 'Your platforms are connected. Choose which accounts MarCom OS can use.' : 'The connection is ready. Add the accounts you want to use in this workspace.' : 'Ask a workspace owner or admin to make accounts available.'}</p></div>
             <Link className="button secondary small" href={accounts.length ? '/dashboard/accounts' : '/dashboard/connections'}>{accounts.length ? 'Open accounts' : 'Choose accounts'}</Link>
           </section> : null}
           {usableAccounts.length ? <LiveData key={tenant.organizationId} organizationId={tenant.organizationId} connected initialRange={initialRange} /> : null}

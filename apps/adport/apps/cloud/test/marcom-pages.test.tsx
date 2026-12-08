@@ -80,6 +80,7 @@ describe('MarCom dashboard route states and loading fallbacks', () => {
   });
 
   it('renders explicit empty states when reporting succeeds with empty collections', async () => {
+    process.env.MARCOM_INTERNAL_SINGLE_USER = '0';
     process.env.MARCOM_ANALYTICS_ORIGIN = 'http://127.0.0.1:4173';
     process.env.MARCOM_REPORTING_TOKEN = 'server-token';
     process.env.MARCOM_REPORTING_TENANT_MAP = JSON.stringify({ 'org-1': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
