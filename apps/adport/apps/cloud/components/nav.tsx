@@ -1,6 +1,6 @@
 'use client';
 
-import { PiArrowsClockwise, PiBriefcase, PiChartBar, PiCheckCircle, PiClockCounterClockwise, PiCreditCard, PiFileText, PiGear, PiImages, PiLifebuoy, PiLightbulb, PiLinkSimple, PiRobot, PiShieldCheck, PiSquaresFour, PiTable, PiUsers } from 'react-icons/pi';
+import { PiArrowsClockwise, PiBriefcase, PiCheckCircle, PiClockCounterClockwise, PiCreditCard, PiFileText, PiGear, PiImages, PiLifebuoy, PiLightbulb, PiLinkSimple, PiRobot, PiShieldCheck, PiSquaresFour, PiTable, PiUsers } from 'react-icons/pi';
 import { Button } from '@/components/controls';
 
 import { DashboardLink, useDashboardPath } from '@/components/dashboard-navigation';
@@ -26,7 +26,6 @@ const icon = {
   library: <PiImages aria-hidden="true" />,
   settings: <PiGear aria-hidden="true" />,
   support: <PiLifebuoy aria-hidden="true" />,
-  chart: <PiChartBar aria-hidden="true" />,
 };
 
 const PRIMARY_ITEMS: NavItem[] = [
@@ -39,9 +38,9 @@ const PRIMARY_ITEMS: NavItem[] = [
 
 const SINGLE_USER_PRIMARY_ITEMS: NavItem[] = [
   { label: 'Overview', href: '/dashboard/marcom', icon: icon.overview, exact: true },
-  { label: 'Ads Explorer', href: '/dashboard/marcom/explorer', icon: icon.explorer, paths: ['/dashboard/marcom/explorer', '/dashboard/marcom/campaigns'] },
+  { label: 'Ads Explorer', href: '/dashboard/marcom/explorer', icon: icon.explorer, paths: ['/dashboard/marcom/explorer'] },
   { label: 'Reports', href: '/dashboard/marcom/reports', icon: icon.reports, paths: ['/dashboard/marcom/reports'] },
-  { label: 'Creatives', href: '/dashboard/marcom/creatives', icon: icon.library, paths: ['/dashboard/marcom/creatives'] },
+  { label: 'Creative Analytics', href: '/dashboard/marcom/creatives', icon: icon.library, paths: ['/dashboard/marcom/creatives'] },
   { label: 'Connections', href: '/dashboard/connections', icon: icon.connections, paths: ['/dashboard/connections'] },
   { label: 'Data Sync', href: '/dashboard/marcom/sync', icon: icon.sync, paths: ['/dashboard/marcom/sync'] },
   { label: 'Settings', href: '/dashboard/marcom/settings', icon: icon.settings, paths: ['/dashboard/marcom/settings', '/dashboard/preferences'] },
@@ -55,12 +54,6 @@ const SETTINGS_ITEMS: NavItem[] = [
   { label: 'Plan & usage', href: '/dashboard/billing', icon: icon.billing },
   { label: 'Developer', href: '/dashboard/developer', icon: icon.agents },
   { label: 'Account', href: '/dashboard/preferences', icon: icon.team },
-];
-
-const SINGLE_USER_SETTINGS_ITEMS: NavItem[] = [
-  { label: 'Account', href: '/dashboard/preferences', icon: icon.team },
-  { label: 'Policies', href: '/dashboard/policies', icon: icon.policies },
-  { label: 'Developer', href: '/dashboard/developer', icon: icon.agents },
 ];
 
 const isActive = (item: NavItem, pathname: string) => item.exact ? pathname === item.href : (item.paths ?? [item.href]).some(path => pathname === path || pathname.startsWith(`${path}/`));
@@ -114,7 +107,7 @@ export function ContextNav({ canManage = false, singleUserMode = false }: { canM
     return () => observer.disconnect();
   }, [pathname]);
   if (singleUserMode) return null;
-  const settingsSet = singleUserMode ? SINGLE_USER_SETTINGS_ITEMS : SETTINGS_ITEMS;
+  const settingsSet = SETTINGS_ITEMS;
   const tabs = settingsSet.some(item => isActive(item, pathname))
     ? settingsSet.filter(item => canManage || item.href !== '/dashboard/developer')
     : ['/dashboard/accounts', '/dashboard/connections', '/dashboard/analytics'].includes(pathname)
@@ -122,7 +115,7 @@ export function ContextNav({ canManage = false, singleUserMode = false }: { canM
       : ['/dashboard/approvals', '/dashboard/audit'].includes(pathname)
         ? [{ label: 'Pending changes', href: '/dashboard/approvals' }, { label: 'History', href: '/dashboard/audit' }]
         : ['/dashboard/reports', '/dashboard/findings'].includes(pathname)
-          ? [{ label: 'Overview', href: singleUserMode ? '/dashboard/marcom' : '/dashboard' }, { label: 'Campaign Explorer', href: '/dashboard/marcom/campaigns' }, { label: 'Adport report', href: '/dashboard/reports' }, { label: 'Findings', href: '/dashboard/findings' }] : [];
+          ? [{ label: 'Overview', href: '/dashboard' }, { label: 'Campaign Explorer', href: '/dashboard/marcom/campaigns' }, { label: 'Report', href: '/dashboard/reports' }, { label: 'Findings', href: '/dashboard/findings' }] : [];
   if (!tabs.length) return null;
   return <header className="workspace-bar">
     <nav ref={navigation} className="section-tabs" aria-label="Section navigation">{tabs.map(item => <DashboardLink href={item.href} key={item.href} aria-current={pathname === item.href ? 'page' : undefined}>{item.label}</DashboardLink>)}</nav>
@@ -130,11 +123,14 @@ export function ContextNav({ canManage = false, singleUserMode = false }: { canM
 }
 
 // On narrow screens the navigation collapses behind a menu button so each page starts with its content.
-export function SidebarFrame({ brand, workspace, children }: { brand: React.ReactNode; workspace: React.ReactNode; children: React.ReactNode }) {
+export function SidebarFrame({ brand, workspace, children, singleUserMode = false }: { brand: React.ReactNode; workspace: React.ReactNode; children: React.ReactNode; singleUserMode?: boolean }) {
   const sidebar = useRef<HTMLElement>(null);
   const pathname = useDashboardPath(usePathname());
   const [open, setOpen] = useState(false);
-  const current = [...PRIMARY_ITEMS, ...SETTINGS_ITEMS].find((item) => isActive(item, pathname))?.label ?? 'Menu';
+  const navigationItems = singleUserMode
+    ? SINGLE_USER_PRIMARY_ITEMS
+    : [...PRIMARY_ITEMS, ...SETTINGS_ITEMS];
+  const current = navigationItems.find((item) => isActive(item, pathname))?.label ?? 'Menu';
 
   useEffect(() => { setOpen(false); }, [pathname]);
   useEffect(() => {

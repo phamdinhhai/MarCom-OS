@@ -26,8 +26,9 @@ export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, singleUserMo
     <DashboardNavigation><div className="app-shell">
       <a className="skip-link" href="#content">Skip to content</a>
       <SidebarFrame
+        singleUserMode={singleUserMode}
         brand={
-          <DashboardLink className="brand-lockup" href={singleUserMode ? '/dashboard/marcom' : '/dashboard'} aria-label="MarCom OS overview">
+          <DashboardLink className="brand-lockup" href={singleUserMode ? '/dashboard/marcom' : '/dashboard'} aria-label={singleUserMode ? 'MarCom OS overview' : 'Adport overview'}>
             {singleUserMode ? <MarcomBrandLockup /> : <BrandLockup />}
           </DashboardLink>
         }
