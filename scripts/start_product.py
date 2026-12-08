@@ -140,9 +140,12 @@ def start_background_scheduler(
                     synced = body.get("syncedCount", 0)
                     skipped = body.get("skippedCount", 0)
                     failed = body.get("failedCount", 0)
-                    if synced > 0 or failed > 0 or cycle == 1:
+                    sheets_synced = (body.get("sheets") or {}).get("synced", 0)
+                    rules_eval = (body.get("rules") or {}).get("rulesEvaluated", 0)
+                    recs_created = (body.get("rules") or {}).get("recommendationsCreated", 0)
+                    if synced > 0 or failed > 0 or sheets_synced > 0 or recs_created > 0 or cycle == 1:
                         print(
-                            f"[MarCom-OS Scheduler] cycle #{cycle}: synced={synced} skipped={skipped} failed={failed}",
+                            f"[MarCom-OS Scheduler] cycle #{cycle}: ads_synced={synced} skipped={skipped} failed={failed} sheets_synced={sheets_synced} rules_eval={rules_eval} recs_created={recs_created}",
                             flush=True,
                         )
             except Exception as exc:

@@ -11,6 +11,8 @@ export interface StoredSheetSourceConfig {
   spreadsheetUrl: string;
   spreadsheetId: string;
   syncIntervalMinutes: number;
+  minDateCutoff?: string | null;
+  organizationId?: string | null;
   enabled: boolean;
   lastSyncedAt?: string | null;
   lastStatus?: 'idle' | 'ok' | 'error';
@@ -161,6 +163,8 @@ export function upsertSheetSourceConfig(input: {
   name?: string;
   spreadsheetUrl: string;
   syncIntervalMinutes?: number;
+  minDateCutoff?: string | null;
+  organizationId?: string | null;
   enabled?: boolean;
 }): GoogleSheetsConfigSummary {
   const spreadsheetId = extractSpreadsheetId(input.spreadsheetUrl);
@@ -175,6 +179,8 @@ export function upsertSheetSourceConfig(input: {
     spreadsheetUrl: input.spreadsheetUrl.trim(),
     spreadsheetId,
     syncIntervalMinutes: Math.max(1, Math.min(60, input.syncIntervalMinutes ?? existing?.syncIntervalMinutes ?? 5)),
+    minDateCutoff: input.minDateCutoff !== undefined ? input.minDateCutoff : (existing?.minDateCutoff ?? null),
+    organizationId: input.organizationId ?? existing?.organizationId ?? null,
     enabled: input.enabled ?? true,
     lastSyncedAt: existing?.lastSyncedAt ?? null,
     lastStatus: existing?.lastStatus ?? 'idle',

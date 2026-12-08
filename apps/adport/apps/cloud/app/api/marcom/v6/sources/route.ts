@@ -67,6 +67,8 @@ export async function POST(request: Request) {
         name: body.name,
         spreadsheetUrl: String(body.spreadsheetUrl ?? ''),
         syncIntervalMinutes: body.syncIntervalMinutes,
+        minDateCutoff: body.minDateCutoff !== undefined ? body.minDateCutoff : null,
+        organizationId: principal.organizationId,
       });
       return noStoreJson({ ok: true, vault }, 200);
     }
@@ -82,7 +84,7 @@ export async function POST(request: Request) {
         mode: 'local_xlsx',
         templateCode: body.templateCode,
         name: body.templateCode === 'EDURA_MARKETING_V1' ? 'EDURA Marketing (Local XLSX)' : 'EDURA Sale (Local XLSX)',
-        minDateCutoff: body.minDateCutoff !== undefined ? body.minDateCutoff : '2026-09-01',
+        minDateCutoff: body.minDateCutoff !== undefined ? body.minDateCutoff : null,
       });
       return noStoreJson({ ok: true, result: res }, 200);
     }
@@ -95,6 +97,8 @@ export async function POST(request: Request) {
             name: body.name,
             spreadsheetUrl: body.spreadsheetUrl,
             syncIntervalMinutes: body.syncIntervalMinutes,
+            minDateCutoff: body.minDateCutoff !== undefined ? body.minDateCutoff : null,
+            organizationId: principal.organizationId,
           });
         }
         const live = await fetchLiveGoogleSheetTemplate(body.templateCode, body.spreadsheetUrl);
@@ -107,7 +111,7 @@ export async function POST(request: Request) {
           authMode: 'service_account',
           syncIntervalMinutes: body.syncIntervalMinutes ?? 5,
           sheetsData: live.sheetsData,
-          minDateCutoff: body.minDateCutoff !== undefined ? body.minDateCutoff : '2026-09-01',
+          minDateCutoff: body.minDateCutoff !== undefined ? body.minDateCutoff : null,
         });
         updateSheetSourceSyncStatus(
           body.templateCode,

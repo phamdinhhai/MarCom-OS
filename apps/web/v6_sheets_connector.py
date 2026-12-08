@@ -962,12 +962,39 @@ def sync_v6_business_source(
         "metadata": {"min_date_cutoff": min_date_cutoff, "sheets_ingested": sorted(sheets_data.keys())},
     }
 
-    contacts = normalized["contacts"]
-    level_events = normalized["level_events"]
-    payments = normalized["payments"]
-    messages = normalized["messages"]
-    tracking_map = normalized["tracking_map"]
-    quality_checks = normalized["quality_checks"]
+    # Strict batch deduplication matching every PostgreSQL ON CONFLICT key (prevents SQLSTATE 21000)
+    contacts = list({str(c.get("contact_key") or "").strip(): c for c in normalized["contacts"] if str(c.get("contact_key") or "").strip()}.values())
+    level_events = list({
+        (str(e.get("contact_key") or "").strip(), str(e.get("level_code") or ""), str(e.get("event_kind") or "")): e
+        for e in normalized["level_events"]
+        if str(e.get("contact_key") or "").strip()
+    }.values())
+    payments = list({str(p.get("tx_key") or "").strip(): p for p in normalized["payments"] if str(p.get("tx_key") or "").strip()}.values())
+    msg_dedup: dict[tuple[str, str, str, str, str], dict] = {}
+    for m in normalized["messages"]:
+        mk = (
+            str(m.get("event_date") or ""),
+            (str(m.get("marketer_code") or "").strip() or "unknown"),
+            (str(m.get("channel") or "").strip() or "unknown"),
+            (str(m.get("tracking_key") or "").strip() or "unknown")[:512],
+            (str(m.get("market_code") or "").strip() or "unknown"),
+        )
+        if not mk[0]:
+            continue
+        if mk in msg_dedup:
+            msg_dedup[mk]["message_count"] = int(msg_dedup[mk].get("message_count") or 0) + int(m.get("message_count") or 0)
+        else:
+            msg_dedup[mk] = {
+                "event_date": mk[0],
+                "marketer_code": mk[1],
+                "channel": mk[2],
+                "tracking_key": mk[3],
+                "market_code": mk[4],
+                "message_count": int(m.get("message_count") or 0),
+            }
+    messages = list(msg_dedup.values())
+    tracking_map = list({str(t.get("tracking_key") or "").strip()[:512]: t for t in normalized["tracking_map"] if str(t.get("tracking_key") or "").strip()}.values())
+    quality_checks = list({str(q.get("check_key") or "").strip(): q for q in normalized["quality_checks"] if str(q.get("check_key") or "").strip()}.values())
 
     totals = {"contacts_changed": 0, "events_changed": 0, "payments_changed": 0, "messages_changed": 0, "tracking_changed": 0, "checks_changed": 0}
     chunk_size = 1200

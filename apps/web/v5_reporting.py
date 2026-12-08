@@ -187,11 +187,11 @@ def _parse_iso_date(raw: str | None, fallback: str | None = None) -> str:
 
 
 def fetch_paginated(token: str, view: str, select: str, order: str | None = None, **filters) -> list[dict]:
-    """Fetches all rows from a PostgREST view using offset pagination (no silent 1000-row cap)."""
+    """Fetches all rows from a PostgREST view using large-page offset pagination (adapts to 1000-row capped or uncapped PostgREST)."""
     rows: list[dict] = []
-    page_size = 1000
+    page_size = 10000
     offset = 0
-    max_pages = 50  # 50,000 rows hard ceiling for safety
+    max_pages = 50  # up to 500,000 rows uncapped / 50,000 rows if server-capped at 1000
 
     for _ in range(max_pages):
         query_items = [("select", select)]
@@ -208,12 +208,13 @@ def fetch_paginated(token: str, view: str, select: str, order: str | None = None
         query_items.append(("limit", str(page_size)))
         query_items.append(("offset", str(offset)))
         chunk = supabase_request(view + "?" + urlencode(query_items), token)
-        if not isinstance(chunk, list):
+        if not isinstance(chunk, list) or not chunk:
             break
         rows.extend(chunk)
-        if len(chunk) < page_size:
+        # If server returned fewer than page_size AND not an exact 1000-row PostgREST cap, we reached the end
+        if len(chunk) < page_size and len(chunk) != 1000:
             break
-        offset += page_size
+        offset += len(chunk)
     return rows
 
 

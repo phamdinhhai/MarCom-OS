@@ -31,13 +31,23 @@ export function OptimizationClient({
 
   // Rule Builder + Backtest state
   const [ruleName, setRuleName] = useState('High Cost / No Conversion Guard');
-  const [ruleMetric, setRuleMetric] = useState<'cpa' | 'cpc' | 'ctr' | 'spend'>('cpa');
+  const [ruleMetric, setRuleMetric] = useState<string>('cpa');
   const [ruleOp, setRuleOp] = useState<'gt' | 'lt'>('gt');
   const [ruleThreshold, setRuleThreshold] = useState(150000);
+  const [ruleKpiMult, setRuleKpiMult] = useState<string>('');
   const [ruleMinSpend, setRuleMinSpend] = useState(300000);
   const [ruleObsDays, setRuleObsDays] = useState(3);
   const [ruleAction, setRuleAction] = useState<'alert' | 'recommend_pause' | 'recommend_scale'>('recommend_pause');
   const [backtestRes, setBacktestRes] = useState<Record<string, unknown> | null>(null);
+  const [evalRes, setEvalRes] = useState<Record<string, unknown> | null>(null);
+
+  // Semi-Auto Action Preview state
+  const [actProvider, setActProvider] = useState<'meta' | 'tiktok'>('meta');
+  const [actLevel, setActLevel] = useState<'campaign' | 'adset' | 'ad'>('campaign');
+  const [actEntityId, setActEntityId] = useState('');
+  const [actType, setActType] = useState<'pause' | 'resume' | 'adjust_budget'>('pause');
+  const [actBudgetDelta, setActBudgetDelta] = useState<number>(10);
+  const [actPreviewRes, setActPreviewRes] = useState<Record<string, unknown> | null>(null);
 
   // AI Agent state
   const [question, setQuestion] = useState(AGENT_PROMPTS[0]!);
@@ -116,7 +126,14 @@ export function OptimizationClient({
           item: {
             name: ruleName.trim() || 'Untitled Rule',
             entity_level: 'campaign',
-            conditions: [{ metric: ruleMetric, operator: ruleOp, threshold: ruleThreshold }],
+            conditions: [
+              {
+                metric: ruleMetric,
+                operator: ruleOp,
+                threshold: ruleThreshold,
+                ...(ruleKpiMult.trim() ? { kpi_multiplier: Number(ruleKpiMult) } : {}),
+              },
+            ],
             observation_days: ruleObsDays,
             min_evidence: { min_spend: ruleMinSpend },
             action_type: ruleAction,
@@ -130,6 +147,88 @@ export function OptimizationClient({
       await reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save rule failed.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const runScheduledRulesNow = async () => {
+    setBusy('eval_rules');
+    setNotice(null);
+    setError(null);
+    try {
+      const res = await fetch('/api/marcom/v6/optimization', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'evaluate_rules' }),
+      });
+      const body = (await res.json()) as Record<string, unknown> & { error?: string };
+      if (!res.ok) throw new Error(body.error ?? 'Rule evaluation failed.');
+      setEvalRes(body);
+      setNotice(
+        `Evaluated ${Number(body.rulesEvaluated ?? 0)} rule(s): created ${Number(body.recommendationsCreated ?? 0)} recommendation(s), skipped ${Number(body.skippedCooldown ?? 0)} (cooldown).`,
+      );
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Rule evaluation failed.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const updateRecommendationStatus = async (rec: Record<string, unknown>, nextStatus: 'confirmed' | 'dismissed') => {
+    setBusy(`rec:${String(rec.id)}`);
+    setError(null);
+    try {
+      const res = await fetch('/api/marcom/v6/optimization', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'manage',
+          kind: 'recommendation',
+          action: 'upsert',
+          item: { ...rec, status: nextStatus },
+        }),
+      });
+      if (!res.ok) throw new Error('Failed to update recommendation.');
+      setNotice(`Recommendation marked as ${nextStatus}.`);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Update failed.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const runActionPreview = async (ownerConfirmed: boolean) => {
+    if (!actEntityId.trim()) {
+      setError('Enter a Campaign, Ad Set, or Ad ID to preview.');
+      return;
+    }
+    setBusy(ownerConfirmed ? 'act_confirm' : 'act_preview');
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/marcom/v6/optimization', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'action_preview',
+          provider: actProvider,
+          entityLevel: actLevel,
+          entityId: actEntityId.trim(),
+          actionType: actType,
+          budgetDeltaPct: actType === 'adjust_budget' ? actBudgetDelta : null,
+          ownerConfirmed,
+        }),
+      });
+      const body = (await res.json()) as Record<string, unknown> & { error?: string };
+      if (!res.ok) throw new Error(body.error ?? 'Action preview failed.');
+      setActPreviewRes(body);
+      setNotice(String(body.note ?? 'Action preview recorded in audit ledger.'));
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Action preview failed.');
     } finally {
       setBusy(null);
     }
@@ -206,6 +305,7 @@ export function OptimizationClient({
   };
 
   const alerts = (data?.alerts ?? []) as Array<Record<string, unknown>>;
+  const recommendations = (data?.recommendations ?? []) as Array<Record<string, unknown>>;
   const rules = (data?.rules ?? []) as Array<Record<string, unknown>>;
   const actions = (data?.actions ?? []) as Array<Record<string, unknown>>;
 
@@ -260,7 +360,68 @@ export function OptimizationClient({
 
       {/* TAB 1: ALERT CENTER */}
       {tab === 'alerts' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ fontSize: '0.84rem', color: '#475569' }}>
+              Live anomalies ({alerts.length}) + Persisted rule/AI recommendations ({recommendations.length})
+            </div>
+            <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void runScheduledRulesNow()}>
+              {busy === 'eval_rules' ? 'Evaluating Rules...' : 'Run Scheduled Rules Now'}
+            </button>
+          </div>
+          {evalRes && (
+            <div style={{ padding: '8px 12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: '0.78rem', color: '#334155' }}>
+              Last evaluation: <strong>{Number(evalRes.rulesEvaluated ?? 0)}</strong> rule(s) evaluated ·{' '}
+              <strong>{Number(evalRes.recommendationsCreated ?? 0)}</strong> new recommendation(s) ·{' '}
+              <strong>{Number(evalRes.skippedCooldown ?? 0)}</strong> skipped (cooldown) · Sheets stale:{' '}
+              <strong>{evalRes.sheetsStale ? 'YES' : 'NO'}</strong>
+            </div>
+          )}
+
+          {recommendations.length > 0 && (
+            <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <h2 style={{ margin: 0, fontSize: '0.96rem' }}>Persisted Recommendations Queue ({recommendations.length})</h2>
+              {recommendations.slice(0, 15).map((rec) => (
+                <div
+                  key={String(rec.id)}
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    border: '1px solid #e2e8f0',
+                    background: '#f8fafc',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 3 }}>
+                      <StatusBadge status={rec.status === 'confirmed' ? 'ACTIVE' : rec.status === 'dismissed' ? 'PAUSED' : 'ERROR'} />
+                      <code style={{ fontSize: '0.72rem' }}>{String(rec.source)}</code>
+                      <span style={{ fontSize: '0.72rem', color: '#64748b' }}>{String(rec.status)}</span>
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{String(rec.title)}</div>
+                    <div style={{ fontSize: '0.78rem', color: '#475569' }}>{String(rec.summary ?? '')}</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {rec.status === 'open' && (
+                      <>
+                        <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void updateRecommendationStatus(rec, 'confirmed')}>
+                          Confirm
+                        </button>
+                        <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null} onClick={() => void updateRecommendationStatus(rec, 'dismissed')}>
+                          Dismiss
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </section>
+          )}
+
           {alerts.length === 0 ? (
             <div style={{ padding: 28, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, textAlign: 'center', color: '#64748b' }}>
               No critical anomalies detected for the selected window.
@@ -310,10 +471,14 @@ export function OptimizationClient({
               </label>
               <label style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
                 Metric
-                <select value={ruleMetric} onChange={(e) => setRuleMetric(e.target.value as 'cpa' | 'cpc' | 'ctr' | 'spend')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }}>
+                <select value={ruleMetric} onChange={(e) => setRuleMetric(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }}>
                   <option value="cpa">CPA / Cost per Conv (VND)</option>
+                  <option value="cost_per_c3">Cost / C3 (VND · Business)</option>
+                  <option value="l2_per_c3">L2/C3 Quality (ratio · Business)</option>
+                  <option value="pl_pct">PL % (Spend/Tuition · Business)</option>
+                  <option value="business_roas">Business ROAS (x · Business)</option>
                   <option value="cpc">CPC (VND)</option>
-                  <option value="ctr">CTR (%)</option>
+                  <option value="ctr">CTR (ratio)</option>
                   <option value="spend">Window Spend (VND)</option>
                 </select>
               </label>
@@ -327,6 +492,10 @@ export function OptimizationClient({
               <label style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
                 Threshold
                 <input type="number" value={ruleThreshold} onChange={(e) => setRuleThreshold(Number(e.target.value))} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }} />
+              </label>
+              <label style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                KPI Multiplier (optional, e.g. 1.5)
+                <input type="text" placeholder="e.g. 1.5x KPI" value={ruleKpiMult} onChange={(e) => setRuleKpiMult(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }} />
               </label>
               <label style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
                 Min Spend (VND)
@@ -434,14 +603,46 @@ export function OptimizationClient({
             </button>
           </div>
           {agentRes && (
-            <div style={{ padding: 14, background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ fontSize: '0.74rem', color: '#475569' }}>
-                Tools invoked: {((agentRes.toolsUsed as string[]) ?? []).map((t) => <code key={t} style={{ marginRight: 6 }}>{t}</code>)}
+            <div style={{ padding: 14, background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.76rem' }}>
+                  <StatusBadge status={agentRes.llmMode === 'live_llm_tool_calling' ? 'ACTIVE' : 'PAUSED'} />
+                  <strong>
+                    {agentRes.llmMode === 'live_llm_tool_calling'
+                      ? `Live LLM Tool Calling (${String(agentRes.provider ?? '')} · ${String(agentRes.model ?? '')})`
+                      : `Deterministic Fallback (${String(agentRes.model ?? 'bi-tools')})`}
+                  </strong>
+                  {agentRes.tokensUsed != null && (
+                    <span style={{ color: '#64748b' }}>
+                      Tokens: {Number((agentRes.tokensUsed as Record<string, number>).totalTokens ?? 0).toLocaleString()}
+                    </span>
+                  )}
+                  <span style={{ color: '#047857', fontWeight: 600 }}>PII Redacted</span>
+                </div>
               </div>
+              {typeof agentRes.fallbackReason === 'string' && agentRes.fallbackReason && (
+                <div style={{ fontSize: '0.74rem', color: '#92400e', background: '#fffbeb', border: '1px solid #fde68a', padding: '6px 10px', borderRadius: 6 }}>
+                  {agentRes.fallbackReason}
+                </div>
+              )}
+              {Array.isArray(agentRes.toolCalls) && agentRes.toolCalls.length > 0 && (
+                <div style={{ fontSize: '0.74rem', color: '#334155', background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 10px' }}>
+                  <div style={{ fontWeight: 700, marginBottom: 4 }}>Structured Read-Only Tools Invoked ({agentRes.toolCalls.length}):</div>
+                  {(agentRes.toolCalls as Array<{ toolName: string; durationMs: number; ok: boolean; summary: string }>).map((tc, idx) => (
+                    <div key={`${tc.toolName}-${idx}`} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '2px 0' }}>
+                      <span>
+                        <code>{tc.toolName}</code> — {tc.summary}
+                      </span>
+                      <span style={{ color: tc.ok ? '#047857' : '#b91c1c', whiteSpace: 'nowrap' }}>
+                        {tc.ok ? 'OK' : 'ERR'} ({tc.durationMs}ms)
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
               <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: '0.86rem', lineHeight: 1.55, color: '#0f172a' }}>
-                {String(agentRes.answerMarkdown ?? '')}
+                {String(agentRes.answer ?? agentRes.answerMarkdown ?? '')}
               </pre>
-              <div style={{ fontSize: '0.72rem', color: '#64748b' }}>{String(agentRes.safetyNote ?? '')}</div>
             </div>
           )}
         </section>
@@ -493,8 +694,49 @@ export function OptimizationClient({
             </table>
           </section>
 
+          <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <h2 style={{ margin: 0, fontSize: '1rem' }}>Semi-Automatic Optimization Action Preview &amp; Guardrail Gate</h2>
+            <p style={{ margin: 0, fontSize: '0.78rem', color: '#64748b' }}>
+              Enforces entity-level guardrails (budgets ONLY at campaign/adset, ±20% cap) and keeps live Meta/TikTok writes safely blocked at the read-only boundary until Owner enables write scope.
+            </p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <select value={actProvider} onChange={(e) => setActProvider(e.target.value as 'meta' | 'tiktok')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
+                <option value="meta">Meta Ads</option>
+                <option value="tiktok">TikTok Ads</option>
+              </select>
+              <select value={actLevel} onChange={(e) => setActLevel(e.target.value as 'campaign' | 'adset' | 'ad')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
+                <option value="campaign">Campaign</option>
+                <option value="adset">Ad Set / Ad Group</option>
+                <option value="ad">Ad (No Budget Allowed)</option>
+              </select>
+              <input value={actEntityId} onChange={(e) => setActEntityId(e.target.value)} placeholder="Entity ID (e.g. campaign_id)" style={{ minWidth: 210, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
+              <select value={actType} onChange={(e) => setActType(e.target.value as 'pause' | 'resume' | 'adjust_budget')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
+                <option value="pause">Pause Entity</option>
+                <option value="resume">Resume Entity</option>
+                <option value="adjust_budget">Adjust Budget (±20%)</option>
+              </select>
+              {actType === 'adjust_budget' && (
+                <input type="number" value={actBudgetDelta} onChange={(e) => setActBudgetDelta(Number(e.target.value))} style={{ width: 90, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
+              )}
+              <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null} onClick={() => void runActionPreview(false)}>
+                Preview Action
+              </button>
+              <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void runActionPreview(true)}>
+                Confirm Preview (Read-Only Gate)
+              </button>
+            </div>
+            {actPreviewRes && (
+              <div style={{ padding: 10, background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: '0.78rem' }}>
+                <div>
+                  Status: <strong>{String(actPreviewRes.status)}</strong> · Idempotency: <code>{String(actPreviewRes.idempotencyKey)}</code>
+                </div>
+                <div style={{ marginTop: 4, color: '#334155' }}>{String(actPreviewRes.note ?? '')}</div>
+              </div>
+            )}
+          </section>
+
           <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
-            <h2 style={{ margin: '0 0 8px', fontSize: '1rem' }}>Optimization Action Audit Ledger ({actions.length})</h2>
+            <h2 style={{ margin: 0, fontSize: '1rem' }}>Optimization Action Audit Ledger ({actions.length})</h2>
             <p style={{ margin: '0 0 8px', fontSize: '0.78rem', color: '#64748b' }}>
               Live Meta/TikTok ad write tools remain DISABLED pending Phase 6 scope audit; all previewed/blocked actions are logged here.
             </p>

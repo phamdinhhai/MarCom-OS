@@ -27,6 +27,10 @@ export function BiHubClient({
   const [market, setMarket] = useState('all');
   const [marketer, setMarketer] = useState('all');
   const [sale, setSale] = useState('all');
+  const [timePerspective, setTimePerspective] = useState('contact_date');
+  const [levelFilter, setLevelFilter] = useState('all');
+  const [paymentStatus, setPaymentStatus] = useState('all');
+  const [timeInJapan, setTimeInJapan] = useState('all');
   const [groupDim, setGroupDim] = useState('marketer_code');
   const [datePreset, setDatePreset] = useState<DatePresetKey>('30d');
   const [dateFrom, setDateFrom] = useState(initialFrom);
@@ -36,20 +40,30 @@ export function BiHubClient({
   const [biData, setBiData] = useState<Record<string, unknown> | null>(null);
   const [revData, setRevData] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    const base = {
+  const buildBasePayload = useCallback(
+    () => ({
       platform,
       product,
       market,
       marketer,
       sale,
+      timePerspective,
+      level: levelFilter,
+      paymentStatus,
+      timeInJapan,
       groupDim,
       dateRange: { from: dateFrom, to: dateTo },
-    };
+    }),
+    [platform, product, market, marketer, sale, timePerspective, levelFilter, paymentStatus, timeInJapan, groupDim, dateFrom, dateTo],
+  );
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const base = buildBasePayload();
     try {
       if (tab === 'executive') {
         const res = await fetch('/api/marcom/v6/bi', {
@@ -91,7 +105,32 @@ export function BiHubClient({
     } finally {
       setLoading(false);
     }
-  }, [tab, platform, product, market, marketer, sale, groupDim, dateFrom, dateTo]);
+  }, [tab, buildBasePayload]);
+
+  const handleExport = async (format: 'csv' | 'xlsx') => {
+    setExporting(format);
+    setError(null);
+    try {
+      const exportView = tab === 'executive' ? 'marketing' : tab === 'cohort_revenue' ? 'revenue' : tab;
+      const res = await fetch('/api/marcom/v6/bi', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...buildBasePayload(), mode: 'export', view: exportView, format }),
+      });
+      if (!res.ok) throw new Error(`Export failed (${res.status})`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `marcom-bi-${exportView}-${dateFrom}-to-${dateTo}.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Export failed.');
+    } finally {
+      setExporting(null);
+    }
+  };
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -130,7 +169,13 @@ export function BiHubClient({
             Full funnel Spend (Meta/TikTok) → C2B → C3 → L1–L8 → Collected Tuition · Cohort D1/D7/D14/D30 · 3-View Revenue
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-sm btn-ghost" disabled={exporting !== null} onClick={() => void handleExport('csv')}>
+            {exporting === 'csv' ? 'Exporting CSV...' : 'Export CSV'}
+          </button>
+          <button type="button" className="btn btn-sm btn-ghost" disabled={exporting !== null} onClick={() => void handleExport('xlsx')}>
+            {exporting === 'xlsx' ? 'Exporting XLSX...' : 'Export XLSX'}
+          </button>
           <Link href="/dashboard/marcom/sources" className="btn btn-sm btn-ghost">Data Sources &amp; Mapping</Link>
           <Link href="/dashboard/marcom/optimization" className="btn btn-sm btn-primary">Optimization &amp; AI →</Link>
         </div>
@@ -162,6 +207,34 @@ export function BiHubClient({
           <select aria-label="BI Sale" value={sale} onChange={(e) => setSale(e.target.value)} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
             <option value="all">All Sales</option>
             {filterOpts.sales.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+          <select aria-label="Time Perspective" value={timePerspective} onChange={(e) => setTimePerspective(e.target.value)} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
+            <option value="contact_date">Time: Contact Date</option>
+            <option value="payment_date">Time: Payment Date</option>
+            <option value="cohort_contact_date">Time: Cohort Contact Date</option>
+            <option value="ad_spend_date">Time: Ad Spend Date</option>
+            <option value="test_date">Time: Test Date</option>
+          </select>
+          <select aria-label="Funnel Stage" value={levelFilter} onChange={(e) => setLevelFilter(e.target.value)} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
+            <option value="all">All Levels (L1–L8)</option>
+            <option value="l2">L2+ (Right Audience)</option>
+            <option value="l4">L4+ (Test Scheduled)</option>
+            <option value="l5">L5+ (Tested)</option>
+            <option value="l7">L7 (Partial Paid)</option>
+            <option value="l8">L8 (Full Paid)</option>
+          </select>
+          <select aria-label="Payment Status" value={paymentStatus} onChange={(e) => setPaymentStatus(e.target.value)} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
+            <option value="all">All Payment Status</option>
+            <option value="full_paid">Full Paid (L8)</option>
+            <option value="partial_paid">Partial Paid (L7)</option>
+            <option value="paid_any">Paid Any (L7+L8)</option>
+            <option value="unpaid">Unpaid</option>
+          </select>
+          <select aria-label="Time in Japan" value={timeInJapan} onChange={(e) => setTimeInJapan(e.target.value)} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
+            <option value="all">All Time-in-JP</option>
+            <option value="under_3m">Dưới 3 tháng</option>
+            <option value="known">Đã xác định (&gt;=3m)</option>
+            <option value="unknown">Unknown</option>
           </select>
           <select
             aria-label="BI Date preset"

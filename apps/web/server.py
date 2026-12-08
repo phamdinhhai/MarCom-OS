@@ -47,9 +47,16 @@ from v6_bi_engine import (
     backtest_v6_rule,
     enrich_ads_with_business_metrics,
     evaluate_v6_alerts_and_rules,
+    invalidate_v6_cache,
     query_v6_bi,
     query_v6_overview,
     run_v6_ai_agent_query,
+)
+from v6_advanced import (
+    evaluate_scheduled_v6_rules,
+    export_v6_bi_report,
+    preview_v6_ad_action,
+    query_v6_mapping_coverage,
 )
 
 PAGES = {
@@ -2041,12 +2048,14 @@ class Dashboard(BaseHTTPRequestHandler):
                     "updated_at.desc", tenant_id=f"eq.{expected_tenant}",
                 )
                 local_available = {k: (ROOT / v).is_file() for k, v in DEFAULT_LOCAL_WORKBOOKS.items()}
+                mapping_cov = query_v6_mapping_coverage(read_token, expected_tenant)
                 return self.json(200, json_safe({
                     "sources": sources,
                     "qualityChecks": checks[:40],
                     "trackingMap": tracking[:200],
                     "kpiTargets": kpis[:100],
                     "localWorkbooksAvailable": local_available,
+                    "mappingCoverage": mapping_cov,
                 }))
             except (ValueError, AccessDenied, HTTPError):
                 return self.json(400, {"error": "Invalid V6 sources request"})
@@ -2303,6 +2312,7 @@ class Dashboard(BaseHTTPRequestHandler):
                     sync_interval_minutes=int(payload.get("syncIntervalMinutes") or 5),
                     min_date_cutoff=payload.get("minDateCutoff") if "minDateCutoff" in payload else "2026-09-01",
                 )
+                invalidate_v6_cache(expected_tenant)
                 return self.json(200, json_safe(res))
             except (KeyError, ValueError) as exc:
                 return self.json(400, {"error": f"Invalid V6 sync parameters: {exc}"})
@@ -2313,7 +2323,7 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(status, {"error": f"V6 sync database error: {err_body}"})
             except (URLError, TimeoutError):
                 return self.json(502, {"error": "V6 sync database unavailable"})
-        if path.path in ("/reporting/v6/overview", "/reporting/v6/bi", "/reporting/v6/optimization", "/reporting/v6/backtest", "/reporting/v6/agent", "/reporting/v6/manage"):
+        if path.path in ("/reporting/v6/overview", "/reporting/v6/bi", "/reporting/v6/bi-export", "/reporting/v6/mapping-coverage", "/reporting/v6/optimization", "/reporting/v6/rules-evaluate", "/reporting/v6/action-preview", "/reporting/v6/backtest", "/reporting/v6/agent", "/reporting/v6/manage"):
             origin = self.headers.get("Origin")
             if origin is not None and origin != "http://" + self.headers["Host"]:
                 return self.json(403, {"error": "Invalid origin"})
@@ -2333,8 +2343,19 @@ class Dashboard(BaseHTTPRequestHandler):
                     return self.json(200, json_safe(query_v6_overview(read_token, expected_tenant, payload)))
                 if path.path == "/reporting/v6/bi":
                     return self.json(200, json_safe(query_v6_bi(read_token, expected_tenant, payload)))
+                if path.path == "/reporting/v6/bi-export":
+                    rep = query_v6_bi(read_token, expected_tenant, payload)
+                    fmt = "xlsx" if str(payload.get("format") or "csv").lower() == "xlsx" else "csv"
+                    blob, ctype, fname = export_v6_bi_report(rep, fmt)
+                    return self.send(200, blob, ctype, Content_Disposition=f'attachment; filename="{fname}"')
+                if path.path == "/reporting/v6/mapping-coverage":
+                    return self.json(200, json_safe(query_v6_mapping_coverage(read_token, expected_tenant, payload)))
                 if path.path == "/reporting/v6/optimization":
                     return self.json(200, json_safe(evaluate_v6_alerts_and_rules(read_token, expected_tenant, payload)))
+                if path.path == "/reporting/v6/rules-evaluate":
+                    return self.json(200, json_safe(evaluate_scheduled_v6_rules(read_token, expected_tenant)))
+                if path.path == "/reporting/v6/action-preview":
+                    return self.json(200, json_safe(preview_v6_ad_action(read_token, expected_tenant, payload)))
                 if path.path == "/reporting/v6/backtest":
                     return self.json(200, json_safe(backtest_v6_rule(read_token, expected_tenant, payload)))
                 if path.path == "/reporting/v6/agent":
@@ -2344,11 +2365,17 @@ class Dashboard(BaseHTTPRequestHandler):
                 action = str(payload.get("action") or "upsert")
                 item = payload.get("item") or {}
                 if kind == "tracking_map":
-                    return self.json(200, json_safe(supabase_request("rpc/upsert_v6_tracking_map", read_token, {"p_tenant_id": expected_tenant, "p_item": item})))
+                    out = supabase_request("rpc/upsert_v6_tracking_map", read_token, {"p_tenant_id": expected_tenant, "p_item": item})
+                    invalidate_v6_cache(expected_tenant)
+                    return self.json(200, json_safe(out))
                 if kind == "kpi":
-                    return self.json(200, json_safe(supabase_request("rpc/manage_v6_kpi_target", read_token, {"p_tenant_id": expected_tenant, "p_action": action, "p_item": item})))
+                    out = supabase_request("rpc/manage_v6_kpi_target", read_token, {"p_tenant_id": expected_tenant, "p_action": action, "p_item": item})
+                    invalidate_v6_cache(expected_tenant)
+                    return self.json(200, json_safe(out))
                 if kind in ("rule", "recommendation", "action"):
-                    return self.json(200, json_safe(supabase_request("rpc/manage_v6_optimization", read_token, {"p_tenant_id": expected_tenant, "p_kind": kind, "p_action": action, "p_item": item})))
+                    out = supabase_request("rpc/manage_v6_optimization", read_token, {"p_tenant_id": expected_tenant, "p_kind": kind, "p_action": action, "p_item": item})
+                    invalidate_v6_cache(expected_tenant)
+                    return self.json(200, json_safe(out))
                 raise ValueError(f"Unsupported V6 manage kind: {kind}")
             except (KeyError, ValueError) as exc:
                 return self.json(400, {"error": f"Invalid V6 request: {exc}"})

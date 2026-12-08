@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import threading
+import time
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -11,6 +13,19 @@ from csv_import import supabase_request
 from v5_reporting import fetch_paginated, query_v5_ads
 
 LEVEL_RANK = {"L1": 1, "L2": 2, "L3": 3, "L4": 4, "L5": 5, "L6": 6, "L7": 7, "L8": 8}
+
+_V6_CACHE_LOCK = threading.Lock()
+_V6_LOAD_LOCK = threading.Lock()
+_V6_DATASET_CACHE: dict[str, tuple[float, dict[str, list[dict]]]] = {}
+_V6_CACHE_TTL_SEC = 300.0
+
+
+def invalidate_v6_cache(tenant: str | None = None) -> None:
+    with _V6_CACHE_LOCK:
+        if tenant:
+            _V6_DATASET_CACHE.pop(tenant, None)
+        else:
+            _V6_DATASET_CACHE.clear()
 
 
 def _safe_div(num: float | None, den: float | None, scale: float = 1.0) -> float | None:
@@ -34,7 +49,23 @@ def _in_range(d: str | None, start: str, end: str) -> bool:
 
 
 def _load_v6_datasets(token: str, tenant: str, fetcher=None) -> dict[str, list[dict]]:
-    fetch = fetcher or fetch_paginated
+    use_cache = fetcher is None or fetcher is fetch_paginated
+    if use_cache:
+        with _V6_CACHE_LOCK:
+            cached = _V6_DATASET_CACHE.get(tenant)
+            if cached and (time.monotonic() - cached[0]) < _V6_CACHE_TTL_SEC:
+                return cached[1]
+        # Single-flight: coalesce concurrent cold loads so 5 requests don't each scan 38k rows
+        with _V6_LOAD_LOCK:
+            with _V6_CACHE_LOCK:
+                cached = _V6_DATASET_CACHE.get(tenant)
+                if cached and (time.monotonic() - cached[0]) < _V6_CACHE_TTL_SEC:
+                    return cached[1]
+            return _fetch_v6_datasets_uncached(token, tenant, fetch_paginated, store_cache=True)
+    return _fetch_v6_datasets_uncached(token, tenant, fetcher, store_cache=False)
+
+
+def _fetch_v6_datasets_uncached(token: str, tenant: str, fetch, store_cache: bool) -> dict[str, list[dict]]:
     sources = fetch(
         token,
         "v_business_data_sources",
@@ -49,7 +80,7 @@ def _load_v6_datasets(token: str, tenant: str, fetcher=None) -> dict[str, list[d
         "product_code,market_code,channel,tracking_raw,matched_provider,matched_ad_id,matched_campaign_id,match_tier,"
         "current_level,current_level_raw,l4_verified,l4_date,l5_verified,l5_date,test_status_raw,"
         "time_in_japan_group,time_in_japan_raw,occupation,reject_reason,has_mkt_source,has_sale_source,provisional_flags",
-        "mkt_created_at.desc.nullslast",
+        "contact_key.asc",
         tenant_id=f"eq.{tenant}",
     )
     payments = fetch(
@@ -57,7 +88,7 @@ def _load_v6_datasets(token: str, tenant: str, fetcher=None) -> dict[str, list[d
         "v_business_payments",
         "tx_key,contact_key,product_code,paid_at,amount,tuition_due,currency,payment_status,payment_status_raw,"
         "marketer_code,sale_code,market_code,channel,tracking_raw,source_sheet,is_authoritative",
-        "paid_at.desc",
+        "tx_key.asc",
         tenant_id=f"eq.{tenant}",
         is_authoritative="eq.true",
     )
@@ -68,6 +99,13 @@ def _load_v6_datasets(token: str, tenant: str, fetcher=None) -> dict[str, list[d
         "event_date.desc",
         tenant_id=f"eq.{tenant}",
     )
+    tracking_map = fetch(
+        token,
+        "v_ad_tracking_map",
+        "tracking_key,provider,account_id,campaign_id,adset_id,ad_id,ad_name,match_tier,confidence,status,product_code,market_code,marketer_code",
+        "tracking_key.asc",
+        tenant_id=f"eq.{tenant}",
+    )
     quality_checks = fetch(
         token,
         "v_data_quality_checks",
@@ -75,22 +113,32 @@ def _load_v6_datasets(token: str, tenant: str, fetcher=None) -> dict[str, list[d
         "detected_at.desc",
         tenant_id=f"eq.{tenant}",
     )
-    return {
+    bundle = {
         "sources": sources,
         "contacts": contacts,
         "payments": payments,
         "messages": messages,
+        "tracking_map": tracking_map,
         "quality_checks": quality_checks,
     }
+    if store_cache:
+        with _V6_CACHE_LOCK:
+            _V6_DATASET_CACHE[tenant] = (time.monotonic(), bundle)
+    return bundle
 
 
-def _filter_contacts(contacts: list[dict], req: dict) -> list[dict]:
+def _filter_contacts(contacts: list[dict], req: dict, payments_by_contact: dict[str, list[dict]] | None = None) -> list[dict]:
     product = str(req.get("product") or "all").lower()
     market = str(req.get("market") or "all").lower()
     platform = str(req.get("platform") or "all").lower()
     marketer = str(req.get("marketer") or "all").lower()
     sale = str(req.get("sale") or "all").lower()
     source_group = str(req.get("sourceGroup") or "all").lower()
+    level_filter = str(req.get("level") or "all").upper()
+    test_status = str(req.get("testStatus") or "all").lower()
+    time_in_japan = str(req.get("timeInJapan") or "all").lower()
+    payment_status = str(req.get("paymentStatus") or "all").lower()
+    search = str(req.get("search") or "").strip().lower()
 
     out = []
     for c in contacts:
@@ -108,7 +156,60 @@ def _filter_contacts(contacts: list[dict], req: dict) -> list[dict]:
             continue
         if source_group != "all" and (c.get("source_group") or "unknown").lower() != source_group:
             continue
+        if level_filter != "ALL" and (c.get("current_level") or "UNKNOWN").upper() != level_filter:
+            continue
+        if test_status == "scheduled" and not c.get("l4_verified"):
+            continue
+        if test_status == "completed" and not c.get("l5_verified"):
+            continue
+        if test_status == "none" and (c.get("l4_verified") or c.get("l5_verified")):
+            continue
+        if time_in_japan != "all" and (c.get("time_in_japan_group") or "unknown").lower() != time_in_japan:
+            continue
+        if payment_status != "all" and payments_by_contact is not None:
+            txs = payments_by_contact.get(c["contact_key"]) or []
+            tx_sum = sum(_to_float(t.get("amount")) or 0.0 for t in txs)
+            is_full = c.get("current_level") == "L8" or any(t.get("payment_status") == "full" for t in txs)
+            is_partial = (tx_sum > 0 and not is_full) or c.get("current_level") == "L7"
+            if payment_status == "paid_any" and tx_sum <= 0:
+                continue
+            if payment_status == "full" and not is_full:
+                continue
+            if payment_status == "partial" and not is_partial:
+                continue
+            if payment_status == "unpaid" and tx_sum > 0:
+                continue
+        if search:
+            hay = " ".join(str(c.get(k) or "") for k in ("contact_key", "tracking_raw", "marketer_code", "current_sale_code", "product_code", "market_code")).lower()
+            if search not in hay:
+                continue
         out.append(c)
+    return out
+
+
+def _filter_payments(payments: list[dict], req: dict, contact_by_key: dict[str, dict]) -> list[dict]:
+    """Filters authoritative payments by product, market, platform, marketer, and sale (falling back to joined contact)."""
+    product = str(req.get("product") or "all").lower()
+    market = str(req.get("market") or "all").lower()
+    platform = str(req.get("platform") or "all").lower()
+    marketer = str(req.get("marketer") or "all").lower()
+    sale = str(req.get("sale") or "all").lower()
+    out = []
+    for p in payments:
+        c = contact_by_key.get(p.get("contact_key") or "") or {}
+        if product != "all" and (p.get("product_code") or c.get("product_code") or "unknown").lower() != product:
+            continue
+        if market != "all" and (p.get("market_code") or c.get("market_code") or "unknown").lower() != market:
+            continue
+        if platform != "all":
+            ch = (c.get("matched_provider") or p.get("channel") or c.get("channel") or "").lower()
+            if ch != platform:
+                continue
+        if marketer != "all" and (p.get("marketer_code") or c.get("marketer_code") or "").lower() != marketer:
+            continue
+        if sale != "all" and (p.get("sale_code") or c.get("current_sale_code") or "").lower() != sale:
+            continue
+        out.append(p)
     return out
 
 
@@ -225,31 +326,26 @@ def query_v6_overview(token: str, tenant: str, req: dict, fetcher=None) -> dict[
         fetcher=fetcher,
     )
     ds = _load_v6_datasets(token, tenant, fetcher=fetcher)
+    all_contacts_by_key = {c["contact_key"]: c for c in ds["contacts"]}
     contacts = _filter_contacts(ds["contacts"], req)
     payments = ds["payments"]
     messages = ds["messages"]
 
     payments_by_contact: dict[str, list[dict]] = defaultdict(list)
-    payments_in_period: list[dict] = []
-    rev_by_day: dict[str, float] = defaultdict(float)
+    for p in payments:
+        payments_by_contact[p["contact_key"]].append(p)
 
     product_filter = str(req.get("product") or "all").lower()
     market_filter = str(req.get("market") or "all").lower()
     marketer_filter = str(req.get("marketer") or "all").lower()
 
-    for p in payments:
-        payments_by_contact[p["contact_key"]].append(p)
-        if not _in_range(p.get("paid_at"), date_from, date_to):
-            continue
-        if product_filter != "all" and (p.get("product_code") or "unknown").lower() != product_filter:
-            continue
-        if market_filter != "all" and (p.get("market_code") or "unknown").lower() != market_filter:
-            continue
-        if marketer_filter != "all" and (p.get("marketer_code") or "").lower() != marketer_filter:
-            continue
-        amt = _to_float(p.get("amount")) or 0.0
-        payments_in_period.append(p)
-        rev_by_day[p["paid_at"]] += amt
+    payments_in_period = [
+        p for p in _filter_payments(payments, req, all_contacts_by_key)
+        if _in_range(p.get("paid_at"), date_from, date_to)
+    ]
+    rev_by_day: dict[str, float] = defaultdict(float)
+    for p in payments_in_period:
+        rev_by_day[p["paid_at"]] += _to_float(p.get("amount")) or 0.0
 
     period_revenue = sum(_to_float(p.get("amount")) or 0.0 for p in payments_in_period)
 
@@ -347,15 +443,19 @@ def query_v6_bi(token: str, tenant: str, req: dict, fetcher=None) -> dict[str, A
     as_of_date = date.fromisoformat(str(req.get("asOfDate") or today.isoformat()))
 
     ds = _load_v6_datasets(token, tenant, fetcher=fetcher)
-    contacts = _filter_contacts(ds["contacts"], req)
     payments = ds["payments"]
-
     payments_by_contact: dict[str, list[dict]] = defaultdict(list)
     for p in payments:
         payments_by_contact[p["contact_key"]].append(p)
+    all_contacts_by_key = {c["contact_key"]: c for c in ds["contacts"]}
+    contacts = _filter_contacts(ds["contacts"], req, payments_by_contact=payments_by_contact)
+    time_perspective = str(req.get("timePerspective") or "marketing_cohort").lower()
 
-    # Filter payments by Payment Date in range
-    payments_in_period = [p for p in payments if _in_range(p.get("paid_at"), date_from, date_to)]
+    # Filter payments by Payment Date in range + all active BI filters (product/market/platform/marketer/sale)
+    payments_in_period = [
+        p for p in _filter_payments(payments, req, all_contacts_by_key)
+        if _in_range(p.get("paid_at"), date_from, date_to)
+    ]
 
     if view == "sale":
         # Group strictly by Sale (ALL sales dynamically — fixes thompt/B:H bug & NEVER duplicates Ad Spend!)
@@ -549,7 +649,8 @@ def query_v6_bi(token: str, tenant: str, req: dict, fetcher=None) -> dict[str, A
         for p in payments_in_period:
             c = contact_map.get(p["contact_key"])
             amt = _to_float(p.get("amount")) or 0.0
-            if c and (c.get("matched_ad_id") or c.get("matched_campaign_id")):
+            is_verified_link = bool(c and (c.get("matched_ad_id") or c.get("matched_campaign_id")) and c.get("match_tier") in (1, 2, 3, 7))
+            if is_verified_link:
                 key = c.get("matched_ad_id") or c.get("matched_campaign_id")
                 by_ad[key]["provider"] = c.get("matched_provider")
                 by_ad[key]["tracking"] = c.get("tracking_raw") or key
@@ -615,28 +716,54 @@ def enrich_ads_with_business_metrics(
     ads_response: dict[str, Any],
     fetcher=None,
 ) -> dict[str, Any]:
-    """Attaches mapped Business Metrics (C3, Cost/C3, L2/C3, L4, L8, Collected Revenue, Business ROAS, PL) onto V5 Ads rows."""
+    """Attaches full mapped Business Funnel metrics (C2B, C3, L1-L8, Paid-Any, Costs, Rates, Revenue, ROAS, PL, ARPU, KPI) onto V5 Ads rows."""
+    fetch = fetcher or fetch_paginated
     dr = ads_response.get("dateRange") or {}
     date_from = str(dr.get("from") or "")
     date_to = str(dr.get("to") or "")
     entity_level = ads_response.get("entityLevel") or "campaign"
 
-    ds = _load_v6_datasets(token, tenant, fetcher=fetcher)
+    ds = _load_v6_datasets(token, tenant, fetcher=fetch)
+    kpis = fetch(
+        token,
+        "v_kpi_targets",
+        "kpi_code,target_value,product_code,platform",
+        "updated_at.desc",
+        tenant_id=f"eq.{tenant}",
+    )
+    target_cost_c3 = next((_to_float(k.get("target_value")) for k in kpis if k.get("kpi_code") == "cost_per_c3"), None)
+
     contacts = [c for c in ds["contacts"] if c.get("has_mkt_source") and _in_range(c.get("mkt_created_at"), date_from, date_to)]
     payments_by_contact: dict[str, list[dict]] = defaultdict(list)
     for p in ds["payments"]:
         payments_by_contact[p["contact_key"]].append(p)
 
-    # Index contacts by campaign_id, ad_id, tracking_raw (lowercase), and provider
+    # Index C2B messages by tracking_key (lowercase) and channel
+    c2b_by_tracking: dict[str, int] = defaultdict(int)
+    c2b_by_channel: dict[str, int] = defaultdict(int)
+    for m in ds["messages"]:
+        if not _in_range(m.get("event_date"), date_from, date_to):
+            continue
+        cnt = int(m.get("message_count") or 0)
+        tk = str(m.get("tracking_key") or "").strip().lower()
+        ch = str(m.get("channel") or "").strip().lower()
+        if tk and tk != "unknown":
+            c2b_by_tracking[tk] += cnt
+        if ch in ("meta", "tiktok"):
+            c2b_by_channel[ch] += cnt
+
+    # Index contacts strictly by verified links or exact tracking name
     by_campaign: dict[str, list[dict]] = defaultdict(list)
     by_ad: dict[str, list[dict]] = defaultdict(list)
     by_name: dict[str, list[dict]] = defaultdict(list)
     by_provider: dict[str, list[dict]] = defaultdict(list)
 
     for c in contacts:
-        if c.get("matched_campaign_id"):
+        tier = c.get("match_tier")
+        verified = tier in (1, 2, 3, 7)
+        if verified and c.get("matched_campaign_id"):
             by_campaign[c["matched_campaign_id"]].append(c)
-        if c.get("matched_ad_id"):
+        if verified and c.get("matched_ad_id"):
             by_ad[c["matched_ad_id"]].append(c)
         if c.get("tracking_raw"):
             by_name[c["tracking_raw"].strip().lower()].append(c)
@@ -644,34 +771,46 @@ def enrich_ads_with_business_metrics(
         if prov in ("meta", "tiktok"):
             by_provider[prov].append(c)
 
+    ALL_BIZ_KEYS = (
+        "c2b", "c3", "l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "paid_any",
+        "cost_per_c2b", "cost_per_c3", "cost_per_l2", "cost_per_l4", "cost_per_l8",
+        "l2_per_c3", "l4_per_c3", "l5_per_l4", "l8_per_c3", "l8_per_l4",
+        "collected_revenue", "business_roas", "pl_pct", "arpu_paid",
+        "kpi_target_c3", "kpi_achievement_c3",
+    )
+
     for row in ads_response.get("rows") or []:
         eid = str(row.get("entity_id") or "")
         ename_low = str(row.get("name") or "").strip().lower()
         prov = str(row.get("provider") or "")
         matched_list: list[dict] = []
+        row_c2b: int | None = None
         if entity_level == "campaign":
             matched_list = by_campaign.get(eid) or by_name.get(ename_low) or []
+            row_c2b = c2b_by_tracking.get(ename_low) or None
         elif entity_level in ("ad", "creative"):
             matched_list = by_ad.get(eid) or by_name.get(ename_low) or []
+            row_c2b = c2b_by_tracking.get(ename_low) or None
         elif entity_level == "account" and ads_response.get("groupBy") == "platform":
             matched_list = by_provider.get(prov) or []
+            row_c2b = c2b_by_channel.get(prov) or None
 
         spend = _to_float(row.get("spend"))
-        if matched_list:
-            f = _summarize_contact_funnel(matched_list, payments_by_contact, date_from, date_to, spend=spend)
-            row["c3"] = f["c3"]
-            row["cost_per_c3"] = f["cost_per_c3"]
-            row["l2_per_c3"] = f["l2_per_c3"]
-            row["l4"] = f["l4"]
-            row["cost_per_l4"] = f["cost_per_l4"]
-            row["l8"] = f["l8"]
-            row["cost_per_l8"] = f["cost_per_l8"]
-            row["collected_revenue"] = f["cohort_revenue"]
-            row["business_roas"] = f["business_roas"]
-            row["pl_pct"] = f["pl_pct"]
+        if matched_list or row_c2b:
+            f = _summarize_contact_funnel(matched_list, payments_by_contact, date_from, date_to, spend=spend, c2b=row_c2b)
+            for mk in ALL_BIZ_KEYS:
+                if mk == "collected_revenue":
+                    row[mk] = f["cohort_revenue"] if f["paid_any"] > 0 else None
+                elif mk == "kpi_target_c3":
+                    row[mk] = target_cost_c3
+                elif mk == "kpi_achievement_c3":
+                    row[mk] = _safe_div(target_cost_c3, f["cost_per_c3"]) if (target_cost_c3 and f["cost_per_c3"]) else None
+                else:
+                    row[mk] = f.get(mk)
         else:
-            for mk in ("c3", "cost_per_c3", "l2_per_c3", "l4", "cost_per_l4", "l8", "cost_per_l8", "collected_revenue", "business_roas", "pl_pct"):
+            for mk in ALL_BIZ_KEYS:
                 row.setdefault(mk, None)
+            row["kpi_target_c3"] = target_cost_c3
 
     return ads_response
 

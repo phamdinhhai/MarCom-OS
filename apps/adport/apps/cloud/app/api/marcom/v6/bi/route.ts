@@ -1,7 +1,7 @@
 import { sessionPrincipal } from '@/lib/cloud/auth';
 import { HttpError, apiError, noStoreJson } from '@/lib/http';
 import { resolveV5EngineConfig } from '@/lib/marcom-v5';
-import { queryV6Bi, queryV6Overview } from '@/lib/marcom-v6';
+import { exportV6BiReport, queryV6Bi, queryV6Overview } from '@/lib/marcom-v6';
 
 export async function POST(request: Request) {
   try {
@@ -12,6 +12,17 @@ export async function POST(request: Request) {
     const config = resolveV5EngineConfig(principal.organizationId, request.headers.get('host'));
     if (!config) return noStoreJson({ error: 'Data Engine not configured.' }, 503);
     const body = (await request.json()) as Record<string, unknown>;
+    if (body.mode === 'export') {
+      const exported = await exportV6BiReport(config, body);
+      return new Response(exported.buffer, {
+        status: 200,
+        headers: {
+          'Content-Type': exported.contentType,
+          'Content-Disposition': exported.contentDisposition,
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
     const data = body.mode === 'overview'
       ? await queryV6Overview(config, body)
       : await queryV6Bi(config, body);

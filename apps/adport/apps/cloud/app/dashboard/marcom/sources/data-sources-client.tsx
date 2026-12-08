@@ -44,6 +44,38 @@ interface SourcesDbPayload {
     marketer_code: string | null;
     campaign_purpose: string | null;
   }>;
+  mappingCoverage?: {
+    trackingCodes: {
+      total: number;
+      exactMapped: number;
+      confirmed: number;
+      ambiguousSuggested: number;
+      unmapped: number;
+      rejected: number;
+      verifiedRate: number | null;
+    };
+    contacts: {
+      totalMktContacts: number;
+      mappedVerified: number;
+      ambiguousSuggested: number;
+      unmapped: number;
+      mappingRate: number | null;
+    };
+    payments: {
+      totalTransactions: number;
+      totalAmount: number;
+      allocatedTransactions: number;
+      allocatedAmount: number;
+      ambiguousHeldBackTransactions: number;
+      ambiguousHeldBackAmount: number;
+      unallocatedTransactions: number;
+      unallocatedAmount: number;
+      allocationRate: number | null;
+      reconciliationDelta: number;
+      balanced: boolean;
+    };
+    policy: string;
+  };
   localWorkbooksAvailable: Record<string, boolean>;
 }
 
@@ -68,6 +100,7 @@ export function DataSourcesClient({
   const [syncInterval, setSyncInterval] = useState(
     initialVault.sources[0]?.syncIntervalMinutes ?? 5,
   );
+  const [importCutoff, setImportCutoff] = useState<string>('all');
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -142,7 +175,16 @@ export function DataSourcesClient({
   const dbSources = db?.sources ?? [];
   const qualityChecks = db?.qualityChecks ?? [];
   const trackingRows = db?.trackingMap ?? [];
+  const coverage = db?.mappingCoverage ?? null;
   const localAvail = db?.localWorkbooksAvailable ?? {};
+
+  const resolveMinDateCutoff = (): string | null => {
+    if (importCutoff === 'all') return null;
+    if (importCutoff === '2026-09-01') return '2026-09-01';
+    const days = importCutoff === '90d' ? 90 : 180;
+    const d = new Date(Date.now() - days * 86_400_000);
+    return d.toISOString().slice(0, 10);
+  };
 
   return (
     <div className="v5-page">
@@ -319,6 +361,19 @@ export function DataSourcesClient({
                         <option value={15}>Every 15 min</option>
                       </select>
                     </label>
+                    <label style={{ fontSize: '0.76rem', color: '#475569', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      History:
+                      <select
+                        value={importCutoff}
+                        onChange={(e) => setImportCutoff(e.target.value)}
+                        style={{ padding: '4px 6px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.78rem' }}
+                      >
+                        <option value="all">Full History (All rows)</option>
+                        <option value="2026-09-01">Since 2026-09-01</option>
+                        <option value="180d">Last 180 days</option>
+                        <option value="90d">Last 90 days</option>
+                      </select>
+                    </label>
                     <button
                       type="button"
                       className="btn btn-sm btn-primary"
@@ -331,6 +386,7 @@ export function DataSourcesClient({
                             templateCode: tpl.code,
                             spreadsheetUrl: tpl.urlValue,
                             syncIntervalMinutes: syncInterval,
+                            minDateCutoff: resolveMinDateCutoff(),
                           },
                           `Synced live Google Sheet (${tpl.code}) into PostgreSQL.`,
                         )
@@ -346,7 +402,11 @@ export function DataSourcesClient({
                         onClick={() =>
                           void callSourcesApi(
                             `xlsx:${tpl.code}`,
-                            { action: 'sync_local_xlsx', templateCode: tpl.code },
+                            {
+                              action: 'sync_local_xlsx',
+                              templateCode: tpl.code,
+                              minDateCutoff: resolveMinDateCutoff(),
+                            },
                             `Imported & normalized local EDURA workbook (${tpl.code}) into PostgreSQL.`,
                           )
                         }
@@ -382,8 +442,58 @@ export function DataSourcesClient({
       )}
 
       {tab === 'mapping' && (
-        <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
-          <h2 style={{ margin: '0 0 8px', fontSize: '1rem' }}>7-Tier Ad Tracking &amp; Business Classification Map</h2>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {coverage && (
+            <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: '1rem' }}>Tracking &amp; Attribution Coverage Reconciliation</h2>
+                  <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748b' }}>{coverage.policy}</p>
+                </div>
+                <StatusBadge status={coverage.payments.balanced ? 'ACTIVE' : 'ERROR'} />
+              </div>
+              <div className="v5-kpi-strip">
+                <div className="v5-kpi">
+                  <div className="v5-kpi-label">Tracking Codes (Verified / Total)</div>
+                  <div className="v5-kpi-value">
+                    {coverage.trackingCodes.confirmed.toLocaleString()} / {coverage.trackingCodes.total.toLocaleString()}
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                    Exact: {coverage.trackingCodes.exactMapped} · Ambiguous: {coverage.trackingCodes.ambiguousSuggested} · Unmapped: {coverage.trackingCodes.unmapped}
+                  </div>
+                </div>
+                <div className="v5-kpi">
+                  <div className="v5-kpi-label">MKT C3 Contacts Mapped</div>
+                  <div className="v5-kpi-value">
+                    {coverage.contacts.mappedVerified.toLocaleString()} / {coverage.contacts.totalMktContacts.toLocaleString()}
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                    Rate: {coverage.contacts.mappingRate !== null ? `${(coverage.contacts.mappingRate * 100).toFixed(1)}%` : '—'} · Ambiguous: {coverage.contacts.ambiguousSuggested}
+                  </div>
+                </div>
+                <div className="v5-kpi">
+                  <div className="v5-kpi-label">Tuition Allocated to Verified Ads</div>
+                  <div className="v5-kpi-value">
+                    {Math.round(coverage.payments.allocatedAmount).toLocaleString()} VND
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                    {coverage.payments.allocatedTransactions} txns · Held-back ambiguous: {Math.round(coverage.payments.ambiguousHeldBackAmount).toLocaleString()} VND
+                  </div>
+                </div>
+                <div className="v5-kpi">
+                  <div className="v5-kpi-label">Unallocated Tuition &amp; Balance Delta</div>
+                  <div className="v5-kpi-value">
+                    {Math.round(coverage.payments.unallocatedAmount).toLocaleString()} VND
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: coverage.payments.balanced ? '#047857' : '#b91c1c' }}>
+                    Total: {Math.round(coverage.payments.totalAmount).toLocaleString()} VND · Delta: {coverage.payments.reconciliationDelta} VND ({coverage.payments.balanced ? 'BALANCED' : 'MISMATCH'})
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+          <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
+            <h2 style={{ margin: '0 0 8px', fontSize: '1rem' }}>7-Tier Ad Tracking &amp; Business Classification Map</h2>
           <p style={{ margin: '0 0 12px', fontSize: '0.8rem', color: '#64748b' }}>
             Tier 1/3 exact matches auto-verify. Tier 5/6 suggestions never allocate revenue until confirmed by Owner below.
           </p>
@@ -450,6 +560,7 @@ export function DataSourcesClient({
             </table>
           </div>
         </section>
+        </div>
       )}
 
       {tab === 'quality' && (

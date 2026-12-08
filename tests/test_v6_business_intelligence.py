@@ -12,6 +12,12 @@ sys.path.insert(0, str(ROOT / "apps" / "web"))
 
 from v6_sheets_connector import normalize_edura_marketing, normalize_edura_sale  # noqa: E402
 from v6_bi_engine import backtest_v6_rule, query_v6_bi, run_v6_ai_agent_query  # noqa: E402
+from v6_advanced import (  # noqa: E402
+    evaluate_scheduled_v6_rules,
+    export_v6_bi_report,
+    preview_v6_ad_action,
+    query_v6_mapping_coverage,
+)
 
 
 class V6BusinessIntelligenceTests(unittest.TestCase):
@@ -57,7 +63,7 @@ class V6BusinessIntelligenceTests(unittest.TestCase):
                 "mkt_created_at": "2026-12-01", "sale_intake_at": "2026-12-01",
                 "marketer_code": "xuandt", "current_sale_code": "thompt",
                 "product_code": "kaiwa", "market_code": "jp", "channel": "tiktok",
-                "tracking_raw": "AD_A", "matched_provider": "tiktok", "matched_campaign_id": "c1",
+                "tracking_raw": "AD_A", "matched_provider": "tiktok", "matched_campaign_id": "c1", "match_tier": 3,
                 "current_level": "L8", "l4_verified": True, "l5_verified": True,
                 "time_in_japan_group": "under_3m_or_preparing",
                 "has_mkt_source": True, "has_sale_source": True,
@@ -128,6 +134,134 @@ class V6BusinessIntelligenceTests(unittest.TestCase):
         self.assertEqual(bt["laterConvertedCount"], 1)
         self.assertEqual(bt["triggers"][0]["evalDate"], "2026-12-01")
         self.assertEqual(bt["triggers"][0]["laterConversions"], 10.0)
+
+    def test_v61_mapping_coverage_ambiguous_revenue_never_allocated(self):
+        tracking = [
+            {"tracking_key": "AD_VERIFIED", "provider": "tiktok", "campaign_id": "c1", "ad_id": "a1", "match_tier": 3, "confidence": 0.95, "status": "verified"},
+            {"tracking_key": "AD_AMBIG", "provider": "meta", "campaign_id": "c2", "ad_id": "a2", "match_tier": 5, "confidence": 0.55, "status": "suggested"},
+            {"tracking_key": "AD_UNMAPPED", "provider": None, "campaign_id": None, "ad_id": None, "match_tier": 5, "confidence": 0.0, "status": "suggested"},
+        ]
+        contacts = [
+            {"contact_key": "id:1", "mkt_created_at": "2026-12-01", "has_mkt_source": True, "tracking_raw": "AD_VERIFIED", "matched_ad_id": "a1", "match_tier": 3},
+            {"contact_key": "id:2", "mkt_created_at": "2026-12-02", "has_mkt_source": True, "tracking_raw": "AD_AMBIG", "matched_ad_id": "a2", "match_tier": 5},
+            {"contact_key": "id:3", "mkt_created_at": "2026-12-03", "has_mkt_source": True, "tracking_raw": "AD_UNMAPPED", "matched_ad_id": None, "match_tier": None},
+        ]
+        payments = [
+            {"tx_key": "p1", "contact_key": "id:1", "paid_at": "2026-12-05", "amount": 5000000, "product_code": "kaiwa", "is_authoritative": True},
+            {"tx_key": "p2", "contact_key": "id:2", "paid_at": "2026-12-05", "amount": 3000000, "product_code": "kaiwa", "is_authoritative": True},
+            {"tx_key": "p3", "contact_key": "id:3", "paid_at": "2026-12-05", "amount": 2000000, "product_code": "kaiwa", "is_authoritative": True},
+        ]
+
+        def mock_fetch(_tok, view, _sel, _ord=None, **_f):
+            if view == "v_ad_tracking_map":
+                return tracking
+            if view == "v_business_contacts":
+                return contacts
+            if view == "v_business_payments":
+                return payments
+            return []
+
+        cov = query_v6_mapping_coverage("tok", "t1", {}, fetcher=mock_fetch)
+        self.assertEqual(cov["trackingCodes"]["confirmed"], 1)
+        self.assertEqual(cov["trackingCodes"]["ambiguousSuggested"], 1)
+        self.assertEqual(cov["trackingCodes"]["unmapped"], 1)
+        self.assertEqual(cov["payments"]["allocatedAmount"], 5000000.0)
+        self.assertEqual(cov["payments"]["ambiguousHeldBackAmount"], 3000000.0)
+        self.assertEqual(cov["payments"]["unallocatedAmount"], 2000000.0)
+        self.assertTrue(cov["payments"]["balanced"])
+        self.assertEqual(cov["payments"]["reconciliationDelta"], 0.0)
+
+    def test_v61_scheduled_rules_kpi_multiplier_and_cooldown(self):
+        from datetime import datetime, timezone
+
+        today_str = datetime.now(timezone.utc).date().isoformat()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        rules = [
+            {
+                "id": "rule-1",
+                "name": "CPA > 1.5x KPI",
+                "entity_level": "campaign",
+                "conditions": [{"metric": "cpa", "operator": "gt", "kpi_multiplier": 1.5}],
+                "observation_days": 7,
+                "min_evidence": {"min_spend": 100000},
+                "action_type": "recommend_pause",
+                "execution_mode": "recommend",
+                "cooldown_minutes": 360,
+                "scope": {},
+                "enabled": True,
+            },
+        ]
+        kpis = [{"kpi_code": "cpa", "target_value": 100000}]
+        facts = [{"provider": "tiktok", "account_id": "a1", "entity_id": "cmp1", "report_date": today_str, "spend": 250000, "impressions": 5000, "clicks": 50, "conversions": 1}]
+        ents = [{"provider": "tiktok", "account_id": "a1", "entity_level": "campaign", "entity_id": "cmp1", "name": "High CPA Campaign", "currency": "VND"}]
+        existing_recs = []
+        rpc_calls = []
+
+        def mock_fetch(_tok, view, _sel, _ord=None, **_f):
+            if view == "v_optimization_rules":
+                return rules
+            if view == "v_kpi_targets":
+                return kpis
+            if view == "v_optimization_recommendations":
+                return existing_recs
+            if view == "v_business_data_sources":
+                return [{"template_code": "EDURA_MARKETING_V1", "last_synced_at": now_iso, "sync_interval_minutes": 5}]
+            if view == "v_ad_fact_daily":
+                return facts
+            if view == "v_ad_entities":
+                return ents
+            return []
+
+        def mock_rpc(endpoint, _tok, payload):
+            rpc_calls.append((endpoint, payload))
+            existing_recs.append({"id": "rec-1", "rule_id": "rule-1", "entity_ref": {"entity_id": "cmp1"}, "status": "open", "created_at": now_iso})
+            return {"id": "rec-1"}
+
+        # Cycle 1: triggers because CPA (250k) > 1.5 * 100k (150k)
+        res1 = evaluate_scheduled_v6_rules("tok", "t1", fetcher=mock_fetch, rpc_caller=mock_rpc)
+        self.assertEqual(res1["rulesEvaluated"], 1)
+        self.assertEqual(res1["recommendationsCreated"], 1)
+        self.assertEqual(len(rpc_calls), 1)
+
+        # Cycle 2: immediately skipped by cooldown deduplication!
+        res2 = evaluate_scheduled_v6_rules("tok", "t1", fetcher=mock_fetch, rpc_caller=mock_rpc)
+        self.assertEqual(res2["recommendationsCreated"], 0)
+        self.assertEqual(res2["skippedCooldown"], 1)
+
+    def test_v61_semi_auto_action_guardrails_and_bi_xlsx_export(self):
+        logged = []
+
+        def mock_fetch(*_a, **_kw):
+            return [{"provider": "meta", "entity_level": "campaign", "entity_id": "cmp-9", "status": "ACTIVE", "daily_budget": 1000000}]
+
+        def mock_rpc(_ep, _tok, payload):
+            logged.append(payload)
+            return {"id": "act-1"}
+
+        # Ad-level budget adjustment MUST be rejected by guardrail
+        bad = preview_v6_ad_action("tok", "t1", {"provider": "meta", "entityLevel": "ad", "entityId": "ad-1", "actionType": "adjust_budget", "budgetDeltaPct": 10}, fetcher=mock_fetch, rpc_caller=mock_rpc)
+        self.assertFalse(bad["ok"])
+        self.assertEqual(bad["status"], "failed")
+        self.assertTrue(any("campaign" in e for e in bad["guardrailErrors"]))
+
+        # Campaign pause confirmed by Owner is held safely at read-only boundary
+        safe = preview_v6_ad_action("tok", "t1", {"provider": "meta", "entityLevel": "campaign", "entityId": "cmp-9", "actionType": "pause", "ownerConfirmed": True}, fetcher=mock_fetch, rpc_caller=mock_rpc)
+        self.assertTrue(safe["ok"])
+        self.assertEqual(safe["status"], "blocked_read_only")
+        self.assertFalse(safe["writeCapability"]["live_write_enabled"])
+
+        # BI CSV & XLSX export sanity check
+        report = {"view": "sale", "dateRange": {"from": "2026-12-01", "to": "2026-12-07"}, "rows": [{"sale": "thompt", "l1": 10, "mkt_c3": 8, "non_mkt": 2, "l2": 7, "l2_per_l1": 0.7, "l3": 5, "l4": 4, "l4_per_l3": 0.8, "l5": 3, "l5_per_l4": 0.75, "l6": 3, "l7": 1, "l8": 2, "l8_per_l4": 0.5, "paid_any": 3, "cohort_revenue": 15000000, "period_revenue": 12000000}]}
+        csv_bytes, csv_ct, csv_name = export_v6_bi_report(report, "csv")
+        self.assertTrue(csv_bytes.startswith(b"\xef\xbb\xbf"))
+        self.assertIn("thompt", csv_bytes.decode("utf-8"))
+        self.assertIn("text/csv", csv_ct)
+        self.assertTrue(csv_name.endswith(".csv"))
+
+        xlsx_bytes, xlsx_ct, xlsx_name = export_v6_bi_report(report, "xlsx")
+        self.assertTrue(xlsx_bytes.startswith(b"PK\x03\x04"))
+        self.assertIn("spreadsheetml", xlsx_ct)
+        self.assertTrue(xlsx_name.endswith(".xlsx"))
 
 
 if __name__ == "__main__":
