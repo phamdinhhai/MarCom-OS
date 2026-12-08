@@ -4,15 +4,36 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { formatMetricValue } from '@/lib/cloud/ads-metric-catalog';
 import { PlatformBadge, StatusBadge } from '@/components/v5/ads-ui-primitives';
+import { AskAiButton } from '@/components/v7/global-copilot';
+import { useGlobalAnalysis } from '@/lib/cloud/analysis-context';
+import { formatViVnd } from '@/lib/i18n/vi';
 
-type OptTab = 'alerts' | 'rules' | 'agent' | 'kpi';
+type OptTab = 'queue' | 'rules' | 'budget' | 'actions' | 'kpi';
 
-const AGENT_PROMPTS = [
-  'Phân tích toàn bộ Ads Kaiwa và chất lượng C3 trong 30 ngày qua.',
-  'So sánh hiệu quả chăm sóc Sale (L1, L4, L8 và doanh thu thực thu).',
-  'Kiểm tra chất lượng contact theo thời gian qua Nhật (Dưới 3 tháng vs Unknown).',
-  'Xem tỷ lệ chuyển đổi Cohort D7, D14, D30 và các cảnh báo ngân sách cần xử lý ngay.',
+const WORKFLOW_STEPS = [
+  '1. Quan sát',
+  '2. Phát hiện',
+  '3. Chẩn đoán',
+  '4. Đề xuất',
+  '5. Quyết định',
+  '6. Thực thi',
+  '7. Đánh giá D1/D3/D7',
+  '8. Học hỏi',
 ];
+
+const REC_STATUS_LABELS: Record<string, string> = {
+  open: 'Mới phát hiện',
+  new: 'Mới phát hiện',
+  investigating: 'Đang điều tra',
+  ready_for_review: 'Chờ duyệt',
+  confirmed: 'Đã chấp nhận',
+  accepted: 'Đã chấp nhận',
+  dismissed: 'Đã bỏ qua',
+  deferred: 'Hoãn lại',
+  executed: 'Đã thực thi',
+  blocked: 'Bị chặn',
+  evaluated: 'Đã đánh giá',
+};
 
 export function OptimizationClient({
   initialData,
@@ -25,37 +46,43 @@ export function OptimizationClient({
   initialFrom: string;
   initialTo: string;
 }) {
-  const [tab, setTab] = useState<OptTab>('alerts');
+  const { updateState } = useGlobalAnalysis();
+  const [tab, setTab] = useState<OptTab>('queue');
   const [data, setData] = useState<Record<string, unknown> | null>(initialData);
+  const [diagnosis, setDiagnosis] = useState<Record<string, unknown> | null>(null);
+  const [briefing, setBriefing] = useState<Record<string, unknown> | null>(null);
+  const [budgetData, setBudgetData] = useState<Record<string, unknown> | null>(null);
   const [kpis, setKpis] = useState<Array<Record<string, unknown>>>(initialKpis);
 
-  // Rule Builder + Backtest state
-  const [ruleName, setRuleName] = useState('High Cost / No Conversion Guard');
-  const [ruleMetric, setRuleMetric] = useState<string>('cpa');
+  // Rule Builder + Backtest state (AND/OR multi-condition)
+  const [ruleName, setRuleName] = useState('Cảnh báo Giá C3 vượt ngưỡng KPI');
+  const [ruleLogic, setRuleLogic] = useState<'AND' | 'OR'>('AND');
+  const [ruleMetric, setRuleMetric] = useState<string>('cost_per_c3');
   const [ruleOp, setRuleOp] = useState<'gt' | 'lt'>('gt');
-  const [ruleThreshold, setRuleThreshold] = useState(150000);
-  const [ruleKpiMult, setRuleKpiMult] = useState<string>('');
-  const [ruleMinSpend, setRuleMinSpend] = useState(300000);
-  const [ruleObsDays, setRuleObsDays] = useState(3);
+  const [ruleThreshold, setRuleThreshold] = useState(180000);
+  const [ruleKpiMult, setRuleKpiMult] = useState<string>('1.3');
+  const [ruleMinSpend, setRuleMinSpend] = useState(500000);
+  const [ruleObsDays, setRuleObsDays] = useState(7);
   const [ruleAction, setRuleAction] = useState<'alert' | 'recommend_pause' | 'recommend_scale'>('recommend_pause');
   const [backtestRes, setBacktestRes] = useState<Record<string, unknown> | null>(null);
   const [evalRes, setEvalRes] = useState<Record<string, unknown> | null>(null);
 
+  // Budget Planner state
+  const [budgetCadence, setBudgetCadence] = useState<'daily' | 'weekly' | 'monthly'>('monthly');
+  const [budgetTarget, setBudgetTarget] = useState<number>(200000000);
+
   // Semi-Auto Action Preview state
-  const [actProvider, setActProvider] = useState<'meta' | 'tiktok'>('meta');
+  const [actProvider, setActProvider] = useState<'meta' | 'tiktok'>('tiktok');
   const [actLevel, setActLevel] = useState<'campaign' | 'adset' | 'ad'>('campaign');
   const [actEntityId, setActEntityId] = useState('');
   const [actType, setActType] = useState<'pause' | 'resume' | 'adjust_budget'>('pause');
-  const [actBudgetDelta, setActBudgetDelta] = useState<number>(10);
+  const [actBudgetDelta, setActBudgetDelta] = useState<number>(15);
   const [actPreviewRes, setActPreviewRes] = useState<Record<string, unknown> | null>(null);
-
-  // AI Agent state
-  const [question, setQuestion] = useState(AGENT_PROMPTS[0]!);
-  const [agentRes, setAgentRes] = useState<Record<string, unknown> | null>(null);
+  const [actionEvals, setActionEvals] = useState<Array<Record<string, unknown>>>([]);
 
   // KPI Target form state
   const [kpiCode, setKpiCode] = useState('cost_per_c3');
-  const [kpiLabel, setKpiLabel] = useState('Target Cost / C3 (Kaiwa JP)');
+  const [kpiLabel, setKpiLabel] = useState('Mục tiêu Giá C3 (Kaiwa Nhật Bản)');
   const [kpiVal, setKpiVal] = useState(150000);
   const [kpiProduct, setKpiProduct] = useState('kaiwa');
   const [kpiMarket, setKpiMarket] = useState('jp');
@@ -65,24 +92,135 @@ export function OptimizationClient({
   const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
-    const [optRes, srcRes] = await Promise.all([
+    const [optRes, diagRes, briefRes, srcRes] = await Promise.all([
       fetch('/api/marcom/v6/optimization', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'alerts', dateRange: { from: initialFrom, to: initialTo } }),
       }),
+      fetch('/api/marcom/v6/optimization', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'diagnosis', dateRange: { from: initialFrom, to: initialTo } }),
+      }),
+      fetch('/api/marcom/v6/optimization', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'briefings_list' }),
+      }),
       fetch('/api/marcom/v6/sources', { cache: 'no-store' }),
     ]);
     if (optRes.ok) setData((await optRes.json()) as Record<string, unknown>);
+    if (diagRes.ok) {
+      const d = (await diagRes.json()) as Record<string, unknown>;
+      setDiagnosis(d);
+      const dr = d.dataReadiness as { label?: string; contactMappingRate?: number } | undefined;
+      if (dr) {
+        updateState({
+          dataReadinessLabel: dr.label ?? null,
+          attributionMappingRate: typeof dr.contactMappingRate === 'number' ? dr.contactMappingRate : null,
+        });
+      }
+    }
+    if (briefRes.ok) {
+      const b = (await briefRes.json()) as { briefings?: Array<Record<string, unknown>> };
+      if (b.briefings?.[0]) setBriefing(b.briefings[0]);
+    }
     if (srcRes.ok) {
       const s = (await srcRes.json()) as { db?: { kpiTargets?: Array<Record<string, unknown>> } };
       if (s.db?.kpiTargets) setKpis(s.db.kpiTargets);
     }
-  }, [initialFrom, initialTo]);
+  }, [initialFrom, initialTo, updateState]);
+
+  const loadBudget = useCallback(async () => {
+    const res = await fetch('/api/marcom/v6/optimization', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'budget_plan',
+        cadence: budgetCadence,
+        totalTargetBudget: budgetTarget,
+        dateRange: { from: initialFrom, to: initialTo },
+      }),
+    });
+    if (res.ok) setBudgetData((await res.json()) as Record<string, unknown>);
+  }, [budgetCadence, budgetTarget, initialFrom, initialTo]);
 
   useEffect(() => {
-    if (!initialData) void reload();
-  }, [initialData, reload]);
+    void reload();
+  }, [reload]);
+
+  useEffect(() => {
+    if (tab === 'budget' && !budgetData) void loadBudget();
+  }, [tab, budgetData, loadBudget]);
+
+  const generateBriefingNow = async () => {
+    setBusy('briefing');
+    setError(null);
+    try {
+      const res = await fetch('/api/marcom/v6/optimization', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'briefing', kind: 'on_demand' }),
+      });
+      const body = (await res.json()) as { briefing?: Record<string, unknown>; error?: string };
+      if (!res.ok) throw new Error(body.error ?? 'Không thể tạo bản tin.');
+      if (body.briefing) setBriefing(body.briefing);
+      setNotice('Đã tạo và lưu bản tin hiệu suất MarCom OS vào PostgreSQL.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Tạo bản tin thất bại.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const runScheduledRulesNow = async () => {
+    setBusy('eval_rules');
+    setNotice(null);
+    setError(null);
+    try {
+      const res = await fetch('/api/marcom/v6/optimization', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'evaluate_rules' }),
+      });
+      const body = (await res.json()) as Record<string, unknown> & { error?: string };
+      if (!res.ok) throw new Error(body.error ?? 'Đánh giá quy tắc thất bại.');
+      setEvalRes(body);
+      setNotice(
+        `Đã đánh giá ${Number(body.rulesEvaluated ?? 0)} quy tắc: tạo ${Number(body.recommendationsCreated ?? 0)} đề xuất mới, bỏ qua ${Number(body.skippedCooldown ?? 0)} (đang cooldown).`,
+      );
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Đánh giá quy tắc thất bại.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const updateRecommendationStatus = async (rec: Record<string, unknown>, nextStatus: string) => {
+    setBusy(`rec:${String(rec.id)}`);
+    setError(null);
+    try {
+      const res = await fetch('/api/marcom/v6/optimization', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'manage',
+          kind: 'recommendation',
+          action: 'upsert',
+          item: { ...rec, status: nextStatus },
+        }),
+      });
+      if (!res.ok) throw new Error('Không thể cập nhật trạng thái đề xuất.');
+      setNotice(`Đã chuyển đề xuất sang trạng thái "${REC_STATUS_LABELS[nextStatus] ?? nextStatus}".`);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Cập nhật thất bại.');
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const runBacktest = async () => {
     setBusy('backtest');
@@ -102,10 +240,10 @@ export function OptimizationClient({
         }),
       });
       const body = (await res.json()) as Record<string, unknown> & { error?: string };
-      if (!res.ok) throw new Error(body.error ?? 'Backtest failed.');
+      if (!res.ok) throw new Error(body.error ?? 'Backtest thất bại.');
       setBacktestRes(body);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Backtest failed.');
+      setError(err instanceof Error ? err.message : 'Backtest thất bại.');
     } finally {
       setBusy(null);
     }
@@ -124,8 +262,9 @@ export function OptimizationClient({
           kind: 'rule',
           action: 'upsert',
           item: {
-            name: ruleName.trim() || 'Untitled Rule',
+            name: ruleName.trim() || 'Quy tắc tối ưu mới',
             entity_level: 'campaign',
+            scope: { logic: ruleLogic },
             conditions: [
               {
                 metric: ruleMetric,
@@ -142,59 +281,42 @@ export function OptimizationClient({
           },
         }),
       });
-      if (!res.ok) throw new Error('Failed to save rule.');
-      setNotice(`Saved optimization rule "${ruleName}".`);
+      if (!res.ok) throw new Error('Không thể lưu quy tắc.');
+      setNotice(`Đã lưu quy tắc "${ruleName}" (Chế độ đề xuất).`);
       await reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Save rule failed.');
+      setError(err instanceof Error ? err.message : 'Lưu quy tắc thất bại.');
     } finally {
       setBusy(null);
     }
   };
 
-  const runScheduledRulesNow = async () => {
-    setBusy('eval_rules');
-    setNotice(null);
-    setError(null);
-    try {
-      const res = await fetch('/api/marcom/v6/optimization', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'evaluate_rules' }),
-      });
-      const body = (await res.json()) as Record<string, unknown> & { error?: string };
-      if (!res.ok) throw new Error(body.error ?? 'Rule evaluation failed.');
-      setEvalRes(body);
-      setNotice(
-        `Evaluated ${Number(body.rulesEvaluated ?? 0)} rule(s): created ${Number(body.recommendationsCreated ?? 0)} recommendation(s), skipped ${Number(body.skippedCooldown ?? 0)} (cooldown).`,
-      );
-      await reload();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Rule evaluation failed.');
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const updateRecommendationStatus = async (rec: Record<string, unknown>, nextStatus: 'confirmed' | 'dismissed') => {
-    setBusy(`rec:${String(rec.id)}`);
+  const saveBudgetPlan = async () => {
+    setBusy('save_budget');
     setError(null);
     try {
       const res = await fetch('/api/marcom/v6/optimization', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          mode: 'manage',
-          kind: 'recommendation',
-          action: 'upsert',
-          item: { ...rec, status: nextStatus },
+          mode: 'budget_save',
+          item: {
+            name: `Kế hoạch ngân sách ${budgetCadence === 'monthly' ? 'Tháng' : budgetCadence === 'weekly' ? 'Tuần' : 'Ngày'} (${initialFrom})`,
+            cadence: budgetCadence,
+            period_start: initialFrom,
+            period_end: initialTo,
+            total_target_budget: budgetTarget,
+            allocations: (budgetData?.platformAllocations as unknown[]) ?? [],
+            notes: 'Gợi ý phân bổ từ MarCom OS V7 — chờ xác nhận thủ công trên nền tảng.',
+            status: 'active',
+          },
         }),
       });
-      if (!res.ok) throw new Error('Failed to update recommendation.');
-      setNotice(`Recommendation marked as ${nextStatus}.`);
-      await reload();
+      if (!res.ok) throw new Error('Không thể lưu kế hoạch ngân sách.');
+      setNotice('Đã lưu kế hoạch ngân sách vào PostgreSQL.');
+      await loadBudget();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Update failed.');
+      setError(err instanceof Error ? err.message : 'Lưu kế hoạch thất bại.');
     } finally {
       setBusy(null);
     }
@@ -202,7 +324,7 @@ export function OptimizationClient({
 
   const runActionPreview = async (ownerConfirmed: boolean) => {
     if (!actEntityId.trim()) {
-      setError('Enter a Campaign, Ad Set, or Ad ID to preview.');
+      setError('Vui lòng nhập Entity ID (Campaign / Ad Set / Ad) để xem trước.');
       return;
     }
     setBusy(ownerConfirmed ? 'act_confirm' : 'act_preview');
@@ -223,12 +345,33 @@ export function OptimizationClient({
         }),
       });
       const body = (await res.json()) as Record<string, unknown> & { error?: string };
-      if (!res.ok) throw new Error(body.error ?? 'Action preview failed.');
+      if (!res.ok) throw new Error(body.error ?? 'Xem trước hành động thất bại.');
       setActPreviewRes(body);
-      setNotice(String(body.note ?? 'Action preview recorded in audit ledger.'));
+      setNotice(String(body.note ?? 'Đã ghi nhật ký xem trước hành động.'));
       await reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Action preview failed.');
+      setError(err instanceof Error ? err.message : 'Xem trước hành động thất bại.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const evaluateActionsNow = async () => {
+    setBusy('eval_actions');
+    setError(null);
+    try {
+      const res = await fetch('/api/marcom/v6/optimization', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'evaluate_actions' }),
+      });
+      const body = (await res.json()) as { evaluatedCount?: number; actions?: Array<Record<string, unknown>>; error?: string };
+      if (!res.ok) throw new Error(body.error ?? 'Không thể đánh giá sau hành động.');
+      setActionEvals(body.actions ?? []);
+      setNotice(`Đã cập nhật đánh giá D1/D3/D7 cho ${Number(body.evaluatedCount ?? 0)} hành động.`);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Đánh giá thất bại.');
     } finally {
       setBusy(null);
     }
@@ -242,30 +385,8 @@ export function OptimizationClient({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'manage', kind: 'rule', action: 'disable_all', item: {} }),
       });
-      setNotice('Emergency Kill Switch activated: All automation rules disabled.');
+      setNotice('Đã kích hoạt Công tắc khẩn cấp (Kill Switch): Tắt toàn bộ quy tắc tự động.');
       await reload();
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const askAgent = async (promptText?: string) => {
-    const q = (promptText ?? question).trim();
-    if (!q) return;
-    setQuestion(q);
-    setBusy('agent');
-    setError(null);
-    try {
-      const res = await fetch('/api/marcom/v6/optimization', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'agent', question: q, dateRange: { from: initialFrom, to: initialTo } }),
-      });
-      const body = (await res.json()) as Record<string, unknown> & { error?: string };
-      if (!res.ok) throw new Error(body.error ?? 'AI Agent failed.');
-      setAgentRes(body);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'AI Agent query failed.');
     } finally {
       setBusy(null);
     }
@@ -294,56 +415,81 @@ export function OptimizationClient({
           },
         }),
       });
-      if (!res.ok) throw new Error('Failed to save KPI target.');
-      setNotice(`Saved KPI Target "${kpiLabel}".`);
+      if (!res.ok) throw new Error('Không thể lưu mục tiêu KPI.');
+      setNotice(`Đã lưu mục tiêu KPI "${kpiLabel}".`);
       await reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save KPI target.');
+      setError(err instanceof Error ? err.message : 'Lưu KPI thất bại.');
     } finally {
       setBusy(null);
     }
   };
 
-  const alerts = (data?.alerts ?? []) as Array<Record<string, unknown>>;
+  const decisionQueue = (diagnosis?.decisionQueue as Array<Record<string, unknown>>) ?? [];
+  const dataReadiness = (diagnosis?.dataReadiness as { level?: string; label?: string; contactMappingRate?: number; paymentAllocationRate?: number; reasons?: string[] }) ?? null;
   const recommendations = (data?.recommendations ?? []) as Array<Record<string, unknown>>;
   const rules = (data?.rules ?? []) as Array<Record<string, unknown>>;
-  const actions = (data?.actions ?? []) as Array<Record<string, unknown>>;
+  const actions = (actionEvals.length > 0 ? actionEvals : (data?.actions ?? [])) as Array<Record<string, unknown>>;
 
   return (
     <div className="v5-page">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>
-            Optimization, Rule Engine &amp; AI Marketing Agent
+            Trung tâm tối ưu &amp; Ra quyết định Quảng cáo
           </h1>
           <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
-            Monitor → Analyze → Backtest → Recommend → Confirm · Provider ad writes remain safely DISABLED by default
+            Không gian tối ưu hợp nhất · Ranh giới Read-Only mặc định · Mọi thao tác ghi nền tảng đều cần xác nhận Chủ sở hữu
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-sm btn-ghost"
-          style={{ borderColor: '#fca5a5', color: '#b91c1c', fontWeight: 700 }}
-          disabled={busy !== null}
-          onClick={() => void disableAllAutomation()}
-        >
-          Disable All Automation (Kill Switch)
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          {dataReadiness?.label && (
+            <span className={`v7-readiness-badge is-${dataReadiness.level ?? 'partial'}`}>
+              Độ sẵn sàng dữ liệu: {dataReadiness.label}
+            </span>
+          )}
+          <AskAiButton
+            label="Hỏi Copilot tối ưu hôm nay"
+            prompt="Phân tích hàng đợi quyết định tối ưu hiện tại, chỉ ra 3 hành động quan trọng nhất kèm rủi ro và tỷ lệ Tracking Coverage."
+          />
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            style={{ borderColor: '#fca5a5', color: '#b91c1c', fontWeight: 700 }}
+            disabled={busy !== null}
+            onClick={() => void disableAllAutomation()}
+          >
+            Tắt toàn bộ tự động (Kill Switch)
+          </button>
+        </div>
+      </div>
+
+      {/* Unified V7 Optimization Workflow Strip */}
+      <div className="v7-workflow-strip" aria-label="Quy trình tối ưu 8 bước">
+        {WORKFLOW_STEPS.map((st, idx) => (
+          <span key={st} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span className="v7-workflow-step">{st}</span>
+            {idx < WORKFLOW_STEPS.length - 1 && <span aria-hidden="true">→</span>}
+          </span>
+        ))}
       </div>
 
       {/* Tabs */}
       <div className="v5-tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={tab === 'alerts'} className={`v5-tab ${tab === 'alerts' ? 'is-active' : ''}`} onClick={() => setTab('alerts')}>
-          Alert Center ({alerts.length})
+        <button type="button" role="tab" aria-selected={tab === 'queue'} className={`v5-tab ${tab === 'queue' ? 'is-active' : ''}`} onClick={() => setTab('queue')}>
+          Hàng đợi quyết định ({decisionQueue.length + recommendations.length})
         </button>
         <button type="button" role="tab" aria-selected={tab === 'rules'} className={`v5-tab ${tab === 'rules' ? 'is-active' : ''}`} onClick={() => setTab('rules')}>
-          Rules &amp; Backtesting ({rules.length})
+          Quy tắc tự động &amp; Backtest ({rules.length})
         </button>
-        <button type="button" role="tab" aria-selected={tab === 'agent'} className={`v5-tab ${tab === 'agent' ? 'is-active' : ''}`} onClick={() => setTab('agent')}>
-          AI Marketing Agent
+        <button type="button" role="tab" aria-selected={tab === 'budget'} className={`v5-tab ${tab === 'budget' ? 'is-active' : ''}`} onClick={() => setTab('budget')}>
+          Kế hoạch ngân sách
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'actions'} className={`v5-tab ${tab === 'actions' ? 'is-active' : ''}`} onClick={() => setTab('actions')}>
+          Thực thi bán tự động &amp; Đánh giá D1/D3/D7 ({actions.length})
         </button>
         <button type="button" role="tab" aria-selected={tab === 'kpi'} className={`v5-tab ${tab === 'kpi' ? 'is-active' : ''}`} onClick={() => setTab('kpi')}>
-          KPI Targets ({kpis.length}) &amp; Action Ledger
+          Mục tiêu KPI ({kpis.length})
         </button>
       </div>
 
@@ -358,29 +504,129 @@ export function OptimizationClient({
         </div>
       )}
 
-      {/* TAB 1: ALERT CENTER */}
-      {tab === 'alerts' && (
+      {/* TAB 1: DECISION QUEUE & PROACTIVE DAILY BRIEFING */}
+      {tab === 'queue' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-            <div style={{ fontSize: '0.84rem', color: '#475569' }}>
-              Live anomalies ({alerts.length}) + Persisted rule/AI recommendations ({recommendations.length})
+          {/* Proactive Daily Marketing Briefing */}
+          <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1rem' }}>Bản tin Marketing chủ động hàng ngày</h2>
+                <p style={{ margin: '2px 0 0', fontSize: '0.76rem', color: '#64748b' }}>
+                  Tổng hợp từ cảnh báo tất định và dữ liệu tổng hợp thực tế — không gọi LLM lãng phí trên mỗi vòng lịch.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null} onClick={() => void generateBriefingNow()}>
+                  {busy === 'briefing' ? 'Đang tổng hợp...' : 'Tạo bản tin ngay'}
+                </button>
+                <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void runScheduledRulesNow()}>
+                  {busy === 'eval_rules' ? 'Đang chạy quy tắc...' : 'Chạy quy tắc tự động ngay'}
+                </button>
+              </div>
             </div>
-            <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void runScheduledRulesNow()}>
-              {busy === 'eval_rules' ? 'Evaluating Rules...' : 'Run Scheduled Rules Now'}
-            </button>
-          </div>
-          {evalRes && (
-            <div style={{ padding: '8px 12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: '0.78rem', color: '#334155' }}>
-              Last evaluation: <strong>{Number(evalRes.rulesEvaluated ?? 0)}</strong> rule(s) evaluated ·{' '}
-              <strong>{Number(evalRes.recommendationsCreated ?? 0)}</strong> new recommendation(s) ·{' '}
-              <strong>{Number(evalRes.skippedCooldown ?? 0)}</strong> skipped (cooldown) · Sheets stale:{' '}
-              <strong>{evalRes.sheetsStale ? 'YES' : 'NO'}</strong>
-            </div>
-          )}
+            {briefing ? (
+              <pre style={{ margin: 0, padding: 12, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: '0.82rem', lineHeight: 1.55 }}>
+                {String(briefing.summary_md ?? '')}
+              </pre>
+            ) : (
+              <div style={{ fontSize: '0.8rem', color: '#64748b' }}>
+                Chưa có bản tin hôm nay. Bấm &ldquo;Tạo bản tin ngay&rdquo; để tổng hợp nhanh các thay đổi quan trọng và đề xuất ưu tiên.
+              </div>
+            )}
+            {evalRes && (
+              <div style={{ padding: '8px 10px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 6, fontSize: '0.76rem', color: '#166534' }}>
+                Lần chạy quy tắc gần nhất: Đánh giá <strong>{Number(evalRes.rulesEvaluated ?? 0)}</strong> quy tắc · Tạo mới <strong>{Number(evalRes.recommendationsCreated ?? 0)}</strong> đề xuất · Bỏ qua cooldown <strong>{Number(evalRes.skippedCooldown ?? 0)}</strong>.
+              </div>
+            )}
+          </section>
 
+          {/* Multi-Layer Prioritized Decision Queue */}
+          <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1rem' }}>Hàng đợi quyết định đa lớp ({decisionQueue.length})</h2>
+                <p style={{ margin: '2px 0 0', fontSize: '0.76rem', color: '#64748b' }}>
+                  Tách biệt rõ tín hiệu hiệu suất và độ tin cậy dữ liệu · Nhóm trùng lặp theo đối tượng và vấn đề.
+                </p>
+              </div>
+            </div>
+            {decisionQueue.length === 0 ? (
+              <div style={{ padding: 20, textAlign: 'center', color: '#64748b', fontSize: '0.84rem' }}>
+                Không phát hiện điểm bất thường ưu tiên trong khoảng thời gian đã chọn.
+              </div>
+            ) : (
+              decisionQueue.slice(0, 15).map((item) => {
+                const metrics = (item.observedMetrics as Record<string, number | null>) ?? {};
+                const ent = ((item.affectedEntities as Array<{ entityId?: string; name?: string }>) ?? [])[0];
+                return (
+                  <div
+                    key={String(item.dedupKey)}
+                    style={{
+                      padding: 12,
+                      borderRadius: 8,
+                      border: `1px solid ${item.severity === 'critical' ? '#fca5a5' : item.severity === 'opportunity' ? '#86efac' : '#e2e8f0'}`,
+                      background: '#fcfcfd',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <PlatformBadge platform={String(item.platform ?? '')} />
+                        <StatusBadge status={item.severity === 'critical' ? 'ERROR' : item.severity === 'opportunity' ? 'ACTIVE' : 'PAUSED'} />
+                        <strong style={{ fontSize: '0.88rem' }}>{String(item.title)}</strong>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <AskAiButton
+                          size="xs"
+                          label="Phân tích sâu"
+                          prompt={`Giải thích chi tiết và đề xuất hành động cho chiến dịch "${ent?.name ?? ''}" (ID: ${ent?.entityId ?? ''}, nền tảng ${String(item.platform ?? '')}): ${String(item.title)}.`}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          onClick={() => {
+                            setActProvider(item.platform === 'meta' ? 'meta' : 'tiktok');
+                            setActLevel('campaign');
+                            setActEntityId(String(ent?.entityId ?? ''));
+                            setActType(item.proposedActionType === 'adjust_budget' ? 'adjust_budget' : 'pause');
+                            setTab('actions');
+                          }}
+                        >
+                          Xem trước hành động
+                        </button>
+                        {typeof item.deepLink === 'string' && (
+                          <Link href={item.deepLink} className="btn btn-sm btn-ghost">Mở Quảng cáo →</Link>
+                        )}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: '0.76rem', color: '#334155' }}>
+                      <span>Chi tiêu: <strong>{formatViVnd(metrics.spend)}</strong></span>
+                      <span>C3: <strong>{metrics.c3 ?? 0}</strong></span>
+                      <span>Giá C3: <strong>{formatViVnd(metrics.cost_per_c3)}</strong></span>
+                      <span>Thực thu: <strong>{formatViVnd(metrics.collected_revenue)}</strong></span>
+                      <span>Business ROAS: <strong>{metrics.business_roas != null ? `${metrics.business_roas.toFixed(2)}x` : '—'}</strong></span>
+                      <span style={{ color: '#0369a1' }}>Tín hiệu: <strong>{String(item.performanceSignal ?? '')}</strong></span>
+                      <span style={{ color: '#92400e' }}>Độ tin cậy: <strong>{String(item.dataConfidence ?? '')}</strong></span>
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: '#0f172a' }}>
+                      <strong>Khuyến nghị:</strong> {String(item.recommendedAction ?? '')}
+                    </div>
+                    <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                      <strong>Giả thuyết lợi ích:</strong> {String(item.expectedBenefitHypothesis ?? '')} · <strong>Rủi ro:</strong> {((item.risks as string[]) ?? []).join(' ')}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </section>
+
+          {/* Persisted Rule/AI Recommendations with full V7 status lifecycle */}
           {recommendations.length > 0 && (
-            <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <h2 style={{ margin: 0, fontSize: '0.96rem' }}>Persisted Recommendations Queue ({recommendations.length})</h2>
+            <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <h2 style={{ margin: 0, fontSize: '0.96rem' }}>Đề xuất đã lưu từ Quy tắc &amp; Copilot ({recommendations.length})</h2>
               {recommendations.slice(0, 15).map((rec) => (
                 <div
                   key={String(rec.id)}
@@ -398,171 +644,126 @@ export function OptimizationClient({
                 >
                   <div>
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 3 }}>
-                      <StatusBadge status={rec.status === 'confirmed' ? 'ACTIVE' : rec.status === 'dismissed' ? 'PAUSED' : 'ERROR'} />
+                      <StatusBadge status={rec.status === 'confirmed' || rec.status === 'accepted' ? 'ACTIVE' : rec.status === 'dismissed' ? 'PAUSED' : 'ERROR'} />
                       <code style={{ fontSize: '0.72rem' }}>{String(rec.source)}</code>
-                      <span style={{ fontSize: '0.72rem', color: '#64748b' }}>{String(rec.status)}</span>
+                      <span style={{ fontSize: '0.74rem', fontWeight: 600 }}>{REC_STATUS_LABELS[String(rec.status)] ?? String(rec.status)}</span>
                     </div>
-                    <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{String(rec.title)}</div>
-                    <div style={{ fontSize: '0.78rem', color: '#475569' }}>{String(rec.summary ?? '')}</div>
+                    <div style={{ fontWeight: 700, fontSize: '0.86rem' }}>{String(rec.title)}</div>
+                    <div style={{ fontSize: '0.76rem', color: '#475569' }}>{String(rec.summary ?? '')}</div>
                   </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    {rec.status === 'open' && (
-                      <>
-                        <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void updateRecommendationStatus(rec, 'confirmed')}>
-                          Confirm
-                        </button>
-                        <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null} onClick={() => void updateRecommendationStatus(rec, 'dismissed')}>
-                          Dismiss
-                        </button>
-                      </>
-                    )}
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null} onClick={() => void updateRecommendationStatus(rec, 'investigating')}>Điều tra</button>
+                    <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void updateRecommendationStatus(rec, 'confirmed')}>Chấp nhận</button>
+                    <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null} onClick={() => void updateRecommendationStatus(rec, 'deferred')}>Hoãn</button>
+                    <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null} onClick={() => void updateRecommendationStatus(rec, 'dismissed')}>Bỏ qua</button>
                   </div>
                 </div>
               ))}
             </section>
           )}
-
-          {alerts.length === 0 ? (
-            <div style={{ padding: 28, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, textAlign: 'center', color: '#64748b' }}>
-              No critical anomalies detected for the selected window.
-            </div>
-          ) : (
-            alerts.map((a) => (
-              <div
-                key={String(a.id)}
-                style={{
-                  background: '#fff',
-                  border: `1px solid ${a.severity === 'critical' ? '#fca5a5' : a.severity === 'opportunity' ? '#86efac' : '#e2e8f0'}`,
-                  borderRadius: 10,
-                  padding: '12px 16px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 12,
-                  flexWrap: 'wrap',
-                }}
-              >
-                <div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
-                    <StatusBadge status={a.severity === 'critical' ? 'ERROR' : a.severity === 'opportunity' ? 'ACTIVE' : 'PAUSED'} />
-                    <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: '#64748b', fontWeight: 700 }}>{String(a.category)}</span>
-                  </div>
-                  <div style={{ fontWeight: 700, fontSize: '0.92rem', color: '#0f172a' }}>{String(a.title)}</div>
-                  <div style={{ fontSize: '0.8rem', color: '#475569', marginTop: 2 }}>{String(a.summary)}</div>
-                </div>
-                {typeof a.deepLink === 'string' && (
-                  <Link href={a.deepLink} className="btn btn-sm btn-ghost">Inspect →</Link>
-                )}
-              </div>
-            ))
-          )}
         </div>
       )}
 
-      {/* TAB 2: RULE BUILDER & POINT-IN-TIME BACKTESTING */}
+      {/* TAB 2: INTELLIGENT RULES & BACKTESTING */}
       {tab === 'rules' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <h2 style={{ margin: 0, fontSize: '1rem' }}>Create Deterministic Rule &amp; Run Historical Backtest</h2>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <h2 style={{ margin: 0, fontSize: '1rem' }}>Thiết lập Quy tắc tự động (AND/OR · Ngưỡng KPI) &amp; Backtest lịch sử</h2>
+              <AskAiButton
+                label="Soạn quy tắc bằng Tiếng Việt qua Copilot"
+                prompt="Hãy giúp tôi soạn 1 quy tắc tự động bằng tiếng Việt: cảnh báo và đề xuất tạm dừng chiến dịch khi Giá C3 vượt 1.3 lần KPI và chi tiêu tối thiểu 500.000 VND trong 7 ngày."
+              />
+            </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
               <label style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                Rule Name
+                Tên quy tắc
                 <input value={ruleName} onChange={(e) => setRuleName(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }} />
               </label>
               <label style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                Metric
+                Logic điều kiện
+                <select value={ruleLogic} onChange={(e) => setRuleLogic(e.target.value as 'AND' | 'OR')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }}>
+                  <option value="AND">Thỏa TẤT CẢ (AND)</option>
+                  <option value="OR">Thỏa BẤT KỲ (OR)</option>
+                </select>
+              </label>
+              <label style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                Chỉ số đánh giá
                 <select value={ruleMetric} onChange={(e) => setRuleMetric(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }}>
-                  <option value="cpa">CPA / Cost per Conv (VND)</option>
-                  <option value="cost_per_c3">Cost / C3 (VND · Business)</option>
-                  <option value="l2_per_c3">L2/C3 Quality (ratio · Business)</option>
-                  <option value="pl_pct">PL % (Spend/Tuition · Business)</option>
-                  <option value="business_roas">Business ROAS (x · Business)</option>
+                  <option value="cost_per_c3">Giá C3 (VND · Kinh doanh)</option>
+                  <option value="l2_per_c3">Tỷ lệ L2/C3 (Kinh doanh)</option>
+                  <option value="pl_pct">PL % (Chi phí / Thực thu)</option>
+                  <option value="business_roas">Business ROAS (x)</option>
+                  <option value="cpa">CPA nền tảng (VND)</option>
                   <option value="cpc">CPC (VND)</option>
-                  <option value="ctr">CTR (ratio)</option>
-                  <option value="spend">Window Spend (VND)</option>
+                  <option value="ctr">CTR (tỷ lệ)</option>
+                  <option value="spend">Chi tiêu trong cửa sổ (VND)</option>
                 </select>
               </label>
               <label style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                Condition
+                Điều kiện
                 <select value={ruleOp} onChange={(e) => setRuleOp(e.target.value as 'gt' | 'lt')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }}>
-                  <option value="gt">Greater than (&gt;)</option>
-                  <option value="lt">Less than (&lt;)</option>
+                  <option value="gt">Lớn hơn (&gt;)</option>
+                  <option value="lt">Nhỏ hơn (&lt;)</option>
                 </select>
               </label>
               <label style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                Threshold
+                Ngưỡng cố định
                 <input type="number" value={ruleThreshold} onChange={(e) => setRuleThreshold(Number(e.target.value))} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }} />
               </label>
               <label style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                KPI Multiplier (optional, e.g. 1.5)
-                <input type="text" placeholder="e.g. 1.5x KPI" value={ruleKpiMult} onChange={(e) => setRuleKpiMult(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }} />
+                Hệ số theo KPI (tùy chọn)
+                <input type="text" placeholder="VD: 1.3 (130% KPI)" value={ruleKpiMult} onChange={(e) => setRuleKpiMult(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }} />
               </label>
               <label style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                Min Spend (VND)
+                Chi tiêu tối thiểu (VND)
                 <input type="number" value={ruleMinSpend} onChange={(e) => setRuleMinSpend(Number(e.target.value))} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }} />
               </label>
               <label style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                Observation Window (days)
+                Cửa sổ quan sát (ngày)
                 <input type="number" value={ruleObsDays} onChange={(e) => setRuleObsDays(Number(e.target.value))} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }} />
               </label>
               <label style={{ fontSize: '0.78rem', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                Recommended Action
+                Hành động đề xuất
                 <select value={ruleAction} onChange={(e) => setRuleAction(e.target.value as 'alert' | 'recommend_pause' | 'recommend_scale')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }}>
-                  <option value="alert">Alert only</option>
-                  <option value="recommend_pause">Recommend Pause</option>
-                  <option value="recommend_scale">Recommend Scale</option>
+                  <option value="alert">Chỉ cảnh báo</option>
+                  <option value="recommend_pause">Đề xuất tạm dừng</option>
+                  <option value="recommend_scale">Đề xuất tăng ngân sách</option>
                 </select>
               </label>
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null} onClick={() => void runBacktest()}>
-                {busy === 'backtest' ? 'Backtesting 21D...' : 'Run Point-in-Time Backtest (21D)'}
+                {busy === 'backtest' ? 'Đang backtest 21 ngày...' : 'Chạy Backtest lịch sử (21 ngày)'}
               </button>
               <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void saveRule()}>
-                {busy === 'save_rule' ? 'Saving...' : 'Save Rule (Recommend Mode)'}
+                {busy === 'save_rule' ? 'Đang lưu...' : 'Lưu quy tắc (Chế độ Đề xuất)'}
               </button>
             </div>
 
             {backtestRes && (
               <div style={{ padding: 12, background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8 }}>
                 <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: '0.84rem', marginBottom: 8 }}>
-                  <span>Campaigns evaluated: <strong>{Number(backtestRes.entitiesEvaluated ?? 0)}</strong></span>
-                  <span>Triggered: <strong>{Number(backtestRes.triggeredCount ?? 0)}</strong></span>
-                  <span>Later converted after trigger: <strong>{Number(backtestRes.laterConvertedCount ?? 0)}</strong></span>
-                  <span>Potential false-positive rate: <strong>{formatMetricValue('ctr', backtestRes.potentialFalsePositiveRate as number | null, 'VND')}</strong></span>
+                  <span>Chiến dịch kiểm tra: <strong>{Number(backtestRes.entitiesEvaluated ?? 0)}</strong></span>
+                  <span>Kích hoạt: <strong>{Number(backtestRes.triggeredCount ?? 0)}</strong></span>
+                  <span>Chuyển đổi sau đó: <strong>{Number(backtestRes.laterConvertedCount ?? 0)}</strong></span>
+                  <span>Tỷ lệ báo động giả tiềm năng: <strong>{formatMetricValue('ctr', backtestRes.potentialFalsePositiveRate as number | null, 'VND')}</strong></span>
                 </div>
-                <p style={{ margin: '0 0 8px', fontSize: '0.74rem', color: '#64748b' }}>{String(backtestRes.disclaimer)}</p>
-                {((backtestRes.triggers as Array<Record<string, unknown>>) ?? []).length > 0 && (
-                  <table className="v5-table">
-                    <thead><tr><th>Campaign</th><th>Platform</th><th>Trigger Date</th><th className="is-num">Window Spend</th><th className="is-num">Metric</th><th className="is-num">Later Conv.</th></tr></thead>
-                    <tbody>
-                      {((backtestRes.triggers as Array<Record<string, unknown>>) ?? []).slice(0, 10).map((t) => (
-                        <tr key={`${t.provider}:${t.entityId}`}>
-                          <td><strong>{String(t.name)}</strong></td>
-                          <td><PlatformBadge platform={t.provider as string} /></td>
-                          <td>{String(t.evalDate)}</td>
-                          <td className="is-num">{formatMetricValue('spend', t.windowSpend as number, 'VND')}</td>
-                          <td className="is-num">{Number(t.metricValue ?? 0).toLocaleString()}</td>
-                          <td className="is-num">{Number(t.laterConversions ?? 0)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
+                <p style={{ margin: 0, fontSize: '0.74rem', color: '#64748b' }}>{String(backtestRes.disclaimer)}</p>
               </div>
             )}
           </section>
 
           <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
-            <h2 style={{ margin: '0 0 10px', fontSize: '1rem' }}>Saved Optimization Rules ({rules.length})</h2>
+            <h2 style={{ margin: '0 0 10px', fontSize: '1rem' }}>Danh sách quy tắc đã lưu ({rules.length})</h2>
             <table className="v5-table">
-              <thead><tr><th>Rule</th><th>Level</th><th>Window</th><th>Action</th><th>Mode</th><th>Status</th></tr></thead>
+              <thead><tr><th>Tên quy tắc</th><th>Cấp độ</th><th>Cửa sổ</th><th>Hành động</th><th>Chế độ</th><th>Trạng thái</th></tr></thead>
               <tbody>
-                {rules.length === 0 ? <tr><td colSpan={6} style={{ textAlign: 'center', padding: 18, color: '#64748b' }}>No rules saved yet.</td></tr> : rules.map((r) => (
+                {rules.length === 0 ? <tr><td colSpan={6} style={{ textAlign: 'center', padding: 18, color: '#64748b' }}>Chưa có quy tắc nào.</td></tr> : rules.map((r) => (
                   <tr key={String(r.id)}>
                     <td><strong>{String(r.name)}</strong></td>
                     <td>{String(r.entity_level)}</td>
-                    <td>{String(r.observation_days)}d</td>
+                    <td>{String(r.observation_days)} ngày</td>
                     <td><code>{String(r.action_type)}</code></td>
                     <td><code>{String(r.execution_mode)}</code></td>
                     <td><StatusBadge status={r.enabled ? 'ACTIVE' : 'PAUSED'} /></td>
@@ -574,130 +775,105 @@ export function OptimizationClient({
         </div>
       )}
 
-      {/* TAB 3: AI MARKETING AGENT */}
-      {tab === 'agent' && (
-        <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: '1rem' }}>AI Marketing Intelligence Agent (Read-Only Grounded PostgreSQL Tools)</h2>
-            <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748b' }}>
-              Queries real PostgreSQL Ads + Marketing + Sale metrics via typed internal tools. Zero customer PII passed; never executes unapproved writes.
-            </p>
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {AGENT_PROMPTS.map((p) => (
-              <button key={p} type="button" className="btn btn-sm btn-ghost" onClick={() => void askAgent(p)}>
-                {p}
-              </button>
-            ))}
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <input
-              type="text"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Ask about Meta/TikTok Ads, Cost/C3, Sale L4/L8, Contact Quality, or Cohort ROAS..."
-              style={{ flex: 1, padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '0.86rem' }}
-            />
-            <button type="button" className="btn btn-sm btn-primary" disabled={busy === 'agent'} onClick={() => void askAgent()}>
-              {busy === 'agent' ? 'Analyzing...' : 'Ask Agent'}
-            </button>
-          </div>
-          {agentRes && (
-            <div style={{ padding: 14, background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.76rem' }}>
-                  <StatusBadge status={agentRes.llmMode === 'live_llm_tool_calling' ? 'ACTIVE' : 'PAUSED'} />
-                  <strong>
-                    {agentRes.llmMode === 'live_llm_tool_calling'
-                      ? `Live LLM Tool Calling (${String(agentRes.provider ?? '')} · ${String(agentRes.model ?? '')})`
-                      : `Deterministic Fallback (${String(agentRes.model ?? 'bi-tools')})`}
-                  </strong>
-                  {agentRes.tokensUsed != null && (
-                    <span style={{ color: '#64748b' }}>
-                      Tokens: {Number((agentRes.tokensUsed as Record<string, number>).totalTokens ?? 0).toLocaleString()}
-                    </span>
-                  )}
-                  <span style={{ color: '#047857', fontWeight: 600 }}>PII Redacted</span>
-                </div>
-              </div>
-              {typeof agentRes.fallbackReason === 'string' && agentRes.fallbackReason && (
-                <div style={{ fontSize: '0.74rem', color: '#92400e', background: '#fffbeb', border: '1px solid #fde68a', padding: '6px 10px', borderRadius: 6 }}>
-                  {agentRes.fallbackReason}
-                </div>
-              )}
-              {Array.isArray(agentRes.toolCalls) && agentRes.toolCalls.length > 0 && (
-                <div style={{ fontSize: '0.74rem', color: '#334155', background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 10px' }}>
-                  <div style={{ fontWeight: 700, marginBottom: 4 }}>Structured Read-Only Tools Invoked ({agentRes.toolCalls.length}):</div>
-                  {(agentRes.toolCalls as Array<{ toolName: string; durationMs: number; ok: boolean; summary: string }>).map((tc, idx) => (
-                    <div key={`${tc.toolName}-${idx}`} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '2px 0' }}>
-                      <span>
-                        <code>{tc.toolName}</code> — {tc.summary}
-                      </span>
-                      <span style={{ color: tc.ok ? '#047857' : '#b91c1c', whiteSpace: 'nowrap' }}>
-                        {tc.ok ? 'OK' : 'ERR'} ({tc.durationMs}ms)
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: '0.86rem', lineHeight: 1.55, color: '#0f172a' }}>
-                {String(agentRes.answer ?? agentRes.answerMarkdown ?? '')}
-              </pre>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* TAB 4: KPI TARGETS & ACTION LEDGER */}
-      {tab === 'kpi' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* TAB 3: BUDGET OPTIMIZATION PLANNER */}
+      {tab === 'budget' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <h2 style={{ margin: 0, fontSize: '1rem' }}>KPI Target Management (No Hardcoded 90,000 VND Assumptions)</h2>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-              <select value={kpiCode} onChange={(e) => setKpiCode(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
-                <option value="cost_per_c3">Giá C3 (VND)</option>
-                <option value="l2_per_c3">L2/C3 (%)</option>
-                <option value="l4_per_c3">L4/C3 (%)</option>
-                <option value="l8_per_c3">L8/C3 (%)</option>
-                <option value="business_roas">Business ROAS (x)</option>
-                <option value="pl_pct">PL (%)</option>
-              </select>
-              <input value={kpiLabel} onChange={(e) => setKpiLabel(e.target.value)} placeholder="Target label" style={{ minWidth: 200, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
-              <input type="number" value={kpiVal} onChange={(e) => setKpiVal(Number(e.target.value))} style={{ width: 120, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
-              <select value={kpiProduct} onChange={(e) => setKpiProduct(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
-                <option value="all">All Products</option>
-                <option value="kaiwa">Kaiwa</option>
-                <option value="jlpt">JLPT</option>
-              </select>
-              <select value={kpiMarket} onChange={(e) => setKpiMarket(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
-                <option value="all">All Markets</option>
-                <option value="jp">JP</option>
-                <option value="vn">VN</option>
-              </select>
-              <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void saveKpi()}>
-                Save KPI Target
-              </button>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1rem' }}>Lập kế hoạch &amp; Đề xuất phân bổ ngân sách</h2>
+                <p style={{ margin: '2px 0 0', fontSize: '0.76rem', color: '#64748b' }}>
+                  {String(budgetData?.caveat ?? 'Kịch bản phân bổ mang tính gợi ý; không giả định ROAS giữ nguyên tuyến tính khi tăng ngân sách.')}
+                </p>
+              </div>
+              <AskAiButton
+                label="Nhờ Copilot tối ưu ngân sách"
+                prompt={`Đề xuất kịch bản phân bổ ngân sách ${budgetTarget.toLocaleString('vi-VN')} VND (${budgetCadence}) giữa Meta Ads và TikTok Ads dựa trên dữ liệu thực tế hiện tại.`}
+              />
             </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <select value={budgetCadence} onChange={(e) => setBudgetCadence(e.target.value as 'daily' | 'weekly' | 'monthly')} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1' }}>
+                <option value="daily">Mục tiêu theo Ngày</option>
+                <option value="weekly">Mục tiêu theo Tuần</option>
+                <option value="monthly">Mục tiêu theo Tháng</option>
+              </select>
+              <input type="number" value={budgetTarget} onChange={(e) => setBudgetTarget(Number(e.target.value))} style={{ width: 170, padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1' }} />
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => void loadBudget()}>Tính kịch bản phân bổ</button>
+              <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void saveBudgetPlan()}>Lưu kế hoạch ngân sách</button>
+            </div>
+            {budgetData && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+                <div className="v5-kpi"><div className="v5-kpi-label">Chi tiêu thực tế kỳ phân tích</div><div className="v5-kpi-value">{formatViVnd(budgetData.totalActualSpend as number)}</div></div>
+                <div className="v5-kpi"><div className="v5-kpi-label">Ngân sách kế hoạch</div><div className="v5-kpi-value">{formatViVnd(budgetData.planningBudget as number)}</div></div>
+                <div className="v5-kpi"><div className="v5-kpi-label">Quỹ thử nghiệm gợi ý (15%)</div><div className="v5-kpi-value">{formatViVnd(budgetData.testingReserveBudget as number)}</div></div>
+              </div>
+            )}
             <table className="v5-table">
-              <thead><tr><th>Label</th><th>Metric</th><th>Scope</th><th className="is-num">Target</th><th>Effective</th></tr></thead>
+              <thead><tr><th>Nền tảng</th><th className="is-num">Chi tiêu thực tế</th><th className="is-num">Tỷ trọng</th><th className="is-num">Ngân sách gợi ý</th><th className="is-num">C3</th><th className="is-num">Thực thu</th><th className="is-num">ROAS quan sát</th></tr></thead>
               <tbody>
-                {kpis.length === 0 ? <tr><td colSpan={5} style={{ textAlign: 'center', padding: 16, color: '#64748b' }}>No KPI targets configured yet.</td></tr> : kpis.map((k) => (
-                  <tr key={String(k.id)}>
-                    <td><strong>{String(k.label)}</strong></td>
-                    <td><code>{String(k.kpi_code)}</code></td>
-                    <td>{String(k.product_code).toUpperCase()} · {String(k.market_code).toUpperCase()}</td>
-                    <td className="is-num"><strong>{Number(k.target_value).toLocaleString()} {String(k.unit)}</strong></td>
-                    <td>{String(k.effective_from)}</td>
+                {((budgetData?.platformAllocations as Array<Record<string, unknown>>) ?? []).map((p) => (
+                  <tr key={String(p.platform)}>
+                    <td><PlatformBadge platform={String(p.platform)} /></td>
+                    <td className="is-num">{formatViVnd(p.actualSpend as number)}</td>
+                    <td className="is-num">{p.actualShare != null ? `${(Number(p.actualShare) * 100).toFixed(1)}%` : '—'}</td>
+                    <td className="is-num"><strong>{formatViVnd(p.suggestedBudget as number)}</strong></td>
+                    <td className="is-num">{Number(p.c3 ?? 0).toLocaleString('vi-VN')}</td>
+                    <td className="is-num">{formatViVnd(p.collectedRevenue as number)}</td>
+                    <td className="is-num">{p.observedBusinessRoas != null ? `${Number(p.observedBusinessRoas).toFixed(2)}x` : '—'}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </section>
 
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 14 }}>
+            <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 14 }}>
+              <h3 style={{ margin: '0 0 8px', fontSize: '0.94rem', color: '#047857' }}>Ứng viên tăng ngân sách (Scaling)</h3>
+              <table className="v5-table">
+                <thead><tr><th>Chiến dịch</th><th className="is-num">C3</th><th className="is-num">ROAS</th><th className="is-num">Gợi ý</th></tr></thead>
+                <tbody>
+                  {((budgetData?.scalingCandidates as Array<Record<string, unknown>>) ?? []).length === 0 ? (
+                    <tr><td colSpan={4} style={{ textAlign: 'center', color: '#64748b', padding: 14 }}>Chưa đủ dữ liệu ROAS thực tế đạt ngưỡng scaling.</td></tr>
+                  ) : ((budgetData?.scalingCandidates as Array<Record<string, unknown>>) ?? []).map((c) => (
+                    <tr key={String(c.entityId)}>
+                      <td style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis' }}><strong>{String(c.name)}</strong></td>
+                      <td className="is-num">{Number(c.c3 ?? 0)}</td>
+                      <td className="is-num">{c.business_roas != null ? `${Number(c.business_roas).toFixed(2)}x` : '—'}</td>
+                      <td className="is-num" style={{ color: '#047857', fontWeight: 700 }}>+{String(c.suggestedDeltaPct)}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+            <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 14 }}>
+              <h3 style={{ margin: '0 0 8px', fontSize: '0.94rem', color: '#b91c1c' }}>Ứng viên cắt giảm / kiểm tra (Reduction)</h3>
+              <table className="v5-table">
+                <thead><tr><th>Chiến dịch</th><th className="is-num">Chi tiêu</th><th className="is-num">C3</th><th className="is-num">Gợi ý</th></tr></thead>
+                <tbody>
+                  {((budgetData?.reductionCandidates as Array<Record<string, unknown>>) ?? []).length === 0 ? (
+                    <tr><td colSpan={4} style={{ textAlign: 'center', color: '#64748b', padding: 14 }}>Không có ứng viên cắt giảm nổi bật.</td></tr>
+                  ) : ((budgetData?.reductionCandidates as Array<Record<string, unknown>>) ?? []).map((c) => (
+                    <tr key={String(c.entityId)}>
+                      <td style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis' }}><strong>{String(c.name)}</strong></td>
+                      <td className="is-num">{formatViVnd(c.currentWindowSpend as number)}</td>
+                      <td className="is-num">{Number(c.c3 ?? 0)}</td>
+                      <td className="is-num" style={{ color: '#b91c1c', fontWeight: 700 }}>{String(c.suggestedDeltaPct)}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: SEMI-AUTO ACTION PREVIEW & POST-ACTION EVALUATION (D1/D3/D7) */}
+      {tab === 'actions' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <h2 style={{ margin: 0, fontSize: '1rem' }}>Semi-Automatic Optimization Action Preview &amp; Guardrail Gate</h2>
+            <h2 style={{ margin: 0, fontSize: '1rem' }}>Xem trước hành động bán tự động &amp; Rào chắn an toàn</h2>
             <p style={{ margin: 0, fontSize: '0.78rem', color: '#64748b' }}>
-              Enforces entity-level guardrails (budgets ONLY at campaign/adset, ±20% cap) and keeps live Meta/TikTok writes safely blocked at the read-only boundary until Owner enables write scope.
+              Kiểm soát nghiêm cấp thực thể (chỉ chỉnh ngân sách ở cấp Campaign/Ad Set, tối đa ±20%) và giữ ranh giới Read-Only cho đến khi Chủ sở hữu cấp quyền write chính thức.
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
               <select value={actProvider} onChange={(e) => setActProvider(e.target.value as 'meta' | 'tiktok')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
@@ -705,58 +881,117 @@ export function OptimizationClient({
                 <option value="tiktok">TikTok Ads</option>
               </select>
               <select value={actLevel} onChange={(e) => setActLevel(e.target.value as 'campaign' | 'adset' | 'ad')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
-                <option value="campaign">Campaign</option>
-                <option value="adset">Ad Set / Ad Group</option>
-                <option value="ad">Ad (No Budget Allowed)</option>
+                <option value="campaign">Chiến dịch (Campaign)</option>
+                <option value="adset">Nhóm QC (Ad Set / Ad Group)</option>
+                <option value="ad">Quảng cáo (Ad · Không chỉnh ngân sách)</option>
               </select>
-              <input value={actEntityId} onChange={(e) => setActEntityId(e.target.value)} placeholder="Entity ID (e.g. campaign_id)" style={{ minWidth: 210, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
+              <input value={actEntityId} onChange={(e) => setActEntityId(e.target.value)} placeholder="Nhập Entity ID (VD: 1879733006743697)" style={{ minWidth: 230, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
               <select value={actType} onChange={(e) => setActType(e.target.value as 'pause' | 'resume' | 'adjust_budget')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
-                <option value="pause">Pause Entity</option>
-                <option value="resume">Resume Entity</option>
-                <option value="adjust_budget">Adjust Budget (±20%)</option>
+                <option value="pause">Tạm dừng (Pause)</option>
+                <option value="resume">Bật lại (Resume)</option>
+                <option value="adjust_budget">Điều chỉnh ngân sách (±20%)</option>
               </select>
               {actType === 'adjust_budget' && (
                 <input type="number" value={actBudgetDelta} onChange={(e) => setActBudgetDelta(Number(e.target.value))} style={{ width: 90, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
               )}
-              <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null} onClick={() => void runActionPreview(false)}>
-                Preview Action
-              </button>
-              <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void runActionPreview(true)}>
-                Confirm Preview (Read-Only Gate)
-              </button>
+              <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null} onClick={() => void runActionPreview(false)}>Xem trước</button>
+              <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void runActionPreview(true)}>Xác nhận (Cổng Read-Only)</button>
             </div>
             {actPreviewRes && (
               <div style={{ padding: 10, background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: '0.78rem' }}>
-                <div>
-                  Status: <strong>{String(actPreviewRes.status)}</strong> · Idempotency: <code>{String(actPreviewRes.idempotencyKey)}</code>
-                </div>
+                <div>Trạng thái: <strong>{String(actPreviewRes.status)}</strong> · Khóa Idempotency: <code>{String(actPreviewRes.idempotencyKey)}</code></div>
                 <div style={{ marginTop: 4, color: '#334155' }}>{String(actPreviewRes.note ?? '')}</div>
               </div>
             )}
           </section>
 
           <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
-            <h2 style={{ margin: 0, fontSize: '1rem' }}>Optimization Action Audit Ledger ({actions.length})</h2>
-            <p style={{ margin: '0 0 8px', fontSize: '0.78rem', color: '#64748b' }}>
-              Live Meta/TikTok ad write tools remain DISABLED pending Phase 6 scope audit; all previewed/blocked actions are logged here.
-            </p>
-            <table className="v5-table">
-              <thead><tr><th>Time</th><th>Provider</th><th>Entity</th><th>Action</th><th>Status</th><th>Note</th></tr></thead>
-              <tbody>
-                {actions.length === 0 ? <tr><td colSpan={6} style={{ textAlign: 'center', padding: 16, color: '#64748b' }}>No optimization actions executed yet (Read-Only mode active).</td></tr> : actions.map((a) => (
-                  <tr key={String(a.id)}>
-                    <td>{String(a.created_at).slice(0, 19)}</td>
-                    <td>{String(a.provider)}</td>
-                    <td><code>{String(a.entity_id)}</code></td>
-                    <td>{String(a.action_type)}</td>
-                    <td><StatusBadge status={String(a.status)} /></td>
-                    <td>{String(a.note ?? '—')}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1rem' }}>Lịch sử hành động &amp; Đánh giá sau thực thi (D1 / D3 / D7)</h2>
+                <p style={{ margin: '2px 0 0', fontSize: '0.76rem', color: '#64748b' }}>
+                  Đối chiếu trạng thái trước/sau theo cửa sổ quan sát D1, D3, D7 (tính đến độ trễ chuyển đổi; không suy diễn nhân quả tuyệt đối).
+                </p>
+              </div>
+              <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null} onClick={() => void evaluateActionsNow()}>
+                {busy === 'eval_actions' ? 'Đang đánh giá...' : 'Cập nhật đánh giá D1/D3/D7'}
+              </button>
+            </div>
+            <div className="v5-table-wrap">
+              <table className="v5-table">
+                <thead><tr><th>Thời điểm</th><th>Nền tảng</th><th>Entity ID</th><th>Hành động</th><th>Trạng thái</th><th>Quan sát D1 / D3 / D7</th><th>Ghi chú</th></tr></thead>
+                <tbody>
+                  {actions.length === 0 ? (
+                    <tr><td colSpan={7} style={{ textAlign: 'center', padding: 16, color: '#64748b' }}>Chưa có hành động tối ưu nào được ghi nhận.</td></tr>
+                  ) : actions.map((a) => {
+                    const d1 = a.evaluation_d1 as { mature?: boolean; spend?: number } | null;
+                    const d3 = a.evaluation_d3 as { mature?: boolean; spend?: number } | null;
+                    const d7 = a.evaluation_d7 as { mature?: boolean; spend?: number } | null;
+                    return (
+                      <tr key={String(a.id)}>
+                        <td>{String(a.created_at).slice(0, 19).replace('T', ' ')}</td>
+                        <td><PlatformBadge platform={String(a.provider)} /></td>
+                        <td><code>{String(a.entity_id)}</code></td>
+                        <td><code>{String(a.action_type)}</code></td>
+                        <td><StatusBadge status={String(a.status)} /></td>
+                        <td style={{ fontSize: '0.74rem' }}>
+                          D1: {d1?.mature ? formatViVnd(d1.spend) : 'Chưa đủ ngày'} · D3: {d3?.mature ? formatViVnd(d3.spend) : '—'} · D7: {d7?.mature ? formatViVnd(d7.spend) : '—'}
+                        </td>
+                        <td style={{ maxWidth: 260, fontSize: '0.76rem' }}>{String(a.note ?? '—')}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </section>
         </div>
+      )}
+
+      {/* TAB 5: KPI TARGETS */}
+      {tab === 'kpi' && (
+        <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <h2 style={{ margin: 0, fontSize: '1rem' }}>Quản lý Mục tiêu KPI (Không gắn cứng ngưỡng giả định)</h2>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <select value={kpiCode} onChange={(e) => setKpiCode(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
+              <option value="cost_per_c3">Giá C3 (VND)</option>
+              <option value="l2_per_c3">Tỷ lệ L2/C3 (%)</option>
+              <option value="l4_per_c3">Tỷ lệ L4/C3 (%)</option>
+              <option value="l8_per_c3">Tỷ lệ L8/C3 (%)</option>
+              <option value="business_roas">Business ROAS (x)</option>
+              <option value="pl_pct">PL % (Chi phí / Thực thu)</option>
+            </select>
+            <input value={kpiLabel} onChange={(e) => setKpiLabel(e.target.value)} placeholder="Tên mục tiêu KPI" style={{ minWidth: 220, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
+            <input type="number" value={kpiVal} onChange={(e) => setKpiVal(Number(e.target.value))} style={{ width: 130, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
+            <select value={kpiProduct} onChange={(e) => setKpiProduct(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
+              <option value="all">Tất cả sản phẩm</option>
+              <option value="kaiwa">Kaiwa</option>
+              <option value="jlpt">JLPT</option>
+            </select>
+            <select value={kpiMarket} onChange={(e) => setKpiMarket(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
+              <option value="all">Tất cả thị trường</option>
+              <option value="jp">Nhật Bản (JP)</option>
+              <option value="vn">Việt Nam (VN)</option>
+            </select>
+            <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void saveKpi()}>
+              Lưu mục tiêu KPI
+            </button>
+          </div>
+          <table className="v5-table">
+            <thead><tr><th>Tên mục tiêu</th><th>Mã KPI</th><th>Phạm vi</th><th className="is-num">Giá trị mục tiêu</th><th>Hiệu lực từ</th></tr></thead>
+            <tbody>
+              {kpis.length === 0 ? <tr><td colSpan={5} style={{ textAlign: 'center', padding: 16, color: '#64748b' }}>Chưa thiết lập mục tiêu KPI nào.</td></tr> : kpis.map((k) => (
+                <tr key={String(k.id)}>
+                  <td><strong>{String(k.label)}</strong></td>
+                  <td><code>{String(k.kpi_code)}</code></td>
+                  <td>{String(k.product_code).toUpperCase()} · {String(k.market_code).toUpperCase()}</td>
+                  <td className="is-num"><strong>{Number(k.target_value).toLocaleString('vi-VN')} {String(k.unit)}</strong></td>
+                  <td>{String(k.effective_from)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
       )}
     </div>
   );

@@ -65,6 +65,14 @@ export const evaluateV6Rules = (config: V5EngineConfig, body: Record<string, unk
   postEngine<Record<string, unknown>>(config, '/reporting/v6/rules-evaluate', body, 45000);
 export const previewV6Action = (config: V5EngineConfig, body: Record<string, unknown>) =>
   postEngine<Record<string, unknown>>(config, '/reporting/v6/action-preview', body, 30000);
+export const queryV7Diagnosis = (config: V5EngineConfig, body: Record<string, unknown> = {}) =>
+  postEngine<Record<string, unknown>>(config, '/reporting/v7/diagnosis', body, 30000);
+export const queryV7BudgetPlan = (config: V5EngineConfig, body: Record<string, unknown> = {}) =>
+  postEngine<Record<string, unknown>>(config, '/reporting/v7/budget-plan', body, 30000);
+export const queryV7Briefing = (config: V5EngineConfig, body: Record<string, unknown> = {}) =>
+  postEngine<Record<string, unknown>>(config, '/reporting/v7/briefing', body, 30000);
+export const evaluateV7Actions = (config: V5EngineConfig, body: Record<string, unknown> = {}) =>
+  postEngine<Record<string, unknown>>(config, '/reporting/v7/evaluate-actions', body, 30000);
 
 export async function exportV6BiReport(
   config: V5EngineConfig,

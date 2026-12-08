@@ -18,6 +18,13 @@ from v6_advanced import (  # noqa: E402
     preview_v6_ad_action,
     query_v6_mapping_coverage,
 )
+from v7_workspace_engine import (  # noqa: E402
+    build_v7_budget_scenarios,
+    build_v7_optimization_diagnosis,
+    compute_data_readiness,
+    evaluate_post_action_outcomes,
+    generate_v7_proactive_briefing,
+)
 
 
 class V6BusinessIntelligenceTests(unittest.TestCase):
@@ -262,6 +269,67 @@ class V6BusinessIntelligenceTests(unittest.TestCase):
         self.assertTrue(xlsx_bytes.startswith(b"PK\x03\x04"))
         self.assertIn("spreadsheetml", xlsx_ct)
         self.assertTrue(xlsx_name.endswith(".xlsx"))
+
+    def test_v7_data_readiness_diagnosis_budget_briefing_and_d1_d3_d7_eval(self):
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime.now(timezone.utc)
+        today = now.date()
+        d_prev = (today - timedelta(days=5)).isoformat()
+        d_post = (today - timedelta(days=2)).isoformat()
+        now_iso = now.isoformat()
+
+        # Data readiness blocks auto-mutation when mappingRate < 40%
+        dr_low = compute_data_readiness(
+            {"contacts": {"mappingRate": 0.08}, "payments": {"allocationRate": 0.05, "ambiguousHeldBackAmount": 1000, "totalAmount": 50000}},
+            [{"template_code": "EDURA_MARKETING_V1", "last_synced_at": now_iso}],
+        )
+        self.assertEqual(dr_low["level"], "partial")
+        self.assertFalse(dr_low["safeForAutoMutation"])
+
+        facts = [
+            {"provider": "tiktok", "account_id": "a1", "entity_level": "campaign", "entity_id": "cmp_waste", "report_date": d_prev, "spend": 2500000, "impressions": 50000, "clicks": 200, "conversions": 0},
+            {"provider": "tiktok", "account_id": "a1", "entity_level": "campaign", "entity_id": "cmp_waste", "report_date": d_post, "spend": 1200000, "impressions": 30000, "clicks": 150, "conversions": 0},
+        ]
+        ents = [{"provider": "tiktok", "account_id": "a1", "entity_level": "campaign", "entity_id": "cmp_waste", "name": "High Spend Zero C3", "currency": "VND"}]
+        actions = [{"id": "act-99", "provider": "tiktok", "entity_id": "cmp_waste", "action_type": "campaign:pause", "status": "blocked_read_only", "created_at": f"{(today - timedelta(days=4)).isoformat()}T08:00:00+00:00"}]
+
+        def mock_fetch(_tok, view, _sel, _ord=None, **_f):
+            if view == "v_ad_fact_daily":
+                return facts
+            if view == "v_ad_entities":
+                return ents
+            if view == "v_business_data_sources":
+                return [{"template_code": "EDURA_MARKETING_V1", "last_synced_at": now_iso}]
+            if view == "v_optimization_actions":
+                return actions
+            return []
+
+        rpc_log = []
+
+        def mock_rpc(ep, _tok, payload):
+            rpc_log.append((ep, payload))
+            return {"ok": True, "id": "b-1"}
+
+        diag = build_v7_optimization_diagnosis("tok", "t1", {"dateRange": {"from": d_prev, "to": today.isoformat()}}, fetcher=mock_fetch)
+        self.assertGreaterEqual(diag["queueSummary"]["potentialWaste"], 1)
+        self.assertIn("dataReadiness", diag)
+
+        bud = build_v7_budget_scenarios("tok", "t1", {"dateRange": {"from": d_prev, "to": today.isoformat()}, "totalTargetBudget": 100000000}, fetcher=mock_fetch)
+        self.assertEqual(bud["planningBudget"], 100000000.0)
+        self.assertEqual(bud["testingReserveBudget"], 15000000.0)
+        self.assertGreaterEqual(len(bud["reductionCandidates"]), 1)
+
+        brief = generate_v7_proactive_briefing("tok", "t1", "daily", fetcher=mock_fetch, rpc_caller=mock_rpc)
+        self.assertTrue(brief["ok"])
+        self.assertIn("Bản tin Marketing", brief["briefing"]["summary_md"])
+
+        ev = evaluate_post_action_outcomes("tok", "t1", fetcher=mock_fetch, rpc_caller=mock_rpc)
+        self.assertTrue(ev["ok"])
+        self.assertEqual(ev["evaluatedCount"], 1)
+        self.assertTrue(ev["actions"][0]["evaluation_d1"]["mature"])
+        self.assertTrue(ev["actions"][0]["evaluation_d3"]["mature"])
+        self.assertFalse(ev["actions"][0]["evaluation_d7"]["mature"])
 
 
 if __name__ == "__main__":

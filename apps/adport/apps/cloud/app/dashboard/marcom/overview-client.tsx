@@ -20,6 +20,8 @@ import {
   StatusBadge,
   TrendLineChart,
 } from '@/components/v5/ads-ui-primitives';
+import { AskAiButton } from '@/components/v7/global-copilot';
+import { useGlobalAnalysis } from '@/lib/cloud/analysis-context';
 
 const TREND_METRICS = ['spend', 'impressions', 'clicks', 'ctr', 'cpc', 'cpm', 'conversions', 'cpa', 'roas'] as const;
 
@@ -38,6 +40,7 @@ export function OverviewClient({
   initialFrom: string;
   initialTo: string;
 }) {
+  const { state: globalState, updateState: updateGlobalState } = useGlobalAnalysis();
   const [platform, setPlatform] = useState<'all' | AdsPlatform>('all');
   const [accountId, setAccountId] = useState<string>('');
   const [datePreset, setDatePreset] = useState<DatePresetKey>('30d');
@@ -45,6 +48,17 @@ export function OverviewClient({
   const [dateTo, setDateTo] = useState(initialTo);
   const [compareMode, setCompareMode] = useState<ComparisonMode>('prev_period');
   const [trendMetric, setTrendMetric] = useState<string>('spend');
+
+  // Sync reversible Copilot UI filter updates live onto Overview
+  useEffect(() => {
+    const nextPlat: 'all' | AdsPlatform = globalState.platforms.length === 1 ? globalState.platforms[0]! : 'all';
+    if (nextPlat !== platform) setPlatform(nextPlat);
+    if (globalState.dateRange.from && globalState.dateRange.to && (globalState.dateRange.from !== dateFrom || globalState.dateRange.to !== dateTo)) {
+      setDateFrom(globalState.dateRange.from);
+      setDateTo(globalState.dateRange.to);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [globalState.platforms, globalState.dateRange.from, globalState.dateRange.to]);
 
   const [accountData, setAccountData] = useState<V5QueryResponse | null>(initialAccountData);
   const [campaignData, setCampaignData] = useState<V5QueryResponse | null>(initialCampaignData);
@@ -145,21 +159,28 @@ export function OverviewClient({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>
-            Meta &amp; TikTok Ads Overview
+            Tổng quan Hiệu quả Quảng cáo Meta &amp; TikTok
           </h1>
           <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
-            Executive performance pulse from verified live PostgreSQL ad reporting · Platform conversion values are separate from settled revenue
+            Báo cáo tổng hợp trực tiếp từ PostgreSQL · Giá trị chuyển đổi nền tảng được tách biệt hoàn toàn với Học phí thực thu
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <AskAiButton
+            label="Hỏi Copilot tóm tắt"
+            prompt={`Tóm tắt hiệu quả quảng cáo Meta và TikTok từ ${dateFrom} đến ${dateTo}, so sánh chi tiêu, CTR, CPA, C3 và học phí thực thu.`}
+          />
           <Link href={explorerLink({ level: 'campaign' })} className="btn btn-sm btn-ghost">
-            Open Ads Explorer →
+            Mở Quảng cáo →
+          </Link>
+          <Link href="/dashboard/marcom/bi" className="btn btn-sm btn-ghost">
+            Báo cáo kinh doanh
           </Link>
           <Link href="/dashboard/marcom/sync" className="btn btn-sm btn-ghost">
-            Data Sync
+            Đồng bộ dữ liệu
           </Link>
           <button type="button" className="btn btn-sm btn-primary" disabled={loading} onClick={() => void refresh()}>
-            {loading ? 'Refreshing...' : 'Refresh'}
+            {loading ? 'Đang tải...' : 'Làm mới'}
           </button>
         </div>
       </div>
@@ -171,14 +192,16 @@ export function OverviewClient({
             aria-label="Overview platform filter"
             value={platform}
             onChange={(e) => {
-              setPlatform(e.target.value as 'all' | AdsPlatform);
+              const v = e.target.value as 'all' | AdsPlatform;
+              setPlatform(v);
               setAccountId('');
+              updateGlobalState({ platforms: v === 'all' ? ['meta', 'tiktok'] : [v] });
             }}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
-            <option value="all">All Platforms (Meta + TikTok)</option>
-            <option value="meta">Meta Ads only</option>
-            <option value="tiktok">TikTok Ads only</option>
+            <option value="all">Tất cả nền tảng (Meta + TikTok)</option>
+            <option value="meta">Chỉ Meta Ads</option>
+            <option value="tiktok">Chỉ TikTok Ads</option>
           </select>
 
           <select
@@ -187,7 +210,7 @@ export function OverviewClient({
             onChange={(e) => setAccountId(e.target.value)}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff', maxWidth: 230 }}
           >
-            <option value="">All Accounts ({accounts.length})</option>
+            <option value="">Tất cả tài khoản ({accounts.length})</option>
             {accounts
               .filter((a) => platform === 'all' || a.provider === platform)
               .map((a) => (
@@ -234,10 +257,10 @@ export function OverviewClient({
             onChange={(e) => setCompareMode(e.target.value as ComparisonMode)}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
-            <option value="none">Compare: Off</option>
-            <option value="prev_period">vs Previous period</option>
-            <option value="prev_week">vs Previous week</option>
-            <option value="prev_month">vs Previous month</option>
+            <option value="none">So sánh kỳ: Tắt</option>
+            <option value="prev_period">So với kỳ trước</option>
+            <option value="prev_week">So với tuần trước</option>
+            <option value="prev_month">So với tháng trước</option>
           </select>
         </div>
       </div>
@@ -254,7 +277,14 @@ export function OverviewClient({
           const def = METRIC_MAP[mk];
           return (
             <div key={mk} className="v5-kpi">
-              <div className="v5-kpi-label">{def?.label ?? mk}</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                <div className="v5-kpi-label">{def?.label ?? mk}</div>
+                <AskAiButton
+                  size="xs"
+                  label="AI"
+                  prompt={`Giải thích biến động chỉ số ${def?.label ?? mk} trong khoảng ${dateFrom} đến ${dateTo} và chỉ ra các chiến dịch tác động chính.`}
+                />
+              </div>
               <div className="v5-kpi-value">{formatMetricValue(mk, totals[mk] as number | null | undefined, currency)}</div>
               {compareRange && <DeltaBadge deltaPct={deltas[mk]?.deltaPct} higherIsBetter={def?.higherIsBetter ?? true} />}
             </div>
@@ -266,10 +296,10 @@ export function OverviewClient({
       <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
           <div>
-            <h2 style={{ margin: 0, fontSize: '1rem' }}>Daily Performance Trend</h2>
+            <h2 style={{ margin: 0, fontSize: '1rem' }}>Biểu đồ xu hướng theo ngày</h2>
             <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
               {dateFrom} → {dateTo}
-              {compareRange ? ` · Dashed line: ${compareRange.from} → ${compareRange.to}` : ''}
+              {compareRange ? ` · Nét đứt: ${compareRange.from} → ${compareRange.to}` : ''}
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
@@ -298,10 +328,13 @@ export function OverviewClient({
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
         <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <h2 style={{ margin: 0, fontSize: '1rem' }}>Meta vs TikTok Comparison</h2>
-            <Link href={explorerLink({ level: 'account' })} style={{ fontSize: '0.78rem', color: '#2563eb' }}>
-              View all accounts →
-            </Link>
+            <h2 style={{ margin: 0, fontSize: '1rem' }}>So sánh Meta Ads &amp; TikTok Ads</h2>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <AskAiButton size="xs" label="So sánh AI" prompt={`So sánh chi tiết hiệu quả Meta Ads và TikTok Ads từ ${dateFrom} đến ${dateTo} về chi tiêu, CTR, CPA, C3 và học phí thực thu.`} />
+              <Link href={explorerLink({ level: 'account' })} style={{ fontSize: '0.78rem', color: '#2563eb' }}>
+                Xem tất cả tài khoản →
+              </Link>
+            </div>
           </div>
           <ComparisonBarChart
             items={platformRows.map((r) => ({

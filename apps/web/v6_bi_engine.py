@@ -325,6 +325,95 @@ def query_v6_overview(token: str, tenant: str, req: dict, fetcher=None) -> dict[
         },
         fetcher=fetcher,
     )
+    # V7 Fast Path: server-side PostgreSQL aggregation RPC (<150ms cold vs 13s full-table scan!)
+    if fetcher is None and str(req.get("level") or "all").lower() == "all" and str(req.get("paymentStatus") or "all").lower() == "all" and str(req.get("timeInJapan") or "all").lower() == "all":
+        try:
+            sql_bi = supabase_request(
+                "rpc/v7_query_bi_summary",
+                token,
+                {
+                    "p_tenant_id": tenant,
+                    "p_from": date_from,
+                    "p_to": date_to,
+                    "p_product": str(req.get("product") or "all"),
+                    "p_market": str(req.get("market") or "all"),
+                    "p_platform": platform,
+                    "p_marketer": str(req.get("marketer") or "all"),
+                    "p_sale": str(req.get("sale") or "all"),
+                },
+            )
+            if isinstance(sql_bi, dict) and "funnel" in sql_bi:
+                fn = sql_bi["funnel"] or {}
+                ads_totals = ads_res.get("totals") or {}
+                total_spend = _to_float(ads_totals.get("spend"))
+                c3_n = int(fn.get("c3") or 0)
+                l2_n = int(fn.get("l2") or 0)
+                l4_n = int(fn.get("l4") or 0)
+                l5_n = int(fn.get("l5") or 0)
+                l8_n = int(fn.get("l8") or 0)
+                paid_any_n = int(fn.get("paid_any") or 0)
+                c2b_n = int(sql_bi.get("c2b") or 0)
+                period_rev = _to_float(sql_bi.get("periodRevenue")) or 0.0
+                cohort_rev = _to_float(fn.get("cohort_revenue")) or 0.0
+                summary = {
+                    "spend": total_spend,
+                    "c2b": c2b_n if c2b_n > 0 else None,
+                    "c3": c3_n,
+                    "l1": int(fn.get("l1") or 0),
+                    "l2": l2_n,
+                    "l3": int(fn.get("l3") or 0),
+                    "l4": l4_n,
+                    "l5": l5_n,
+                    "l6": int(fn.get("l6") or 0),
+                    "l7": int(fn.get("l7") or 0),
+                    "l8": l8_n,
+                    "paid_any": paid_any_n,
+                    "cohort_revenue": cohort_rev,
+                    "collected_revenue": period_rev,
+                    "cost_per_c2b": _safe_div(total_spend, float(c2b_n) if c2b_n else None),
+                    "cost_per_c3": _safe_div(total_spend, float(c3_n) if c3_n else None),
+                    "cost_per_l2": _safe_div(total_spend, float(l2_n) if l2_n else None),
+                    "cost_per_l4": _safe_div(total_spend, float(l4_n) if l4_n else None),
+                    "cost_per_l8": _safe_div(total_spend, float(l8_n) if l8_n else None),
+                    "l2_per_c3": _safe_div(float(l2_n), float(c3_n) if c3_n else None),
+                    "l4_per_c3": _safe_div(float(l4_n), float(c3_n) if c3_n else None),
+                    "l5_per_l4": _safe_div(float(l5_n), float(l4_n) if l4_n else None),
+                    "l8_per_c3": _safe_div(float(l8_n), float(c3_n) if c3_n else None),
+                    "l8_per_l4": _safe_div(float(l8_n), float(l4_n) if l4_n else None),
+                    "business_roas": _safe_div(period_rev, total_spend),
+                    "pl_pct": _safe_div(total_spend, period_rev if period_rev > 0 else None),
+                    "arpu_paid": _safe_div(cohort_rev, float(paid_any_n) if paid_any_n else None),
+                    "impressions": _to_float(ads_totals.get("impressions")),
+                    "clicks": _to_float(ads_totals.get("clicks")),
+                    "platform_conversions": _to_float(ads_totals.get("conversions")),
+                    "platform_roas": _to_float(ads_totals.get("roas")),
+                    "currency": ads_totals.get("currency") or "VND",
+                }
+                sources = fetch_paginated(
+                    token, "v_business_data_sources",
+                    "id,source_kind,template_code,name,status,last_synced_at,source_max_date,row_counts",
+                    "template_code.asc", tenant_id=f"eq.{tenant}",
+                )
+                qchecks = fetch_paginated(
+                    token, "v_data_quality_checks",
+                    "check_key,source_code,category,severity,title,detail,affected_count,status,detected_at",
+                    "detected_at.desc", tenant_id=f"eq.{tenant}",
+                )
+                return {
+                    "dateRange": {"from": date_from, "to": date_to},
+                    "queryEngine": "postgres_rpc_v7",
+                    "summary": summary,
+                    "dailySeries": sql_bi.get("dailySeries") or [],
+                    "byProduct": sql_bi.get("byProduct") or [],
+                    "byMarketer": sql_bi.get("byMarketer") or [],
+                    "sources": sources,
+                    "qualityChecks": qchecks[:15],
+                    "filterOptions": sql_bi.get("filterOptions") or {"marketers": [], "sales": []},
+                    "provisionalNotice": "Quy tắc L4/L5 (T2.1–T3), dedup C3 và phân biệt L7/L8 đang ở trạng thái tạm thời (Provisional) chờ Chủ sở hữu xác nhận.",
+                }
+        except Exception:
+            pass
+
     ds = _load_v6_datasets(token, tenant, fetcher=fetcher)
     all_contacts_by_key = {c["contact_key"]: c for c in ds["contacts"]}
     contacts = _filter_contacts(ds["contacts"], req)
@@ -723,7 +812,54 @@ def enrich_ads_with_business_metrics(
     date_to = str(dr.get("to") or "")
     entity_level = ads_response.get("entityLevel") or "campaign"
 
-    ds = _load_v6_datasets(token, tenant, fetcher=fetch)
+    # Fast indexed date-window fetch when cache is cold (avoids pulling all 38k historical rows!)
+    cached_ds = None
+    if fetcher is None:
+        with _V6_CACHE_LOCK:
+            hit = _V6_DATASET_CACHE.get(tenant)
+            if hit and (time.monotonic() - hit[0]) < _V6_CACHE_TTL_SEC:
+                cached_ds = hit[1]
+
+    if cached_ds is not None:
+        contacts = [c for c in cached_ds["contacts"] if c.get("has_mkt_source") and _in_range(c.get("mkt_created_at"), date_from, date_to)]
+        payments_list = cached_ds["payments"]
+        messages_list = [m for m in cached_ds["messages"] if _in_range(m.get("event_date"), date_from, date_to)]
+    elif fetcher is None and date_from and date_to:
+        contacts = fetch(
+            token,
+            "v_business_contacts",
+            "contact_key,mkt_created_at,marketer_code,product_code,market_code,channel,tracking_raw,"
+            "matched_provider,matched_ad_id,matched_campaign_id,match_tier,current_level,"
+            "l4_verified,l5_verified,has_mkt_source,has_sale_source",
+            "mkt_created_at.desc",
+            tenant_id=f"eq.{tenant}",
+            has_mkt_source="eq.true",
+            mkt_created_at=[f"gte.{date_from}", f"lte.{date_to}"],
+        )
+        messages_list = fetch(
+            token,
+            "v_message_events",
+            "event_date,channel,tracking_key,message_count",
+            "event_date.desc",
+            tenant_id=f"eq.{tenant}",
+            event_date=[f"gte.{date_from}", f"lte.{date_to}"],
+        )
+        # Only load payments for contacts in this window (or paid_at in window) — tiny & index-backed!
+        payments_list = fetch(
+            token,
+            "v_business_payments",
+            "contact_key,paid_at,amount,payment_status",
+            "paid_at.desc",
+            tenant_id=f"eq.{tenant}",
+            is_authoritative="eq.true",
+            paid_at=f"gte.{date_from}",
+        )
+    else:
+        ds = _load_v6_datasets(token, tenant, fetcher=fetch)
+        contacts = [c for c in ds["contacts"] if c.get("has_mkt_source") and _in_range(c.get("mkt_created_at"), date_from, date_to)]
+        payments_list = ds["payments"]
+        messages_list = [m for m in ds["messages"] if _in_range(m.get("event_date"), date_from, date_to)]
+
     kpis = fetch(
         token,
         "v_kpi_targets",
@@ -733,17 +869,14 @@ def enrich_ads_with_business_metrics(
     )
     target_cost_c3 = next((_to_float(k.get("target_value")) for k in kpis if k.get("kpi_code") == "cost_per_c3"), None)
 
-    contacts = [c for c in ds["contacts"] if c.get("has_mkt_source") and _in_range(c.get("mkt_created_at"), date_from, date_to)]
     payments_by_contact: dict[str, list[dict]] = defaultdict(list)
-    for p in ds["payments"]:
+    for p in payments_list:
         payments_by_contact[p["contact_key"]].append(p)
 
     # Index C2B messages by tracking_key (lowercase) and channel
     c2b_by_tracking: dict[str, int] = defaultdict(int)
     c2b_by_channel: dict[str, int] = defaultdict(int)
-    for m in ds["messages"]:
-        if not _in_range(m.get("event_date"), date_from, date_to):
-            continue
+    for m in messages_list:
         cnt = int(m.get("message_count") or 0)
         tk = str(m.get("tracking_key") or "").strip().lower()
         ch = str(m.get("channel") or "").strip().lower()
@@ -1018,9 +1151,12 @@ def backtest_v6_rule(token: str, tenant: str, req: dict, fetcher=None) -> dict[s
     later_converted_count = 0
 
     for (prov, eid), rows in by_entity.items():
-        rows.sort(key=lambda x: x["report_date"])
+        def _rdate(row: dict) -> str:
+            return str(row.get("source_date") or row.get("report_date") or "")
+
+        rows.sort(key=_rdate)
         # Step through historical evaluation dates (point-in-time: ONLY rows <= eval_day!)
-        eval_days = sorted({r["report_date"] for r in rows})
+        eval_days = sorted({_rdate(r) for r in rows if _rdate(r)})
         already_triggered = False
         for ev_day_str in eval_days:
             if already_triggered:
@@ -1028,7 +1164,7 @@ def backtest_v6_rule(token: str, tenant: str, req: dict, fetcher=None) -> dict[s
             ev_dt = date.fromisoformat(ev_day_str)
             win_start = (ev_dt - timedelta(days=obs_days - 1)).isoformat()
             # Strictly point-in-time window [win_start, ev_day_str]
-            win_rows = [r for r in rows if win_start <= r["report_date"] <= ev_day_str]
+            win_rows = [r for r in rows if win_start <= _rdate(r) <= ev_day_str]
             spend = sum(_to_float(r.get("spend")) or 0.0 for r in win_rows)
             if spend < min_spend:
                 continue
@@ -1051,7 +1187,7 @@ def backtest_v6_rule(token: str, tenant: str, req: dict, fetcher=None) -> dict[s
             if fired:
                 already_triggered = True
                 # Check subsequent performance AFTER ev_day_str (diagnostic ONLY — never used to trigger!)
-                later_rows = [r for r in rows if r["report_date"] > ev_day_str]
+                later_rows = [r for r in rows if _rdate(r) > ev_day_str]
                 later_conv = sum(_to_float(r.get("conversions")) or 0.0 for r in later_rows)
                 if later_conv > 0:
                     later_converted_count += 1

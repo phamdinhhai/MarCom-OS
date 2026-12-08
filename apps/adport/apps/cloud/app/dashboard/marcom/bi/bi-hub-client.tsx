@@ -9,6 +9,8 @@ import {
   type DatePresetKey,
 } from '@/lib/cloud/ads-metric-catalog';
 import { PlatformBadge, StatusBadge, TrendLineChart } from '@/components/v5/ads-ui-primitives';
+import { AskAiButton } from '@/components/v7/global-copilot';
+import { useGlobalAnalysis } from '@/lib/cloud/analysis-context';
 
 type BiTab = 'executive' | 'marketing' | 'sale' | 'quality' | 'cohort_revenue';
 
@@ -21,20 +23,34 @@ export function BiHubClient({
   initialFrom: string;
   initialTo: string;
 }) {
+  const { state: globalState, updateState: updateGlobalState } = useGlobalAnalysis();
   const [tab, setTab] = useState<BiTab>('executive');
   const [platform, setPlatform] = useState('all');
-  const [product, setProduct] = useState('all');
-  const [market, setMarket] = useState('all');
-  const [marketer, setMarketer] = useState('all');
-  const [sale, setSale] = useState('all');
-  const [timePerspective, setTimePerspective] = useState('contact_date');
+  const [product, setProduct] = useState(globalState.product || 'all');
+  const [market, setMarket] = useState(globalState.market || 'all');
+  const [marketer, setMarketer] = useState(globalState.marketer || 'all');
+  const [sale, setSale] = useState(globalState.sale || 'all');
+  const [timePerspective, setTimePerspective] = useState(globalState.timePerspective || 'contact_date');
   const [levelFilter, setLevelFilter] = useState('all');
   const [paymentStatus, setPaymentStatus] = useState('all');
   const [timeInJapan, setTimeInJapan] = useState('all');
   const [groupDim, setGroupDim] = useState('marketer_code');
-  const [datePreset, setDatePreset] = useState<DatePresetKey>('30d');
+  const [datePreset, setDatePreset] = useState<DatePresetKey>(globalState.datePreset || '30d');
   const [dateFrom, setDateFrom] = useState(initialFrom);
   const [dateTo, setDateTo] = useState(initialTo);
+
+  // Sync Copilot UI patches into BI Hub filters automatically
+  useEffect(() => {
+    if (globalState.product && globalState.product !== product) setProduct(globalState.product);
+    if (globalState.market && globalState.market !== market) setMarket(globalState.market);
+    if (globalState.marketer && globalState.marketer !== marketer) setMarketer(globalState.marketer);
+    if (globalState.sale && globalState.sale !== sale) setSale(globalState.sale);
+    if (globalState.dateRange.from && globalState.dateRange.to && (globalState.dateRange.from !== dateFrom || globalState.dateRange.to !== dateTo)) {
+      setDateFrom(globalState.dateRange.from);
+      setDateTo(globalState.dateRange.to);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [globalState.product, globalState.market, globalState.marketer, globalState.sale, globalState.dateRange.from, globalState.dateRange.to]);
 
   const [overview, setOverview] = useState<Record<string, unknown> | null>(initialOverview);
   const [biData, setBiData] = useState<Record<string, unknown> | null>(null);
@@ -163,78 +179,82 @@ export function BiHubClient({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>
-            Marketing &amp; Sale Business Intelligence
+            Báo cáo Kinh doanh Marketing &amp; Sale (BI)
           </h1>
           <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
-            Full funnel Spend (Meta/TikTok) → C2B → C3 → L1–L8 → Collected Tuition · Cohort D1/D7/D14/D30 · 3-View Revenue
+            Toàn hành trình Chi phí Ads (Meta/TikTok) → C2B → C3 → L1–L8 → Học phí thực thu · Cohort D1/D7/D14/D30 · Doanh thu 3 góc nhìn
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <AskAiButton
+            label="Phân tích BI với Copilot"
+            prompt={`Phân tích báo cáo kinh doanh (${tab}) từ ${dateFrom} đến ${dateTo} (sản phẩm: ${product}, thị trường: ${market}, marketer: ${marketer}). Chỉ ra điểm nghẽn chuyển đổi và đề xuất tối ưu.`}
+          />
           <button type="button" className="btn btn-sm btn-ghost" disabled={exporting !== null} onClick={() => void handleExport('csv')}>
-            {exporting === 'csv' ? 'Exporting CSV...' : 'Export CSV'}
+            {exporting === 'csv' ? 'Đang xuất CSV...' : 'Xuất CSV'}
           </button>
           <button type="button" className="btn btn-sm btn-ghost" disabled={exporting !== null} onClick={() => void handleExport('xlsx')}>
-            {exporting === 'xlsx' ? 'Exporting XLSX...' : 'Export XLSX'}
+            {exporting === 'xlsx' ? 'Đang xuất Excel...' : 'Xuất Excel (.xlsx)'}
           </button>
-          <Link href="/dashboard/marcom/sources" className="btn btn-sm btn-ghost">Data Sources &amp; Mapping</Link>
-          <Link href="/dashboard/marcom/optimization" className="btn btn-sm btn-primary">Optimization &amp; AI →</Link>
+          <Link href="/dashboard/marcom/sources" className="btn btn-sm btn-ghost">Nguồn dữ liệu &amp; Mapping</Link>
+          <Link href="/dashboard/marcom/optimization" className="btn btn-sm btn-primary">Trung tâm tối ưu →</Link>
         </div>
       </div>
 
       {/* Global V6 Filter Bar */}
       <div className="v5-toolbar">
         <div className="v5-toolbar-group">
-          <select aria-label="BI Platform" value={platform} onChange={(e) => setPlatform(e.target.value)} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
-            <option value="all">All Platforms</option>
+          <select aria-label="BI Platform" value={platform} onChange={(e) => { setPlatform(e.target.value); updateGlobalState({ platforms: e.target.value === 'all' ? ['meta', 'tiktok'] : [e.target.value as 'meta' | 'tiktok'] }); }} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
+            <option value="all">Tất cả nền tảng</option>
             <option value="meta">Meta Ads</option>
             <option value="tiktok">TikTok Ads</option>
           </select>
-          <select aria-label="BI Product" value={product} onChange={(e) => setProduct(e.target.value)} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
-            <option value="all">All Products (Kaiwa + JLPT)</option>
+          <select aria-label="BI Product" value={product} onChange={(e) => { setProduct(e.target.value); updateGlobalState({ product: e.target.value }); }} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
+            <option value="all">Tất cả sản phẩm (Kaiwa + JLPT)</option>
             <option value="kaiwa">Kaiwa</option>
             <option value="jlpt">JLPT</option>
           </select>
-          <select aria-label="BI Market" value={market} onChange={(e) => setMarket(e.target.value)} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
-            <option value="all">All Markets (JP + VN)</option>
-            <option value="jp">Japan (JP)</option>
-            <option value="vn">Vietnam (VN)</option>
-            <option value="unknown">Unknown</option>
+          <select aria-label="BI Market" value={market} onChange={(e) => { setMarket(e.target.value); updateGlobalState({ market: e.target.value }); }} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
+            <option value="all">Tất cả thị trường (JP + VN)</option>
+            <option value="jp">Nhật Bản (JP)</option>
+            <option value="vn">Việt Nam (VN)</option>
+            <option value="unknown">Chưa xác định</option>
           </select>
-          <select aria-label="BI Marketer" value={marketer} onChange={(e) => setMarketer(e.target.value)} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
-            <option value="all">All Marketers</option>
+          <select aria-label="BI Marketer" value={marketer} onChange={(e) => { setMarketer(e.target.value); updateGlobalState({ marketer: e.target.value }); }} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
+            <option value="all">Tất cả Marketer</option>
             {filterOpts.marketers.map((m) => <option key={m} value={m}>{m}</option>)}
           </select>
-          <select aria-label="BI Sale" value={sale} onChange={(e) => setSale(e.target.value)} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
-            <option value="all">All Sales</option>
+          <select aria-label="BI Sale" value={sale} onChange={(e) => { setSale(e.target.value); updateGlobalState({ sale: e.target.value }); }} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
+            <option value="all">Tất cả Sale</option>
             {filterOpts.sales.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
-          <select aria-label="Time Perspective" value={timePerspective} onChange={(e) => setTimePerspective(e.target.value)} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
-            <option value="contact_date">Time: Contact Date</option>
-            <option value="payment_date">Time: Payment Date</option>
-            <option value="cohort_contact_date">Time: Cohort Contact Date</option>
-            <option value="ad_spend_date">Time: Ad Spend Date</option>
-            <option value="test_date">Time: Test Date</option>
+          <select aria-label="Time Perspective" value={timePerspective} onChange={(e) => { setTimePerspective(e.target.value); updateGlobalState({ timePerspective: e.target.value }); }} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
+            <option value="contact_date">Mốc thời gian: Ngày tạo C3</option>
+            <option value="payment_date">Mốc thời gian: Ngày đóng tiền</option>
+            <option value="cohort_contact_date">Mốc thời gian: Cohort C3</option>
+            <option value="ad_spend_date">Mốc thời gian: Ngày chạy Ads</option>
+            <option value="test_date">Mốc thời gian: Ngày test L4/L5</option>
           </select>
           <select aria-label="Funnel Stage" value={levelFilter} onChange={(e) => setLevelFilter(e.target.value)} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
-            <option value="all">All Levels (L1–L8)</option>
-            <option value="l2">L2+ (Right Audience)</option>
-            <option value="l4">L4+ (Test Scheduled)</option>
-            <option value="l5">L5+ (Tested)</option>
-            <option value="l7">L7 (Partial Paid)</option>
-            <option value="l8">L8 (Full Paid)</option>
+            <option value="all">Tất cả Level (L1–L8)</option>
+            <option value="l2">L2+ (Đúng đối tượng)</option>
+            <option value="l4">L4+ (Lên lịch test)</option>
+            <option value="l5">L5+ (Đã test)</option>
+            <option value="l7">L7 (Đóng 1 phần)</option>
+            <option value="l8">L8 (Đóng đủ học phí)</option>
           </select>
           <select aria-label="Payment Status" value={paymentStatus} onChange={(e) => setPaymentStatus(e.target.value)} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
-            <option value="all">All Payment Status</option>
-            <option value="full_paid">Full Paid (L8)</option>
-            <option value="partial_paid">Partial Paid (L7)</option>
-            <option value="paid_any">Paid Any (L7+L8)</option>
-            <option value="unpaid">Unpaid</option>
+            <option value="all">Tất cả trạng thái đóng tiền</option>
+            <option value="full">Đóng đủ (L8)</option>
+            <option value="partial">Đóng 1 phần (L7)</option>
+            <option value="paid_any">Đã có thanh toán (L7+L8)</option>
+            <option value="unpaid">Chưa đóng tiền</option>
           </select>
           <select aria-label="Time in Japan" value={timeInJapan} onChange={(e) => setTimeInJapan(e.target.value)} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
-            <option value="all">All Time-in-JP</option>
-            <option value="under_3m">Dưới 3 tháng</option>
-            <option value="known">Đã xác định (&gt;=3m)</option>
-            <option value="unknown">Unknown</option>
+            <option value="all">Tất cả thời gian ở Nhật</option>
+            <option value="under_3m_or_preparing">Dưới 3 tháng / Chuẩn bị qua</option>
+            <option value="known_other">Đã xác định (&gt;=3 tháng)</option>
+            <option value="unknown">Chưa xác định</option>
           </select>
           <select
             aria-label="BI Date preset"
@@ -261,11 +281,11 @@ export function BiHubClient({
       {/* BI Tabs */}
       <div className="v5-tabs" role="tablist">
         {([
-          ['executive', 'Executive Funnel'],
-          ['marketing', 'Marketing Performance'],
-          ['sale', 'Sale Performance'],
-          ['quality', 'Contact Quality'],
-          ['cohort_revenue', 'Cohort & 3-View Revenue'],
+          ['executive', 'Phễu tổng quan'],
+          ['marketing', 'Hiệu quả Marketing'],
+          ['sale', 'Hiệu quả Sale'],
+          ['quality', 'Chất lượng Contact'],
+          ['cohort_revenue', 'Cohort & Doanh thu 3 góc nhìn'],
         ] as const).map(([key, label]) => (
           <button
             key={key}

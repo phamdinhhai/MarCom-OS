@@ -26,13 +26,15 @@ import {
   StatusBadge,
   TrendLineChart,
 } from '@/components/v5/ads-ui-primitives';
+import { AskAiButton } from '@/components/v7/global-copilot';
+import { useGlobalAnalysis } from '@/lib/cloud/analysis-context';
 
 const ENTITY_TABS: Array<{ key: AdsEntityLevel; label: string }> = [
-  { key: 'account', label: 'Accounts' },
-  { key: 'campaign', label: 'Campaigns' },
-  { key: 'adset', label: 'Ad Sets / Ad Groups' },
-  { key: 'ad', label: 'Ads' },
-  { key: 'creative', label: 'Creatives' },
+  { key: 'account', label: 'Tài khoản' },
+  { key: 'campaign', label: 'Chiến dịch (Campaign)' },
+  { key: 'adset', label: 'Nhóm QC (Ad Set / Ad Group)' },
+  { key: 'ad', label: 'Quảng cáo (Ad)' },
+  { key: 'creative', label: 'Nội dung (Creative)' },
 ];
 
 interface BreadcrumbState {
@@ -64,6 +66,7 @@ export function AdsExplorerClient({
   initialFrom: string;
   initialTo: string;
 }) {
+  const { state: globalState, updateState: updateGlobalState } = useGlobalAnalysis();
   const [entityLevel, setEntityLevel] = useState<AdsEntityLevel>(initialLevel);
   const [platform, setPlatform] = useState<'all' | AdsPlatform>(initialPlatform);
   const [accountId, setAccountId] = useState<string>(initialAccountId);
@@ -77,7 +80,22 @@ export function AdsExplorerClient({
   const [filterConditions, setFilterConditions] = useState<FilterCondition[]>([]);
   const [showFilters, setShowFilters] = useState(false);
   const [showColumnModal, setShowColumnModal] = useState(false);
-  const [columns, setColumns] = useState<string[]>(DEFAULT_COLUMN_PRESETS[0]!.columns);
+  const [columns, setColumns] = useState<string[]>(DEFAULT_COLUMN_PRESETS[4]?.columns ?? DEFAULT_COLUMN_PRESETS[0]!.columns);
+
+  // Sync reversible Copilot UI filter & column patches live into Ads Explorer
+  useEffect(() => {
+    const nextPlat: 'all' | AdsPlatform = globalState.platforms.length === 1 ? globalState.platforms[0]! : 'all';
+    if (nextPlat !== platform) setPlatform(nextPlat);
+    if (globalState.entityLevel && globalState.entityLevel !== entityLevel) setEntityLevel(globalState.entityLevel);
+    if (globalState.dateRange.from && globalState.dateRange.to && (globalState.dateRange.from !== dateFrom || globalState.dateRange.to !== dateTo)) {
+      setDateFrom(globalState.dateRange.from);
+      setDateTo(globalState.dateRange.to);
+    }
+    if (globalState.selectedColumns.length > 0 && globalState.selectedColumns.join(',') !== columns.join(',')) {
+      setColumns(globalState.selectedColumns);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [globalState.platforms, globalState.entityLevel, globalState.dateRange.from, globalState.dateRange.to, globalState.selectedColumns]);
   const [savedPresets, setSavedPresets] = useState<V5SavedReport[]>(initialSavedPresets);
   const [sortField, setSortField] = useState<string>('spend');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
@@ -386,7 +404,22 @@ export function AdsExplorerClient({
   const accounts = data?.availableAccounts ?? [];
 
   const toggleRowSelect = (rowKey: string) => {
-    setSelectedIds((prev) => (prev.includes(rowKey) ? prev.filter((k) => k !== rowKey) : [...prev, rowKey]));
+    setSelectedIds((prev) => {
+      const next = prev.includes(rowKey) ? prev.filter((k) => k !== rowKey) : [...prev, rowKey];
+      const nextEntities = rows
+        .filter((r) => next.includes(`${r.provider}:${r.entity_id}`))
+        .map((r) => ({
+          provider: String(r.provider ?? ''),
+          entityLevel,
+          entityId: String(r.entity_id),
+          name: String(r.name),
+          spend: typeof r.spend === 'number' ? r.spend : null,
+          c3: typeof r.c3 === 'number' ? r.c3 : null,
+          collected_revenue: typeof r.collected_revenue === 'number' ? r.collected_revenue : null,
+        }));
+      updateGlobalState({ selectedEntities: nextEntities });
+      return next;
+    });
   };
 
   const startRow = pagination.totalRows === 0 ? 0 : (pagination.page - 1) * pagination.pageSize + 1;
@@ -397,17 +430,27 @@ export function AdsExplorerClient({
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Ads Explorer</h1>
+          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Quản lý &amp; Phân tích Quảng cáo (Ads Explorer)</h1>
           <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
-            Full hierarchy analysis across Meta Ads &amp; TikTok Ads · Verified live PostgreSQL reporting
+            Phân tích đầy đủ 5 cấp Meta Ads &amp; TikTok Ads ghép phễu kinh doanh C3 → L4 → L8 → Học phí thực thu
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          {selectedIds.length > 0 && (
+            <AskAiButton
+              label={`Phân tích ${selectedIds.length} mục đã chọn`}
+              prompt={`Phân tích chi tiết và so sánh ${selectedIds.length} đối tượng quảng cáo tôi đang chọn trong bảng Ads Explorer (cấp ${entityLevel}, từ ${dateFrom} đến ${dateTo}) theo chi tiêu, C3, Giá C3, L2/C3, học phí thực thu và đề xuất tối ưu.`}
+            />
+          )}
+          <AskAiButton
+            label="Hỏi AI về bảng này"
+            prompt={`Phân tích top ${entityLevel} đang hiển thị trên Ads Explorer (${dateFrom} → ${dateTo}), tìm điểm lãng phí và ứng viên nhân rộng theo Business ROAS.`}
+          />
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowColumnModal(true)}>
-            Columns ({columns.length})
+            Tùy chỉnh cột ({columns.length})
           </button>
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowFilters((v) => !v)}>
-            Filters {filterConditions.length > 0 ? `(${filterConditions.length})` : ''}
+            Bộ lọc {filterConditions.length > 0 ? `(${filterConditions.length})` : ''}
           </button>
           <button type="button" className="btn btn-sm btn-ghost" disabled={exporting !== null} onClick={() => void handleExport('csv')}>
             {exporting === 'csv' ? 'Exporting...' : 'Export CSV'}

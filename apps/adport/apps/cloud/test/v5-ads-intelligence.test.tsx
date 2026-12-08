@@ -127,8 +127,9 @@ describe('V5.0 Meta & TikTok Ads Intelligence catalog & UI', () => {
         initialTo="2026-12-07"
       />,
     );
-    expect(overviewHtml).toContain('Meta &amp; TikTok Ads Overview');
-    expect(overviewHtml).toContain('Daily Performance Trend');
+    expect(overviewHtml).toContain('Tổng quan Hiệu quả Quảng cáo Meta &amp; TikTok');
+    expect(overviewHtml).toContain('Biểu đồ xu hướng theo ngày');
+    expect(overviewHtml).toContain('v7-ai-inline-btn');
 
     const reportsHtml = renderToStaticMarkup(
       <ReportsBuilderClient
@@ -153,8 +154,8 @@ describe('V5.0 Meta & TikTok Ads Intelligence catalog & UI', () => {
     const syncHtml = renderToStaticMarkup(
       <DataSyncClient initialCoverage={null} initialConnections={[]} />,
     );
-    expect(syncHtml).toContain('Data Sync &amp; Historical Coverage');
-    expect(syncHtml).toContain('Sync All Platforms');
+    expect(syncHtml).toContain('Đồng bộ dữ liệu &amp; Độ phủ lịch sử');
+    expect(syncHtml).toContain('Đồng bộ tất cả nền tảng');
 
     const sourcesHtml = renderToStaticMarkup(
       <DataSourcesClient
@@ -169,12 +170,13 @@ describe('V5.0 Meta & TikTok Ads Intelligence catalog & UI', () => {
     const biHtml = renderToStaticMarkup(
       <BiHubClient initialOverview={null} initialFrom="2026-12-01" initialTo="2026-12-07" />,
     );
-    expect(biHtml).toContain('Marketing &amp; Sale Business Intelligence');
+    expect(biHtml).toContain('Báo cáo Kinh doanh Marketing &amp; Sale');
 
     const optHtml = renderToStaticMarkup(
       <OptimizationClient initialData={null} initialKpis={[]} initialFrom="2026-12-01" initialTo="2026-12-07" />,
     );
-    expect(optHtml).toContain('Disable All Automation');
+    expect(optHtml).toContain('Kill Switch');
+    expect(optHtml).toContain('Trung tâm tối ưu');
   });
 
   it('defines all V5 button, badge, alignment, inline input, and responsive CSS rules in globals.css', () => {

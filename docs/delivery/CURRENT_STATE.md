@@ -1,5 +1,27 @@
 # Current state — handoff snapshot
 
+## 2026-12-09 V7.0 AI-Native Marketing Workspace (`MARCOM AI WORKSPACE V7` · Vietnamese-First · Embedded Copilot · Sub-Second SQL Perf)
+
+- **Authoritative ADR & Scope Freeze:**
+  - Authored [ADR-0012](../adr/0012-v7-ai-native-vietnamese-workspace-and-scope-freeze.md) establishing `V7-01..V7-09` as the active product target for **Meta Ads + TikTok Ads + 2 EDURA Google Sheets sources** (single internal Owner) and transitioning unrelated legacy Commerce/POS/Enterprise SaaS goals (`G06`, `G09`, `G12`, `G17`–`G22`) to `DEFERRED_OWNER` in [GOAL_REGISTER](../north-star/GOAL_REGISTER.md) without removing prior code or evidence.
+- **SQL Performance Optimization & Persistent V7 Schema (`20261209000200_v7_ai_workspace_and_perf.sql` — Verified Live):**
+  - Applied cleanly onto persistent PostgreSQL (`marcom-engine-pgdata`) preserving 100% of V5 live Meta/TikTok facts and V6.1 EDURA data (`10` V7 composite indexes, `2` new tables `ai_briefings` & `budget_plans`, `38,265` contacts, `13,038` payments).
+  - Added RLS-checked SQL aggregation RPCs (`v7_query_attribution_coverage`, `v7_query_bi_summary`) + indexed date-window enrichment in `v6_bi_engine.py`, achieving dramatic verified Cold vs Warm speedups against the `13.07s` V6.1 cold baseline:
+    - **Attribution Coverage (`38k` contacts + `13k` payments):** **`0.187s` Cold / `0.166s` Warm** (**70x cold speedup**), `balanced: true`, `Delta = 0 đ`, multi-dimensional breakdowns (`byPlatform`, `byProduct`, `byMarket`, `byMarketer`, `byCohortMonth`).
+    - **BI Executive Overview (`postgres_rpc_v7`):** **`0.174s` Cold / `0.163s` Warm** (**75x cold speedup**).
+    - **Multi-Layer Optimization Diagnosis:** **`0.56s` Cold** (down from `17.01s`, **30x speedup**).
+    - **Budget Allocation Planner:** **`0.47s`**; **Proactive Daily Briefing (persisted):** **`0.27s`**; **Post-Action Evaluation (D1/D3/D7):** **`0.43s`**.
+- **Vietnamese-First UX, Global Analysis Context & Embedded Context-Aware Copilot:**
+  - Implemented shared Vietnamese-first localization (`lib/i18n/vi.ts`, default `vi` + `VI/EN` toggle), 3-group Vietnamese sidebar (`Không gian làm việc`, `Tối ưu hiệu suất`, `Quản lý dữ liệu`), and shared `GlobalAnalysisProvider` (`lib/cloud/analysis-context.tsx`) persisting filters/dates/selection across pages with 1-click Undo history.
+  - Built persistent collapsible right-side **MarCom Copilot** (`Ctrl+K`, `components/v7/global-copilot.tsx`) + inline `<AskAiButton>` across Overview, Ads Explorer, Creatives, BI Hub, Optimization Workspace, and Data Sources, plus configurable fast/reasoning model tiers (`lib/cloud/ai-settings-store.ts`, `/dashboard/marcom/settings`).
+  - Upgraded `lib/cloud/v6-ai-agent.ts` to 18 validated tools (12 read-only business tools + `query_optimization_diagnosis`, `query_budget_plan`, `ui_set_filters`, `ui_set_columns`, `ui_navigate`, `ui_draft_rule`, `ui_preview_action` with schema allowlists & zero raw PII). **Verified live against OpenAI `gpt-4o-mini`:** HTTP 200, `llmMode: "live_llm_tool_calling"`, `8,965` tokens (`\$0.001599`), `3` tool calls, emitted `2` validated reversible UI actions (`ui_set_filters` + `ui_set_columns`) + grounded Vietnamese Kaiwa revenue summary.
+- **Unified 8-Step Optimization Decision Workspace (`apps/web/v7_workspace_engine.py` + `optimization-client.tsx`):**
+  - Rebuilt Optimization Center around the 8-step decision bar (`1. Quan sát → 8. Học hỏi`) with Data Readiness badge, Kill Switch, Proactive Daily Briefing (deterministic in headless scheduler, max 1/day, zero LLM calls per tick), Multi-Layer Decision Queue (separating Performance Signal vs Data Confidence + peer-group baselines), AND/OR Rules + Copilot NL drafting, Budget Allocation Planner (no constant-ROAS fabrication), Semi-Auto Action Preview (strict read-only default), and Post-Action Evaluation (D1/D3/D7 vs 7d baseline with observational caveats).
+- **Verification & Visual Evidence (`docs/evidence/V7-001/`):**
+  - Python V5/V6/V7 unit suite (`tests/test_v6_business_intelligence.py`, `tests/test_v5_reporting.py`): **11/11 PASS (0.017s)**; Cloud Vitest: **9/9 PASS**; `tsc --noEmit`: **0 errors**; `next build`: **63/63 routes**.
+  - **Authenticated Playwright Chromium E2E** across Overview, Ads Explorer + Global Copilot panel, BI Hub, Optimization Workspace (Queue/Budget/Actions D1-D3-D7), Data Sources Attribution Readiness, Settings AI Config, and Tablet (`768x900`) viewport: **0 console errors, 0 page errors, 0 HTTP 5xx**, with `7` visually inspected screenshots saved in `docs/evidence/V7-001/v7-01..07-*.png`.
+  - **Honest Remaining External Gates:** Live Google Sheets API polling (`LIVE_SHEET_VERIFIED`) awaits Owner Service Account JSON + Sheet URLs in `/dashboard/marcom/sources`; live Meta/TikTok ad writes (`V7-07`) remain `DISABLED` pending explicit Owner write authorization; formal Owner UAT (`V7-09`) remains `REVIEW`.
+
 ## 2026-12-08 V6.1 Live Business Intelligence & Optimization Completion (`MARCOM PERFORMANCE & OPTIMIZATION V6.1`)
 
 - **Runtime, Persistent Database & Migration Verification (`marcom-engine-pgdata`):**

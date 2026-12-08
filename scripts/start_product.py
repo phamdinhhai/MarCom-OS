@@ -106,7 +106,7 @@ def query_local_adport_org_ids() -> list[str]:
         )
         if out.returncode == 0:
             return [line.strip() for line in out.stdout.splitlines() if line.strip()]
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         pass
     return []
 

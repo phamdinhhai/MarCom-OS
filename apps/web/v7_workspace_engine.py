@@ -1,0 +1,624 @@
+"""MarCom OS V7.0: Multi-Layer Optimization Diagnosis, Peer-Group Anomaly Detection,
+Extended AND/OR Rules, Budget Optimization Planner, Proactive Daily Briefings & Post-Action Evaluation (D1/D3/D7).
+All calculations are deterministic (zero LLM dependency) and separate performance signals from data confidence.
+"""
+
+from __future__ import annotations
+
+import math
+import statistics
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+from csv_import import supabase_request
+from v5_reporting import fetch_paginated, query_v5_ads
+
+
+def _to_float(val: Any) -> float | None:
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    try:
+        n = float(val)
+        return n if math.isfinite(n) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _safe_div(num: float | None, den: float | None) -> float | None:
+    if num is None or den is None or den <= 0:
+        return None
+    return num / den
+
+
+def compute_data_readiness(coverage: dict[str, Any], sources: list[dict[str, Any]]) -> dict[str, Any]:
+    """Computes truthful Data Readiness indicator separating coverage, freshness, and automation safety."""
+    contacts = coverage.get("contacts") or {}
+    payments = coverage.get("payments") or {}
+    mapping_rate = _to_float(contacts.get("mappingRate")) or 0.0
+    alloc_rate = _to_float(payments.get("allocationRate")) or 0.0
+    ambiguous_amt = _to_float(payments.get("ambiguousHeldBackAmount")) or 0.0
+    total_pay = _to_float(payments.get("totalAmount")) or 0.0
+
+    now_utc = datetime.now(timezone.utc)
+    stale_sources: list[str] = []
+    for src in sources:
+        ls = src.get("last_synced_at")
+        if not ls:
+            stale_sources.append(str(src.get("template_code") or "unknown"))
+            continue
+        try:
+            ts_str = str(ls).replace("Z", "+00:00").replace(" ", "T")
+            dt = datetime.fromisoformat(ts_str.split(".")[0] + ("+00:00" if "+" not in ts_str.split(".")[0] else ""))
+            age_hours = (now_utc - dt).total_seconds() / 3600.0
+            if age_hours > 24:
+                stale_sources.append(str(src.get("template_code") or "unknown"))
+        except ValueError:
+            pass
+
+    reasons: list[str] = []
+    if not sources:
+        reasons.append("Chưa có nguồn Google Sheets/XLSX nào được đồng bộ.")
+    if stale_sources:
+        reasons.append(f"Nguồn dữ liệu cũ hơn 24h: {', '.join(stale_sources)}.")
+    if mapping_rate < 0.25:
+        reasons.append(f"Tỷ lệ gắn mã Tracking C3 xác thực thấp ({mapping_rate * 100:.1f}%) — do lịch sử kinh doanh dài hơn cửa sổ đồng bộ Ads hoặc mã tracking chưa chuẩn hóa.")
+    if ambiguous_amt > 0 and total_pay > 0:
+        reasons.append(f"Đang giữ lại {ambiguous_amt:,.0f} VND học phí từ các mã tracking mơ hồ (chưa xác nhận).")
+
+    if not sources or mapping_rate < 0.05:
+        level = "insufficient"
+        label = "Chưa đủ độ tin cậy tự động hóa"
+        auto_safe = False
+    elif stale_sources or mapping_rate < 0.40:
+        level = "partial"
+        label = "Đủ cho phân tích · Cần xác nhận thủ công"
+        auto_safe = False
+    else:
+        level = "ready"
+        label = "Sẵn sàng tối ưu dữ liệu"
+        auto_safe = True
+
+    return {
+        "level": level,
+        "label": label,
+        "safeForAutoMutation": auto_safe,
+        "contactMappingRate": mapping_rate,
+        "paymentAllocationRate": alloc_rate,
+        "ambiguousHeldBackAmount": ambiguous_amt,
+        "staleSources": stale_sources,
+        "reasons": reasons,
+    }
+
+
+def build_v7_optimization_diagnosis(
+    token: str,
+    tenant: str,
+    req: dict[str, Any] | None = None,
+    fetcher=None,
+) -> dict[str, Any]:
+    """Multi-layer optimization diagnosis (Delivery -> Creative -> Traffic -> C3 -> Quality -> Sale -> Tuition -> Efficiency)
+    with peer-group anomaly detection, structured V7 recommendation contracts, and separate performance vs confidence scores.
+    """
+    from v6_advanced import query_v6_mapping_coverage
+    from v6_bi_engine import enrich_ads_with_business_metrics
+
+    fetch = fetcher or fetch_paginated
+    req = req or {}
+    today = datetime.now(timezone.utc).date()
+    dr = req.get("dateRange") or {}
+    date_from = str(dr.get("from") or (today - timedelta(days=29)).isoformat())
+    date_to = str(dr.get("to") or today.isoformat())
+
+    ads_res = query_v5_ads(
+        token,
+        tenant,
+        {
+            "entityLevel": "campaign",
+            "platforms": req.get("platforms") or ["meta", "tiktok"],
+            "dateRange": {"from": date_from, "to": date_to},
+            "pagination": {"page": 1, "pageSize": 100},
+        },
+        fetcher=fetch,
+    )
+    enrich_ads_with_business_metrics(token, tenant, ads_res, fetcher=fetcher)
+
+    coverage = query_v6_mapping_coverage(token, tenant, {"dateRange": {"from": date_from, "to": date_to}}, fetcher=fetcher)
+    sources = fetch(
+        token,
+        "v_business_data_sources",
+        "template_code,name,source_kind,status,last_synced_at,source_max_date,sync_interval_minutes",
+        "template_code.asc",
+        tenant_id=f"eq.{tenant}",
+    )
+    kpis = fetch(
+        token,
+        "v_kpi_targets",
+        "kpi_code,label,target_value,comparison_op,unit,product_code,market_code,platform",
+        "updated_at.desc",
+        tenant_id=f"eq.{tenant}",
+    )
+    readiness = compute_data_readiness(coverage, sources)
+
+    kpi_map = {str(k.get("kpi_code")): _to_float(k.get("target_value")) for k in kpis}
+    rows = ads_res.get("rows") or []
+
+    # Peer-group baseline computation by platform (same platform + same window, avoiding apples-to-oranges ranking)
+    by_platform: dict[str, list[dict]] = defaultdict(list)
+    for r in rows:
+        if (_to_float(r.get("spend")) or 0.0) > 0:
+            by_platform[str(r.get("provider") or "unknown")].append(r)
+
+    peer_medians: dict[str, dict[str, float | None]] = {}
+    for plat, p_rows in by_platform.items():
+        ctrs = [_to_float(x.get("ctr")) for x in p_rows if _to_float(x.get("ctr")) is not None]
+        cpcs = [_to_float(x.get("cpc")) for x in p_rows if _to_float(x.get("cpc")) is not None]
+        cc3s = [_to_float(x.get("cost_per_c3")) for x in p_rows if _to_float(x.get("cost_per_c3")) is not None]
+        peer_medians[plat] = {
+            "median_ctr": statistics.median(ctrs) if ctrs else None,
+            "median_cpc": statistics.median(cpcs) if cpcs else None,
+            "median_cost_per_c3": statistics.median(cc3s) if cc3s else None,
+            "sample_campaigns": len(p_rows),
+        }
+
+    decision_queue: list[dict[str, Any]] = []
+    seen_dedup: set[str] = set()
+
+    def push_item(
+        dedup_key: str,
+        queue_type: str,
+        severity: str,
+        layer: str,
+        row: dict[str, Any],
+        title: str,
+        possible_causes: list[str],
+        recommended_action: str,
+        action_type: str,
+        expected_hypothesis: str,
+        risks: list[str],
+        perf_signal: str,
+        confidence_label: str,
+    ):
+        if dedup_key in seen_dedup:
+            return
+        seen_dedup.add(dedup_key)
+        plat = str(row.get("provider") or "tiktok")
+        eid = str(row.get("entity_id") or "portfolio")
+        spend = _to_float(row.get("spend")) or 0.0
+        c3 = int(_to_float(row.get("c3")) or 0)
+        l4 = int(_to_float(row.get("l4")) or 0)
+        l8 = int(_to_float(row.get("l8")) or 0)
+        rev = _to_float(row.get("collected_revenue")) or 0.0
+        decision_queue.append({
+            "dedupKey": dedup_key,
+            "queueType": queue_type,
+            "severity": severity,
+            "layer": layer,
+            "title": title,
+            "affectedEntities": [{"entityLevel": "campaign", "entityId": eid, "name": str(row.get("name") or eid)}],
+            "platform": plat,
+            "accountId": row.get("account_id"),
+            "analysisPeriod": {"from": date_from, "to": date_to},
+            "observedMetrics": {
+                "spend": spend,
+                "impressions": _to_float(row.get("impressions")),
+                "clicks": _to_float(row.get("clicks")),
+                "ctr": _to_float(row.get("ctr")),
+                "cpc": _to_float(row.get("cpc")),
+                "c3": c3,
+                "cost_per_c3": _to_float(row.get("cost_per_c3")),
+                "l2_per_c3": _to_float(row.get("l2_per_c3")),
+                "l4": l4,
+                "l8": l8,
+                "collected_revenue": rev,
+                "business_roas": _to_float(row.get("business_roas")),
+                "pl_pct": _to_float(row.get("pl_pct")),
+            },
+            "applicableKpi": {
+                "cost_per_c3_target": kpi_map.get("cost_per_c3"),
+                "l2_per_c3_target": kpi_map.get("l2_per_c3"),
+                "business_roas_target": kpi_map.get("business_roas"),
+            },
+            "comparisonBaseline": peer_medians.get(plat) or {},
+            "sampleSize": {"spend": spend, "c3": c3, "l4": l4, "l8": l8},
+            "cohortMaturity": "D7–D30 phụ thuộc ngày tạo contact; không kết luận doanh thu sớm cho cohort chưa đủ ngày.",
+            "sourceFreshness": {"staleSources": readiness["staleSources"]},
+            "attributionCoverage": {
+                "contactMappingRate": readiness["contactMappingRate"],
+                "paymentAllocationRate": readiness["paymentAllocationRate"],
+            },
+            "performanceSignal": perf_signal,
+            "dataConfidence": confidence_label,
+            "possibleCauses": possible_causes,
+            "recommendedAction": recommended_action,
+            "proposedActionType": action_type,
+            "expectedBenefitHypothesis": expected_hypothesis,
+            "risks": risks,
+            "requiredAuthorization": "Xác nhận của Chủ sở hữu (Read-Only mặc định; không tự thực thi write).",
+            "deepLink": f"/dashboard/marcom/explorer?level=campaign&platform={plat}&from={date_from}&to={date_to}",
+        })
+
+    target_cost_c3 = kpi_map.get("cost_per_c3") or 180000.0
+    for r in rows:
+        plat = str(r.get("provider") or "tiktok")
+        eid = str(r.get("entity_id") or "")
+        name = str(r.get("name") or eid)
+        spend = _to_float(r.get("spend")) or 0.0
+        ctr = _to_float(r.get("ctr"))
+        c3 = int(_to_float(r.get("c3")) or 0)
+        cost_c3 = _to_float(r.get("cost_per_c3"))
+        l2_c3 = _to_float(r.get("l2_per_c3"))
+        rev = _to_float(r.get("collected_revenue")) or 0.0
+        broas = _to_float(r.get("business_roas"))
+        peer = peer_medians.get(plat) or {}
+        med_ctr = peer.get("median_ctr")
+
+        # 1. Potential Waste (high spend with zero mapped C3 & zero conversions)
+        conv = _to_float(r.get("conversions")) or 0.0
+        if spend >= 1_500_000 and c3 == 0 and conv == 0:
+            push_item(
+                f"waste:{plat}:{eid}",
+                "potential_waste",
+                "critical",
+                "business_efficiency",
+                r,
+                f"Chi phí cao không có C3/Chuyển đổi: {name[:55]}",
+                ["Ngân sách đã chi lớn nhưng chưa ghi nhận C3 xác thực hay chuyển đổi nền tảng.", "Có thể do mã tracking chưa khớp hoặc tệp đối tượng/creative không chuyển đổi."],
+                "Kiểm tra mã Tracking trước; nếu xác nhận không sinh C3, xem xét tạm dừng Campaign hoặc giảm 20% ngân sách.",
+                "pause",
+                "Giả thuyết: giảm chi phí lãng phí hằng ngày nếu chiến dịch thực sự không mang về contact.",
+                ["Rủi ro độ trễ dữ liệu hoặc contact chưa được map mã tracking."],
+                "Cần cảnh báo chi phí",
+                "Trung bình (phụ thuộc tỷ lệ map tracking)",
+            )
+
+        # 2. High-Performing Scaling Candidate (verified Business ROAS >= 3.0x & C3 >= 20)
+        if broas is not None and broas >= 3.0 and c3 >= 20 and rev >= 15_000_000:
+            push_item(
+                f"scale:{plat}:{eid}",
+                "high_performing",
+                "opportunity",
+                "tuition_payment",
+                r,
+                f"Ứng viên nhân rộng hiệu quả cao (ROAS {broas:.2f}x): {name[:50]}",
+                ["Đạt doanh thu thực thu xác thực cao so với chi phí quảng cáo.", "Đủ cỡ mẫu C3 và thanh toán thực tế."],
+                "Xem xét tăng ngân sách từng bước (+15% đến +20% ở cấp Campaign/Ad Set) và theo dõi Giá C3 trong 3–7 ngày.",
+                "adjust_budget",
+                "Giả thuyết: mở rộng sản lượng C3 và học phí thực thu (lưu ý ROAS có thể giảm dần khi tăng ngân sách).",
+                ["Tăng ngân sách đột ngột có thể kích hoạt lại pha máy học (learning phase) và đẩy Giá C3 tăng."],
+                "Hiệu suất vượt trội",
+                "Cao (có học phí thực thu xác thực)",
+            )
+
+        # 3. Contact Quality Issue (L2/C3 < 55% with C3 >= 15)
+        if l2_c3 is not None and l2_c3 < 0.55 and c3 >= 15:
+            push_item(
+                f"quality:{plat}:{eid}",
+                "contact_quality",
+                "warning",
+                "contact_quality",
+                r,
+                f"Chất lượng contact thấp (L2/C3 = {l2_c3*100:.1f}%): {name[:50]}",
+                ["Tỷ lệ khách đúng đối tượng (L2/C3) thấp hơn ngưỡng khuyến nghị.", "Thông điệp quảng cáo hoặc form câu hỏi lọc chưa sàng lọc đúng thị trường/thời gian ở Nhật."],
+                "Rà soát lại hook nội dung, thêm câu hỏi sàng lọc trong form/tin nhắn và kiểm tra tệp mục tiêu.",
+                "review",
+                "Giả thuyết: nâng tỷ lệ L2/C3 giúp giảm tải cho Sale và tăng tỷ lệ lên lịch test L4.",
+                ["Thắt chặt bộ lọc có thể làm Giá C3 tăng nhẹ nhưng cải thiện chi phí trên mỗi L4/L8."],
+                "Suy giảm chất lượng lead",
+                "Cao (dựa trên C3 đã phân loại)",
+            )
+
+        # 4. Creative Fatigue / Low CTR vs Peer Median
+        if spend >= 1_000_000 and ctr is not None and med_ctr is not None and med_ctr > 0 and ctr < med_ctr * 0.55:
+            push_item(
+                f"creative:{plat}:{eid}",
+                "creative_fatigue",
+                "warning",
+                "creative_effectiveness",
+                r,
+                f"Dấu hiệu mệt mỏi Creative (CTR {ctr*100:.2f}% < 55% trung vị): {name[:48]}",
+                [f"CTR hiện tại ({ctr*100:.2f}%) thấp hơn đáng kể so với trung vị cùng nền tảng {plat.upper()} ({med_ctr*100:.2f}%)."],
+                "Làm mới 3 giây đầu (hook) hoặc thay thế nhóm mẫu quảng cáo mới trong cùng Ad Set.",
+                "review",
+                "Giả thuyết: khôi phục CTR về mức trung vị giúp giảm CPC và Giá C3.",
+                ["CTR thấp không phải lúc nào cũng đồng nghĩa ROAS thấp nếu tệp click có ý định mua cao."],
+                "Suy giảm tương tác Creative",
+                "Cao (dữ liệu delivery trực tiếp từ nền tảng)",
+            )
+
+        # 5. High Cost/C3 vs KPI target
+        if cost_c3 is not None and c3 >= 10 and cost_c3 > target_cost_c3 * 1.35:
+            push_item(
+                f"cost_c3:{plat}:{eid}",
+                "conversion_deterioration",
+                "warning",
+                "contact_acquisition",
+                r,
+                f"Giá C3 vượt ngưỡng ({cost_c3:,.0f} VND vs mục tiêu {target_cost_c3:,.0f}): {name[:45]}",
+                ["Chi phí trên mỗi C3 xác thực cao hơn >35% so với KPI mục tiêu."],
+                "Kiểm tra chất lượng L4/L8 trước khi cắt giảm; nếu L8 thấp, xem xét giảm ngân sách 15–20%.",
+                "adjust_budget",
+                "Giả thuyết: kiểm soát Giá C3 giúp duy trì tỷ lệ PL% trong vùng mục tiêu.",
+                ["Cần đối chiếu độ chín cohort vì các contact mới có thể chưa chốt học phí."],
+                "Chi phí C3 cao",
+                "Trung bình–Cao (đủ mẫu >=10 C3)",
+            )
+
+    # Sort queue: critical -> warning -> opportunity
+    sev_rank = {"critical": 0, "warning": 1, "opportunity": 2, "info": 3}
+    decision_queue.sort(key=lambda x: (sev_rank.get(x["severity"], 9), -(x["observedMetrics"].get("spend") or 0)))
+
+    return {
+        "dateRange": {"from": date_from, "to": date_to},
+        "dataReadiness": readiness,
+        "peerBaselines": peer_medians,
+        "queueSummary": {
+            "total": len(decision_queue),
+            "potentialWaste": sum(1 for x in decision_queue if x["queueType"] == "potential_waste"),
+            "highPerforming": sum(1 for x in decision_queue if x["queueType"] == "high_performing"),
+            "contactQuality": sum(1 for x in decision_queue if x["queueType"] == "contact_quality"),
+            "creativeFatigue": sum(1 for x in decision_queue if x["queueType"] == "creative_fatigue"),
+            "conversionDeterioration": sum(1 for x in decision_queue if x["queueType"] == "conversion_deterioration"),
+        },
+        "decisionQueue": decision_queue[:40],
+        "disclaimer": "Phân tích so sánh quan sát trên dữ liệu thực tế; không khẳng định quan hệ nhân quả tuyệt đối. Điểm hiệu suất luôn tách biệt khỏi độ tin cậy dữ liệu.",
+    }
+
+
+def build_v7_budget_scenarios(
+    token: str,
+    tenant: str,
+    req: dict[str, Any] | None = None,
+    fetcher=None,
+) -> dict[str, Any]:
+    """Generates explainable Budget Allocation Scenarios (Testing / Scaling / Reduction) grounded in live spend & business ROAS.
+    Never fabricates projected revenue or assumes linear constant ROAS.
+    """
+    from v6_bi_engine import enrich_ads_with_business_metrics
+
+    fetch = fetcher or fetch_paginated
+    req = req or {}
+    today = datetime.now(timezone.utc).date()
+    dr = req.get("dateRange") or {}
+    date_from = str(dr.get("from") or (today - timedelta(days=29)).isoformat())
+    date_to = str(dr.get("to") or today.isoformat())
+    cadence = str(req.get("cadence") or "monthly")
+    target_budget = _to_float(req.get("totalTargetBudget"))
+
+    ads_res = query_v5_ads(
+        token,
+        tenant,
+        {
+            "entityLevel": "campaign",
+            "platforms": ["meta", "tiktok"],
+            "dateRange": {"from": date_from, "to": date_to},
+            "pagination": {"page": 1, "pageSize": 100},
+        },
+        fetcher=fetch,
+    )
+    enrich_ads_with_business_metrics(token, tenant, ads_res, fetcher=fetcher)
+    saved_plans = fetch(
+        token,
+        "v_budget_plans",
+        "id,name,cadence,period_start,period_end,currency,total_target_budget,allocations,notes,status,updated_at",
+        "updated_at.desc",
+        tenant_id=f"eq.{tenant}",
+    )
+
+    rows = [r for r in (ads_res.get("rows") or []) if (_to_float(r.get("spend")) or 0.0) > 0]
+    total_actual_spend = sum(_to_float(r.get("spend")) or 0.0 for r in rows)
+    base_budget = target_budget if (target_budget is not None and target_budget > 0) else max(total_actual_spend, 50_000_000.0)
+
+    by_platform: dict[str, dict[str, float]] = defaultdict(lambda: {"spend": 0.0, "c3": 0.0, "revenue": 0.0, "campaigns": 0})
+    scaling_candidates = []
+    reduction_candidates = []
+    testing_candidates = []
+
+    for r in rows:
+        plat = str(r.get("provider") or "unknown")
+        sp = _to_float(r.get("spend")) or 0.0
+        c3 = _to_float(r.get("c3")) or 0.0
+        rev = _to_float(r.get("collected_revenue")) or 0.0
+        broas = _to_float(r.get("business_roas"))
+        by_platform[plat]["spend"] += sp
+        by_platform[plat]["c3"] += c3
+        by_platform[plat]["revenue"] += rev
+        by_platform[plat]["campaigns"] += 1
+
+        entry = {
+            "provider": plat,
+            "entityLevel": "campaign",
+            "entityId": r.get("entity_id"),
+            "name": r.get("name"),
+            "currency": r.get("currency") or "VND",
+            "currentWindowSpend": sp,
+            "c3": int(c3),
+            "cost_per_c3": _to_float(r.get("cost_per_c3")),
+            "collected_revenue": rev,
+            "business_roas": broas,
+        }
+        if broas is not None and broas >= 2.5 and c3 >= 15:
+            scaling_candidates.append({**entry, "suggestedDeltaPct": 15, "rationale": f"ROAS thực tế {broas:.2f}x với {int(c3)} C3 xác thực."})
+        elif sp >= 1_500_000 and c3 == 0:
+            reduction_candidates.append({**entry, "suggestedDeltaPct": -20, "rationale": "Chi phí cao nhưng chưa ghi nhận C3 xác thực trong kỳ."})
+        elif sp < 1_500_000:
+            testing_candidates.append({**entry, "suggestedDeltaPct": 0, "rationale": "Đang ở ngưỡng ngân sách thử nghiệm — tiếp tục thu thập cỡ mẫu."})
+
+    platform_allocations = []
+    for plat, stats in sorted(by_platform.items()):
+        share = _safe_div(stats["spend"], total_actual_spend) or 0.5
+        platform_allocations.append({
+            "platform": plat,
+            "actualSpend": stats["spend"],
+            "actualShare": share,
+            "suggestedBudget": round(base_budget * share, 0),
+            "c3": int(stats["c3"]),
+            "collectedRevenue": stats["revenue"],
+            "observedBusinessRoas": _safe_div(stats["revenue"], stats["spend"]),
+            "campaigns": int(stats["campaigns"]),
+        })
+
+    return {
+        "cadence": cadence,
+        "dateRange": {"from": date_from, "to": date_to},
+        "totalActualSpend": total_actual_spend,
+        "planningBudget": base_budget,
+        "testingReserveBudget": round(base_budget * 0.15, 0),
+        "platformAllocations": platform_allocations,
+        "scalingCandidates": sorted(scaling_candidates, key=lambda x: x["collected_revenue"], reverse=True)[:10],
+        "reductionCandidates": sorted(reduction_candidates, key=lambda x: x["currentWindowSpend"], reverse=True)[:10],
+        "testingCandidates": testing_candidates[:10],
+        "savedPlans": saved_plans[:10],
+        "caveat": "Kịch bản phân bổ mang tính gợi ý dựa trên dữ liệu quá khứ; ROAS thực tế KHÔNG cố định tuyến tính khi tăng ngân sách và chưa bao gồm thay đổi thực tế trên nền tảng.",
+    }
+
+
+def evaluate_post_action_outcomes(
+    token: str,
+    tenant: str,
+    fetcher=None,
+    rpc_caller=None,
+) -> dict[str, Any]:
+    """Evaluates logged optimization_actions over D1/D3/D7 follow-up observation windows using real ad_fact_daily rows.
+    Explicitly preserves observational caveats (never claims guaranteed causality).
+    """
+    fetch = fetcher or fetch_paginated
+    call_rpc = rpc_caller or supabase_request
+    today = datetime.now(timezone.utc).date()
+
+    actions = fetch(
+        token,
+        "v_optimization_actions",
+        "id,provider,entity_id,action_type,status,before_state,after_state,note,created_at,evaluation_d1,evaluation_d3,evaluation_d7,evaluated_at",
+        "created_at.desc",
+        tenant_id=f"eq.{tenant}",
+    )
+    if not actions:
+        return {"ok": True, "evaluatedCount": 0, "actions": []}
+
+    lookback_from = (today - timedelta(days=45)).isoformat()
+    facts = fetch(
+        token,
+        "v_ad_fact_daily",
+        "provider,entity_level,entity_id,report_date,spend,impressions,clicks,conversions",
+        "report_date.asc",
+        tenant_id=f"eq.{tenant}",
+        source_type="eq.live",
+        report_date=f"gte.{lookback_from}",
+    )
+    facts_by_key: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for f in facts:
+        facts_by_key[(str(f.get("provider")), str(f.get("entity_id")))].append(f)
+
+    updated = 0
+    out_actions = []
+    for act in actions[:50]:
+        created_raw = str(act.get("created_at") or "")
+        try:
+            act_date = date.fromisoformat(created_raw[:10])
+        except ValueError:
+            act_date = today
+        elapsed = (today - act_date).days
+        efacts = facts_by_key.get((str(act.get("provider")), str(act.get("entity_id")))) or []
+
+        def window_stats(start_d: date, end_d: date) -> dict[str, Any]:
+            s_iso, e_iso = start_d.isoformat(), end_d.isoformat()
+            sub = [x for x in efacts if s_iso <= str(x.get("source_date") or x.get("report_date") or "") <= e_iso]
+            sp = sum(_to_float(x.get("spend")) or 0.0 for x in sub)
+            clk = sum(_to_float(x.get("clicks")) or 0.0 for x in sub)
+            imp = sum(_to_float(x.get("impressions")) or 0.0 for x in sub)
+            conv = sum(_to_float(x.get("conversions")) or 0.0 for x in sub)
+            return {
+                "window": f"{s_iso}..{e_iso}",
+                "daysObserved": len(sub),
+                "spend": sp,
+                "clicks": clk,
+                "ctr": _safe_div(clk, imp),
+                "cpc": _safe_div(sp, clk),
+                "conversions": conv,
+                "cpa": _safe_div(sp, conv),
+            }
+
+        baseline = window_stats(act_date - timedelta(days=7), act_date - timedelta(days=1))
+        d1 = window_stats(act_date, act_date + timedelta(days=1)) if elapsed >= 1 else {"mature": False, "note": "Chưa đủ 1 ngày quan sát"}
+        d3 = window_stats(act_date, act_date + timedelta(days=3)) if elapsed >= 3 else {"mature": False, "note": "Chưa đủ 3 ngày quan sát"}
+        d7 = window_stats(act_date, act_date + timedelta(days=7)) if elapsed >= 7 else {"mature": False, "note": "Chưa đủ 7 ngày quan sát"}
+
+        if isinstance(d1, dict) and "daysObserved" in d1:
+            d1["mature"] = True
+            d1["baseline7d"] = baseline
+            d1["caveat"] = "Quan sát sau thời điểm ghi nhận hành động; không đồng nghĩa chứng minh quan hệ nhân quả."
+        if isinstance(d3, dict) and "daysObserved" in d3:
+            d3["mature"] = True
+            d3["baseline7d"] = baseline
+        if isinstance(d7, dict) and "daysObserved" in d7:
+            d7["mature"] = True
+            d7["baseline7d"] = baseline
+
+        if act.get("id") and elapsed >= 1:
+            call_rpc(
+                "rpc/update_v7_action_evaluation",
+                token,
+                {"p_tenant_id": tenant, "p_action_id": act["id"], "p_d1": d1, "p_d3": d3, "p_d7": d7},
+            )
+            updated += 1
+        out_actions.append({**act, "evaluation_d1": d1, "evaluation_d3": d3, "evaluation_d7": d7})
+
+    return {
+        "ok": True,
+        "evaluatedCount": updated,
+        "actions": out_actions,
+        "caveat": "Đánh giá D1/D3/D7 tính đến độ trễ chuyển đổi và pha máy học; chỉ dùng hỗ trợ tinh chỉnh quy tắc, không khẳng định nhân quả tuyệt đối.",
+    }
+
+
+def generate_v7_proactive_briefing(
+    token: str,
+    tenant: str,
+    kind: str = "daily",
+    fetcher=None,
+    rpc_caller=None,
+) -> dict[str, Any]:
+    """Generates and persists a deterministic Vietnamese daily/on-demand marketing briefing without calling LLM on every tick."""
+    call_rpc = rpc_caller or supabase_request
+    today = datetime.now(timezone.utc).date()
+    date_from = (today - timedelta(days=6)).isoformat()
+    date_to = today.isoformat()
+
+    diag = build_v7_optimization_diagnosis(token, tenant, {"dateRange": {"from": date_from, "to": date_to}}, fetcher=fetcher)
+    q = diag["decisionQueue"]
+    qs = diag["queueSummary"]
+    dr = diag["dataReadiness"]
+
+    lines = [
+        f"### Bản tin Marketing & Tối ưu Quảng cáo ({date_from} → {date_to})",
+        f"- **Mức độ sẵn sàng dữ liệu:** {dr['label']} (Tỷ lệ map C3 xác thực: {dr['contactMappingRate']*100:.1f}%, phân bổ học phí: {dr['paymentAllocationRate']*100:.1f}%).",
+        f"- **Hàng đợi quyết định:** **{qs['total']}** mục ưu tiên ({qs['potentialWaste']} lãng phí tiềm năng · {qs['highPerforming']} ứng viên nhân rộng · {qs['contactQuality']} chất lượng contact · {qs['creativeFatigue']} mệt mỏi creative).",
+    ]
+    if q:
+        lines.append("\n#### Các mục cần chú ý nhất:")
+        for item in q[:5]:
+            lines.append(f"- **[{item['severity'].upper()}]** {item['title']} → _{item['recommendedAction']}_")
+    else:
+        lines.append("- Không phát hiện bất thường nghiêm trọng mới trong 7 ngày qua.")
+    if dr["reasons"]:
+        lines.append("\n#### Cảnh báo độ tin cậy dữ liệu:")
+        for rsn in dr["reasons"]:
+            lines.append(f"- {rsn}")
+
+    summary_md = "\n".join(lines)
+    record = {
+        "briefing_date": today.isoformat(),
+        "briefing_kind": kind if kind in ("daily", "weekly", "on_demand") else "daily",
+        "llm_mode": "deterministic",
+        "model": "marcom-v7-deterministic-briefing",
+        "title": f"Bản tin hiệu suất MarCom OS ({today.strftime('%d/%m/%Y')})",
+        "summary_md": summary_md,
+        "highlights": {
+            "queueSummary": qs,
+            "topItems": [{"title": i["title"], "severity": i["severity"], "deepLink": i["deepLink"]} for i in q[:5]],
+        },
+        "data_readiness": dr,
+    }
+    res = call_rpc("rpc/upsert_v7_ai_briefing", token, {"p_tenant_id": tenant, "p_item": record})
+    return {"ok": True, "id": res.get("id"), "briefing": record}

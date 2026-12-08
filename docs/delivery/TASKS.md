@@ -79,9 +79,19 @@
 | V41-04 | P0 | Persist live Official MCP daily/campaign metrics into MarCom Postgres (`verified_live`) | V41-02,DATA-02 | Live TikTok & Meta MCP advertiser/day, campaign/day, adgroup/ad rows persisted atomically into PostgreSQL with `live` provenance, persistent volume restart recovery, headless background scheduler & CSV export | DONE |
 | V41-05 | P0 | Surface live TikTok Social Official MCP profile & organic posts on `/dashboard/marcom/social` | V41-02 | Social Analytics displays verified live PostgreSQL TikTok organic profile/posts with dates, views, reach, engagement & watch metrics strictly separate from paid Ads spend | DONE |
 | V42-01 | P1 | Audit & harden Connect Platform flow (reconnect deduplication, strict read-only allowlist, Meta MCP schema, OAuth test refresh, scheduler backoff) | V41-03,V41-04 | All 5 audit defects fixed, tested, and verified live on Meta + TikTok Business + TikTok Social | DONE |
+| V70-01 | P0 | Vietnamese-first localization, 3-group sidebar & Global Analysis Context (`lib/i18n/vi.ts`, `analysis-context.tsx`) | V42-01 | Default Vietnamese UX across all active screens, `VI/EN` toggle, shared filters/dates/Undo verified in Desktop & Tablet E2E screenshots | REVIEW |
+| V70-02 | P0 | SQL query performance indexes & RLS aggregation RPCs (`20261209000200_v7_ai_workspace_and_perf.sql`) | V42-01 | Cold Attribution Coverage `0.187s`, Cold BI Overview `0.174s`, Cold Diagnosis `0.56s` on `38,265` contacts / `13,038` payments | DONE |
+| V70-03 | P0 | Persistent Global Context-Aware MarCom Copilot (`Ctrl+K`), embedded `<AskAiButton>` & safe validated UI tools | V70-01,V70-02 | Live OpenAI `gpt-4o-mini` emits validated `ui_set_filters` + `ui_set_columns`, tracks token cost, zero PII | REVIEW |
+| V70-04 | P0 | Unified 8-step Optimization Decision Workspace (Proactive Daily Briefing, Multi-Layer Queue, AND/OR rules, Budget Planner, D1/D3/D7 Evaluation) | V70-02 | All V7 engine endpoints, deterministic daily scheduler briefing, unit tests (`11/11`) & Chromium E2E verified (`0` errors) | REVIEW |
+| V70-05 | P0 | Live Google Sheets near-realtime polling (`EDURA_MARKETING_V1` & `EDURA_SALE_V1`) & Owner UAT sign-off | V70-01..V70-04 | Owner pastes Google Service Account JSON + live Sheet URLs in `/dashboard/marcom/sources` and signs off UAT | BLOCKED |
 
 ## Task update protocol
 Add entry below for every attempted task: date/session ID, task ID, owner, status transition, files changed, evidence (commands and sanitized outcome), blockers and next action. Mark BLOCKED_PERMISSION in capability ledger when appropriate; a blocked live read is not DONE. Use [task template](../templates/TASK_TEMPLATE.md) for detailed implementation notes. No fabricated checkmarks.
+
+### V7.0 · 2026-12-09 · Owner Internal
+
+- `V70-02` → DONE; `V70-01`, `V70-03`, `V70-04` → REVIEW (technically complete and live-verified; awaiting formal Owner UAT); `V70-05` → BLOCKED on Owner Google Service Account JSON + live EDURA Sheet URLs & formal UAT sign-off.
+- Evidence: ADR-0012, migration `20261209000200_v7_ai_workspace_and_perf.sql` (`10` indexes, `2` tables, `5` RPCs), Cold/Warm benchmarks (`0.187s` Attribution Coverage, `0.174s` BI Overview, `0.56s` Diagnosis on `38,265` contacts / `13,038` payments), live OpenAI `gpt-4o-mini` Copilot (`8,965` tokens, `\$0.001599`, `2` validated UI actions), Python `11/11` PASS, Cloud Vitest `9/9` PASS, `tsc --noEmit` 0 errors, `next build` `63/63` routes, and Playwright Chromium E2E across Desktop (`1440x900`) & Tablet (`768x900`) with `7` screenshots in `docs/evidence/V7-001/` (`0` console/page/5xx errors).
 
 ### V4.0 / V4.1 · 2026-12-07 · Owner Internal
 

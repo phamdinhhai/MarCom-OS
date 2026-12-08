@@ -11,6 +11,7 @@ import {
 } from '@/lib/cloud/ads-metric-catalog';
 import type { V5AdsRow, V5QueryResponse } from '@/lib/marcom-v5';
 import { PlatformBadge, StatusBadge } from '@/components/v5/ads-ui-primitives';
+import { AskAiButton } from '@/components/v7/global-copilot';
 
 const COMPARE_METRICS = [
   'spend', 'impressions', 'clicks', 'ctr', 'cpc', 'cpm',
@@ -97,17 +98,21 @@ export function CreativesClient({
     <div className="v5-page">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Creative Analytics</h1>
+          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Phân tích Nội dung Quảng cáo (Creative Analytics)</h1>
           <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
-            Analyze ad creative performance across Meta &amp; TikTok, inspect video retention &amp; compare up to 4 creatives side-by-side
+            Đánh giá hiệu quả mẫu quảng cáo trên Meta &amp; TikTok, tỷ lệ giữ chân video Hook/Hold và so sánh song song tối đa 4 Creative
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          <AskAiButton
+            label="Hỏi AI về Creative"
+            prompt={`Phân tích hiệu quả các mẫu nội dung (Creative) hàng đầu và nhận diện dấu hiệu mệt mỏi creative (CTR/Hook giảm) trong khoảng ${dateFrom} đến ${dateTo}.`}
+          />
           <button type="button" className={`btn btn-sm ${viewMode === 'grid' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setViewMode('grid')}>
-            Grid View
+            Dạng lưới
           </button>
           <button type="button" className={`btn btn-sm ${viewMode === 'table' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setViewMode('table')}>
-            Table View
+            Dạng bảng
           </button>
         </div>
       </div>

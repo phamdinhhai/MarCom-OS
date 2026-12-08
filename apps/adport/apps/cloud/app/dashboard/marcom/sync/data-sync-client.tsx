@@ -5,6 +5,7 @@ import Link from 'next/link';
 import type { V5CoverageResponse } from '@/lib/marcom-v5';
 import type { StoredMcpConnectionSummary } from '@/lib/cloud/mcp-connection-store';
 import { PlatformBadge, StatusBadge } from '@/components/v5/ads-ui-primitives';
+import { AskAiButton } from '@/components/v7/global-copilot';
 
 export function DataSyncClient({
   initialCoverage,
@@ -92,20 +93,25 @@ export function DataSyncClient({
     <div className="v5-page">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Data Sync &amp; Historical Coverage</h1>
+          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Đồng bộ dữ liệu &amp; Độ phủ lịch sử</h1>
           <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
-            Full hierarchy synchronization (Account → Campaign → Ad Set/Group → Ad → Creative) into persistent PostgreSQL
+            Đồng bộ đầy đủ 5 cấp (Tài khoản → Chiến dịch → Nhóm QC → Quảng cáo → Nội dung) vào PostgreSQL bền vững
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <Link href="/dashboard/connections" className="btn btn-sm btn-ghost">Manage Connections</Link>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <AskAiButton
+            label="Kiểm tra độ mới dữ liệu"
+            prompt="Kiểm tra tình trạng đồng bộ mới nhất của Meta Ads, TikTok Ads và Google Sheets EDURA; cảnh báo nếu có nguồn dữ liệu bị trễ hoặc lỗi."
+          />
+          <Link href="/dashboard/marcom/sources" className="btn btn-sm btn-ghost">Nguồn Google Sheets</Link>
+          <Link href="/dashboard/connections" className="btn btn-sm btn-ghost">Quản lý kết nối</Link>
           <button
             type="button"
             className="btn btn-sm btn-primary"
             disabled={syncingTarget !== null}
             onClick={() => void triggerSync({ platform: 'all', label: 'all' })}
           >
-            {syncingTarget === 'all' ? 'Syncing Meta + TikTok...' : 'Sync All Platforms'}
+            {syncingTarget === 'all' ? 'Đang đồng bộ Meta + TikTok...' : 'Đồng bộ tất cả nền tảng'}
           </button>
         </div>
       </div>
@@ -113,17 +119,17 @@ export function DataSyncClient({
       {/* Sync Controls & Backfill Bar */}
       <div className="v5-toolbar">
         <div className="v5-toolbar-group">
-          <strong style={{ fontSize: '0.8rem' }}>Sync / Backfill Window:</strong>
+          <strong style={{ fontSize: '0.8rem' }}>Cửa sổ đồng bộ / Backfill:</strong>
           <select
             aria-label="Backfill window"
             value={preset}
             onChange={(e) => setPreset(e.target.value as '7d' | '30d' | '90d' | 'custom')}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
-            <option value="7d">Last 7 days (incremental)</option>
-            <option value="30d">Last 30 days (standard)</option>
-            <option value="90d">Last 90 days (backfill)</option>
-            <option value="custom">Custom backfill range</option>
+            <option value="7d">7 ngày gần nhất (tăng dần)</option>
+            <option value="30d">30 ngày gần nhất (tiêu chuẩn)</option>
+            <option value="90d">90 ngày gần nhất (backfill)</option>
+            <option value="custom">Tùy chọn khoảng backfill</option>
           </select>
           {preset === 'custom' && (
             <>

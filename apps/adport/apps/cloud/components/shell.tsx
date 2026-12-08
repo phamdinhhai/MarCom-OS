@@ -5,6 +5,9 @@ import { BrandLockup, MarcomBrandLockup } from '@/components/logos';
 import { ContextNav, Nav, SidebarFrame, UtilityNav } from '@/components/nav';
 import { SupportWidget } from '@/components/support-widget';
 import { ProfileAvatar } from '@/components/profile-identity';
+import { GlobalCopilotBar, GlobalCopilotPanel } from '@/components/v7/global-copilot';
+import { GlobalAnalysisProvider } from '@/lib/cloud/analysis-context';
+import { LocaleProvider } from '@/lib/i18n/vi';
 import { PiChartBar } from 'react-icons/pi';
 
 export interface ShellTenant {
@@ -23,21 +26,21 @@ export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, singleUserMo
 }) {
   const canManageOrganization = ['owner', 'admin'].includes(tenant.organizationRole);
   return (
-    <DashboardNavigation><div className="app-shell">
-      <a className="skip-link" href="#content">Skip to content</a>
+    <LocaleProvider><GlobalAnalysisProvider><DashboardNavigation><div className="app-shell">
+      <a className="skip-link" href="#content">{singleUserMode ? 'Bỏ qua tới nội dung chính' : 'Skip to content'}</a>
       <SidebarFrame
         singleUserMode={singleUserMode}
         brand={
-          <DashboardLink className="brand-lockup" href={singleUserMode ? '/dashboard/marcom' : '/dashboard'} aria-label={singleUserMode ? 'MarCom OS overview' : 'Adport overview'}>
+          <DashboardLink className="brand-lockup" href={singleUserMode ? '/dashboard/marcom' : '/dashboard'} aria-label={singleUserMode ? 'Tổng quan MarCom OS' : 'Adport overview'}>
             {singleUserMode ? <MarcomBrandLockup /> : <BrandLockup />}
           </DashboardLink>
         }
         workspace={
           singleUserMode
             ? (
-              <span className="marcom-sync-pill" title="Latest verified advertising sync">
+              <span className="marcom-sync-pill" title="Lần đồng bộ quảng cáo xác thực gần nhất">
                 <span className="marcom-sync-dot" aria-hidden="true" />
-                {tenant.lastSyncLabel ? `Last sync ${tenant.lastSyncLabel}` : 'Ready to sync'}
+                {tenant.lastSyncLabel ? `Đồng bộ ${tenant.lastSyncLabel}` : 'Sẵn sàng đồng bộ'}
               </span>
             )
             : (tenant.projectSwitcher ?? tenant.organizationName)
@@ -66,21 +69,25 @@ export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, singleUserMo
           <UtilityNav canManageOrganization={canManageOrganization} singleUserMode={singleUserMode} />
         </div>
         <div className="sidebar-foot">
-          <DashboardLink className="user sidebar-account" href="/dashboard/preferences" aria-label="Account settings">
+          <DashboardLink className="user sidebar-account" href="/dashboard/preferences" aria-label={singleUserMode ? 'Cài đặt tài khoản' : 'Account settings'}>
             <ProfileAvatar name={tenant.userName} avatarUrl={tenant.avatarUrl} />
             <span className="user-text">
               <span className="user-name">{tenant.userName}</span>
-              <span className="user-sub">Account settings</span>
+              <span className="user-sub">{singleUserMode ? 'Cài đặt tài khoản' : 'Account settings'}</span>
             </span>
             <Chevron direction="right" />
           </DashboardLink>
           <form action={signOut}>
-            <Button className="link-button" type="submit">Sign out</Button>
+            <Button className="link-button" type="submit">{singleUserMode ? 'Đăng xuất' : 'Sign out'}</Button>
           </form>
         </div>
       </SidebarFrame>
-      <div className="main"><ContextNav canManage={['owner', 'admin'].includes(tenant.role)} singleUserMode={singleUserMode} /><DashboardContent>{children}</DashboardContent></div>
-      {singleUserMode ? null : <SupportWidget />}
-    </div></DashboardNavigation>
+      <div className="main">
+        {singleUserMode ? <GlobalCopilotBar /> : null}
+        <ContextNav canManage={['owner', 'admin'].includes(tenant.role)} singleUserMode={singleUserMode} />
+        <DashboardContent>{children}</DashboardContent>
+      </div>
+      {singleUserMode ? <GlobalCopilotPanel /> : <SupportWidget />}
+    </div></DashboardNavigation></GlobalAnalysisProvider></LocaleProvider>
   );
 }

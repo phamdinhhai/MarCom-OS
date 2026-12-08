@@ -4,10 +4,12 @@ import { PiArrowsClockwise, PiBriefcase, PiCheckCircle, PiClockCounterClockwise,
 import { Button } from '@/components/controls';
 
 import { DashboardLink, useDashboardPath } from '@/components/dashboard-navigation';
+import { useLocale } from '@/lib/i18n/vi';
 import { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 
-type NavItem = { label: string; href: string; icon: React.ReactNode; exact?: boolean; badge?: number; paths?: string[] };
+type NavItem = { label: string; i18nKey?: string; href: string; icon: React.ReactNode; exact?: boolean; badge?: number; paths?: string[] };
+type NavGroup = { groupKey: string; items: NavItem[] };
 
 const icon = {
   overview: <PiSquaresFour aria-hidden="true" />,
@@ -36,18 +38,35 @@ const PRIMARY_ITEMS: NavItem[] = [
   { label: 'Approvals', href: '/dashboard/approvals', icon: icon.approvals, paths: ['/dashboard/approvals', '/dashboard/audit'] },
 ];
 
-const SINGLE_USER_PRIMARY_ITEMS: NavItem[] = [
-  { label: 'Overview', href: '/dashboard/marcom', icon: icon.overview, exact: true },
-  { label: 'Ads Explorer', href: '/dashboard/marcom/explorer', icon: icon.explorer, paths: ['/dashboard/marcom/explorer'] },
-  { label: 'Marketing & Sale BI', href: '/dashboard/marcom/bi', icon: icon.accounts, paths: ['/dashboard/marcom/bi'] },
-  { label: 'Creatives', href: '/dashboard/marcom/creatives', icon: icon.library, paths: ['/dashboard/marcom/creatives'] },
-  { label: 'Reports', href: '/dashboard/marcom/reports', icon: icon.reports, paths: ['/dashboard/marcom/reports'] },
-  { label: 'Optimization & AI', href: '/dashboard/marcom/optimization', icon: icon.findings, paths: ['/dashboard/marcom/optimization'] },
-  { label: 'Data Sources', href: '/dashboard/marcom/sources', icon: icon.policies, paths: ['/dashboard/marcom/sources'] },
-  { label: 'Connections', href: '/dashboard/connections', icon: icon.connections, paths: ['/dashboard/connections'] },
-  { label: 'Data Sync', href: '/dashboard/marcom/sync', icon: icon.sync, paths: ['/dashboard/marcom/sync'] },
-  { label: 'Settings', href: '/dashboard/marcom/settings', icon: icon.settings, paths: ['/dashboard/marcom/settings', '/dashboard/preferences'] },
+const SINGLE_USER_NAV_GROUPS: NavGroup[] = [
+  {
+    groupKey: 'nav.group.workspace',
+    items: [
+      { label: 'Tổng quan', i18nKey: 'nav.overview', href: '/dashboard/marcom', icon: icon.overview, exact: true },
+      { label: 'Quảng cáo', i18nKey: 'nav.ads', href: '/dashboard/marcom/explorer', icon: icon.explorer, paths: ['/dashboard/marcom/explorer'] },
+      { label: 'Nội dung quảng cáo', i18nKey: 'nav.creatives', href: '/dashboard/marcom/creatives', icon: icon.library, paths: ['/dashboard/marcom/creatives'] },
+      { label: 'Báo cáo kinh doanh', i18nKey: 'nav.bi', href: '/dashboard/marcom/bi', icon: icon.accounts, paths: ['/dashboard/marcom/bi'] },
+      { label: 'Báo cáo đã lưu', i18nKey: 'nav.reports', href: '/dashboard/marcom/reports', icon: icon.reports, paths: ['/dashboard/marcom/reports'] },
+    ],
+  },
+  {
+    groupKey: 'nav.group.optimization',
+    items: [
+      { label: 'Trung tâm tối ưu', i18nKey: 'nav.optimization', href: '/dashboard/marcom/optimization', icon: icon.findings, paths: ['/dashboard/marcom/optimization'] },
+    ],
+  },
+  {
+    groupKey: 'nav.group.data',
+    items: [
+      { label: 'Nguồn dữ liệu', i18nKey: 'nav.sources', href: '/dashboard/marcom/sources', icon: icon.policies, paths: ['/dashboard/marcom/sources'] },
+      { label: 'Kết nối nền tảng', i18nKey: 'nav.connections', href: '/dashboard/connections', icon: icon.connections, paths: ['/dashboard/connections'] },
+      { label: 'Đồng bộ & Đối soát', i18nKey: 'nav.sync', href: '/dashboard/marcom/sync', icon: icon.sync, paths: ['/dashboard/marcom/sync'] },
+      { label: 'Cài đặt', i18nKey: 'nav.settings', href: '/dashboard/marcom/settings', icon: icon.settings, paths: ['/dashboard/marcom/settings', '/dashboard/preferences'] },
+    ],
+  },
 ];
+
+const SINGLE_USER_PRIMARY_ITEMS: NavItem[] = SINGLE_USER_NAV_GROUPS.flatMap((g) => g.items);
 
 const SETTINGS_ITEMS: NavItem[] = [
   { label: 'Projects', href: '/dashboard/projects', icon: icon.accounts },
@@ -63,11 +82,13 @@ const isActive = (item: NavItem, pathname: string) => item.exact ? pathname === 
 
 function NavLinks({ items }: { items: NavItem[] }) {
   const pathname = useDashboardPath(usePathname());
+  const { t } = useLocale();
   return items.map((item) => {
     const active = isActive(item, pathname);
+    const label = item.i18nKey ? t(item.i18nKey, item.label) : item.label;
     return (
       <DashboardLink key={item.href} href={item.href} aria-current={active ? 'page' : undefined}>
-        {item.icon}{item.label}
+        {item.icon}{label}
         {item.badge ? <span className="nav-badge"><span aria-hidden="true">{item.badge}</span><span className="sr-only">, {item.badge} waiting</span></span> : null}
       </DashboardLink>
     );
@@ -75,9 +96,21 @@ function NavLinks({ items }: { items: NavItem[] }) {
 }
 
 export function Nav({ pendingApprovals = 0, singleUserMode = false }: { pendingApprovals?: number; singleUserMode?: boolean }) {
-  const source = singleUserMode ? SINGLE_USER_PRIMARY_ITEMS : PRIMARY_ITEMS;
-  const items = source.map((item) => item.href === '/dashboard/approvals' ? { ...item, badge: pendingApprovals } : item);
-  return <nav className="nav" aria-label={singleUserMode ? 'MarCom OS navigation' : 'Cloud navigation'}><NavLinks items={items} /></nav>;
+  const { t } = useLocale();
+  if (singleUserMode) {
+    return (
+      <nav className="nav v7-grouped-nav" aria-label="Điều hướng MarCom OS">
+        {SINGLE_USER_NAV_GROUPS.map((group) => (
+          <div key={group.groupKey} className="v7-nav-section">
+            <div className="v7-nav-section-title">{t(group.groupKey)}</div>
+            <NavLinks items={group.items} />
+          </div>
+        ))}
+      </nav>
+    );
+  }
+  const items = PRIMARY_ITEMS.map((item) => item.href === '/dashboard/approvals' ? { ...item, badge: pendingApprovals } : item);
+  return <nav className="nav" aria-label="Cloud navigation"><NavLinks items={items} /></nav>;
 }
 
 export function UtilityNav({ canManageOrganization, singleUserMode = false }: { canManageOrganization: boolean; singleUserMode?: boolean }) {

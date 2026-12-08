@@ -58,6 +58,12 @@ from v6_advanced import (
     preview_v6_ad_action,
     query_v6_mapping_coverage,
 )
+from v7_workspace_engine import (
+    build_v7_budget_scenarios,
+    build_v7_optimization_diagnosis,
+    evaluate_post_action_outcomes,
+    generate_v7_proactive_briefing,
+)
 
 PAGES = {
     "overview": "Overview", "advertising": "Advertising performance",
@@ -2323,7 +2329,12 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(status, {"error": f"V6 sync database error: {err_body}"})
             except (URLError, TimeoutError):
                 return self.json(502, {"error": "V6 sync database unavailable"})
-        if path.path in ("/reporting/v6/overview", "/reporting/v6/bi", "/reporting/v6/bi-export", "/reporting/v6/mapping-coverage", "/reporting/v6/optimization", "/reporting/v6/rules-evaluate", "/reporting/v6/action-preview", "/reporting/v6/backtest", "/reporting/v6/agent", "/reporting/v6/manage"):
+        if path.path in (
+            "/reporting/v6/overview", "/reporting/v6/bi", "/reporting/v6/bi-export",
+            "/reporting/v6/mapping-coverage", "/reporting/v6/optimization", "/reporting/v6/rules-evaluate",
+            "/reporting/v6/action-preview", "/reporting/v6/backtest", "/reporting/v6/agent", "/reporting/v6/manage",
+            "/reporting/v7/diagnosis", "/reporting/v7/budget-plan", "/reporting/v7/briefing", "/reporting/v7/evaluate-actions",
+        ):
             origin = self.headers.get("Origin")
             if origin is not None and origin != "http://" + self.headers["Host"]:
                 return self.json(403, {"error": "Invalid origin"})
@@ -2360,6 +2371,24 @@ class Dashboard(BaseHTTPRequestHandler):
                     return self.json(200, json_safe(backtest_v6_rule(read_token, expected_tenant, payload)))
                 if path.path == "/reporting/v6/agent":
                     return self.json(200, json_safe(run_v6_ai_agent_query(read_token, expected_tenant, payload)))
+                if path.path == "/reporting/v7/diagnosis":
+                    return self.json(200, json_safe(build_v7_optimization_diagnosis(read_token, expected_tenant, payload)))
+                if path.path == "/reporting/v7/budget-plan":
+                    if payload.get("action") == "save":
+                        saved = supabase_request("rpc/upsert_v7_budget_plan", read_token, {"p_tenant_id": expected_tenant, "p_item": payload.get("item") or {}})
+                        return self.json(200, json_safe(saved))
+                    return self.json(200, json_safe(build_v7_budget_scenarios(read_token, expected_tenant, payload)))
+                if path.path == "/reporting/v7/briefing":
+                    if payload.get("action") == "list":
+                        briefs = fetch_paginated(
+                            read_token, "v_ai_briefings",
+                            "id,briefing_date,briefing_kind,llm_mode,model,title,summary_md,highlights,data_readiness,created_at",
+                            "briefing_date.desc", tenant_id=f"eq.{expected_tenant}",
+                        )
+                        return self.json(200, json_safe({"briefings": briefs[:14]}))
+                    return self.json(200, json_safe(generate_v7_proactive_briefing(read_token, expected_tenant, kind=str(payload.get("kind") or "daily"))))
+                if path.path == "/reporting/v7/evaluate-actions":
+                    return self.json(200, json_safe(evaluate_post_action_outcomes(read_token, expected_tenant)))
                 # /reporting/v6/manage -> Tracking Map, KPI Targets, Rules, Recommendations, Actions
                 kind = str(payload.get("kind") or "")
                 action = str(payload.get("action") or "upsert")

@@ -3,6 +3,8 @@
 import { useCallback, useState } from 'react';
 import type { BusinessTemplateCode, GoogleSheetsConfigSummary } from '@/lib/cloud/google-sheets-vault';
 import { PlatformBadge, StatusBadge } from '@/components/v5/ads-ui-primitives';
+import { AskAiButton } from '@/components/v7/global-copilot';
+import { formatViDate, formatViVnd } from '@/lib/i18n/vi';
 
 interface SourcesDbPayload {
   sources: Array<{
@@ -73,6 +75,19 @@ interface SourcesDbPayload {
       allocationRate: number | null;
       reconciliationDelta: number;
       balanced: boolean;
+    };
+    breakdowns?: {
+      byPlatform?: Array<{ key: string; total: number; verified: number; ambiguous: number; rate: number | null }>;
+      byProduct?: Array<{ key: string; total: number; verified: number; ambiguous: number; rate: number | null }>;
+      byMarket?: Array<{ key: string; total: number; verified: number; ambiguous: number; rate: number | null }>;
+      byMarketer?: Array<{ key: string; total: number; verified: number; ambiguous: number; rate: number | null }>;
+      byCohortMonth?: Array<{ month: string; total: number; verified: number; rate: number | null }>;
+    };
+    windowCoverage?: {
+      adsMinDate?: string | null;
+      adsMaxDate?: string | null;
+      businessMinDate?: string | null;
+      businessMaxDate?: string | null;
     };
     policy: string;
   };
@@ -188,25 +203,31 @@ export function DataSourcesClient({
 
   return (
     <div className="v5-page">
-      <div>
-        <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>
-          Business Data Sources (Google Sheets · EDURA Templates)
-        </h1>
-        <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
-          Configure Google Service Account JSON securely in UI, connect private Marketing &amp; Sale Sheets by URL (read-only), or sync local EDURA workbooks with strict PII stripping
-        </p>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10 }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>
+            Nguồn dữ liệu kinh doanh (Google Sheets · Mẫu EDURA)
+          </h1>
+          <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
+            Cấu hình Google Service Account JSON mã hóa AES-256-GCM trực tiếp trên giao diện, kết nối Sheet Marketing &amp; Sale (chỉ đọc) hoặc đồng bộ XLSX EDURA loại bỏ hoàn toàn PII
+          </p>
+        </div>
+        <AskAiButton
+          label="Hỏi AI kiểm tra dữ liệu"
+          prompt="Kiểm tra tỷ lệ Tracking Coverage theo nền tảng, sản phẩm, thị trường và giải thích lý do độ phủ phân bổ doanh thu hiện tại."
+        />
       </div>
 
       {/* Tabs */}
       <div className="v5-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'sheets'} className={`v5-tab ${tab === 'sheets' ? 'is-active' : ''}`} onClick={() => setTab('sheets')}>
-          Google Sheets &amp; JSON Setup
+          Google Sheets &amp; Cấu hình JSON
         </button>
         <button type="button" role="tab" aria-selected={tab === 'mapping'} className={`v5-tab ${tab === 'mapping' ? 'is-active' : ''}`} onClick={() => setTab('mapping')}>
-          Data Mapping ({trackingRows.length})
+          Đối soát Tracking &amp; Mapping ({trackingRows.length})
         </button>
         <button type="button" role="tab" aria-selected={tab === 'quality'} className={`v5-tab ${tab === 'quality' ? 'is-active' : ''}`} onClick={() => setTab('quality')}>
-          Data Quality Checks ({qualityChecks.length})
+          Kiểm tra chất lượng dữ liệu ({qualityChecks.length})
         </button>
       </div>
 
@@ -447,49 +468,85 @@ export function DataSourcesClient({
             <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
                 <div>
-                  <h2 style={{ margin: 0, fontSize: '1rem' }}>Tracking &amp; Attribution Coverage Reconciliation</h2>
+                  <h2 style={{ margin: 0, fontSize: '1rem' }}>Đối soát độ phủ Tracking &amp; Phân bổ Học phí (Tracking Coverage Reconciliation)</h2>
                   <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748b' }}>{coverage.policy}</p>
                 </div>
-                <StatusBadge status={coverage.payments.balanced ? 'ACTIVE' : 'ERROR'} />
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <span className={`v7-readiness-badge is-${(coverage.contacts.mappingRate ?? 0) >= 0.4 ? 'ready' : (coverage.contacts.mappingRate ?? 0) >= 0.05 ? 'partial' : 'insufficient'}`}>
+                    Độ sẵn sàng: {(coverage.contacts.mappingRate ?? 0) >= 0.4 ? 'Sẵn sàng tối ưu' : 'Đủ phân tích · Chưa tự động hóa'}
+                  </span>
+                  <StatusBadge status={coverage.payments.balanced ? 'ACTIVE' : 'ERROR'} />
+                </div>
               </div>
+              {coverage.windowCoverage && (
+                <div style={{ marginBottom: 10, padding: '8px 10px', borderRadius: 8, background: '#fffbeb', border: '1px solid #fde68a', fontSize: '0.76rem', color: '#92400e' }}>
+                  <strong>Chênh lệch cửa sổ lịch sử:</strong> Dữ liệu Ads live đã đồng bộ từ <strong>{formatViDate(coverage.windowCoverage.adsMinDate)} → {formatViDate(coverage.windowCoverage.adsMaxDate)}</strong>, trong khi dữ liệu kinh doanh Google Sheets/XLSX trải từ <strong>{formatViDate(coverage.windowCoverage.businessMinDate)} → {formatViDate(coverage.windowCoverage.businessMaxDate)}</strong>. Độ cân bằng thanh toán (Delta = 0) chỉ xác nhận không thất thoát, không đồng nghĩa 100% attribution.
+                </div>
+              )}
               <div className="v5-kpi-strip">
                 <div className="v5-kpi">
-                  <div className="v5-kpi-label">Tracking Codes (Verified / Total)</div>
+                  <div className="v5-kpi-label">Mã Tracking (Xác thực / Tổng)</div>
                   <div className="v5-kpi-value">
-                    {coverage.trackingCodes.confirmed.toLocaleString()} / {coverage.trackingCodes.total.toLocaleString()}
+                    {coverage.trackingCodes.confirmed.toLocaleString('vi-VN')} / {coverage.trackingCodes.total.toLocaleString('vi-VN')}
                   </div>
                   <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                    Exact: {coverage.trackingCodes.exactMapped} · Ambiguous: {coverage.trackingCodes.ambiguousSuggested} · Unmapped: {coverage.trackingCodes.unmapped}
+                    Chính xác: {coverage.trackingCodes.exactMapped} · Mơ hồ: {coverage.trackingCodes.ambiguousSuggested} · Chưa map: {coverage.trackingCodes.unmapped}
                   </div>
                 </div>
                 <div className="v5-kpi">
-                  <div className="v5-kpi-label">MKT C3 Contacts Mapped</div>
+                  <div className="v5-kpi-label">Contact MKT C3 đã map xác thực</div>
                   <div className="v5-kpi-value">
-                    {coverage.contacts.mappedVerified.toLocaleString()} / {coverage.contacts.totalMktContacts.toLocaleString()}
+                    {coverage.contacts.mappedVerified.toLocaleString('vi-VN')} / {coverage.contacts.totalMktContacts.toLocaleString('vi-VN')}
                   </div>
                   <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                    Rate: {coverage.contacts.mappingRate !== null ? `${(coverage.contacts.mappingRate * 100).toFixed(1)}%` : '—'} · Ambiguous: {coverage.contacts.ambiguousSuggested}
+                    Tỷ lệ: {coverage.contacts.mappingRate !== null ? `${(coverage.contacts.mappingRate * 100).toFixed(1)}%` : '—'} · Mơ hồ: {coverage.contacts.ambiguousSuggested}
                   </div>
                 </div>
                 <div className="v5-kpi">
-                  <div className="v5-kpi-label">Tuition Allocated to Verified Ads</div>
+                  <div className="v5-kpi-label">Học phí phân bổ vào Ads xác thực</div>
                   <div className="v5-kpi-value">
-                    {Math.round(coverage.payments.allocatedAmount).toLocaleString()} VND
+                    {formatViVnd(coverage.payments.allocatedAmount)}
                   </div>
                   <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                    {coverage.payments.allocatedTransactions} txns · Held-back ambiguous: {Math.round(coverage.payments.ambiguousHeldBackAmount).toLocaleString()} VND
+                    {coverage.payments.allocatedTransactions} giao dịch · Giữ lại (mơ hồ): {formatViVnd(coverage.payments.ambiguousHeldBackAmount)}
                   </div>
                 </div>
                 <div className="v5-kpi">
-                  <div className="v5-kpi-label">Unallocated Tuition &amp; Balance Delta</div>
+                  <div className="v5-kpi-label">Học phí chưa phân bổ &amp; Độ lệch</div>
                   <div className="v5-kpi-value">
-                    {Math.round(coverage.payments.unallocatedAmount).toLocaleString()} VND
+                    {formatViVnd(coverage.payments.unallocatedAmount)}
                   </div>
                   <div style={{ fontSize: '0.72rem', color: coverage.payments.balanced ? '#047857' : '#b91c1c' }}>
-                    Total: {Math.round(coverage.payments.totalAmount).toLocaleString()} VND · Delta: {coverage.payments.reconciliationDelta} VND ({coverage.payments.balanced ? 'BALANCED' : 'MISMATCH'})
+                    Tổng: {formatViVnd(coverage.payments.totalAmount)} · Delta: {coverage.payments.reconciliationDelta} ₫ ({coverage.payments.balanced ? 'BALANCED' : 'MISMATCH'})
                   </div>
                 </div>
               </div>
+
+              {/* Multi-Dimensional Attribution Coverage Breakdown */}
+              {coverage.breakdowns && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10, marginTop: 12 }}>
+                  {([
+                    ['Theo Nền tảng', coverage.breakdowns.byPlatform],
+                    ['Theo Sản phẩm', coverage.breakdowns.byProduct],
+                    ['Theo Thị trường', coverage.breakdowns.byMarket],
+                    ['Theo Marketer (Top)', coverage.breakdowns.byMarketer?.slice(0, 6)],
+                  ] as const).map(([title, rows]) => (
+                    <div key={title} style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 10, background: '#f8fafc' }}>
+                      <div style={{ fontWeight: 700, fontSize: '0.8rem', marginBottom: 6 }}>{title}</div>
+                      {(rows ?? []).length === 0 ? (
+                        <div style={{ fontSize: '0.74rem', color: '#64748b' }}>Chưa có dữ liệu</div>
+                      ) : (rows ?? []).map((r) => (
+                        <div key={r.key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.74rem', padding: '2px 0' }}>
+                          <span><strong>{r.key}</strong> ({r.verified.toLocaleString('vi-VN')}/{r.total.toLocaleString('vi-VN')})</span>
+                          <span style={{ color: (r.rate ?? 0) >= 0.3 ? '#047857' : '#92400e', fontWeight: 600 }}>
+                            {r.rate !== null ? `${(r.rate * 100).toFixed(1)}%` : '—'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
           )}
           <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>

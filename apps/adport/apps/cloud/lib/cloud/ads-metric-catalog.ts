@@ -1010,32 +1010,32 @@ export interface ColumnPreset {
 export const DEFAULT_COLUMN_PRESETS: ColumnPreset[] = [
   {
     id: 'general',
-    label: 'General Performance',
-    description: 'Core delivery, traffic, conversion, and ROAS metrics',
+    label: 'Hiệu suất tổng quan',
+    description: 'Chi tiêu, hiển thị, tiếp cận, tần suất, CPM, click, CTR, CPC, chuyển đổi, CPA & ROAS nền tảng',
     columns: ['spend', 'impressions', 'reach', 'frequency', 'cpm', 'clicks', 'ctr', 'cpc', 'conversions', 'cpa', 'roas'],
   },
   {
     id: 'conversion',
-    label: 'Conversion & Value',
-    description: 'Funnel clicks, LPV, conversions, purchases, platform value, ROAS & AOV',
+    label: 'Chuyển đổi & Giá trị nền tảng',
+    description: 'Click, LPV, chuyển đổi, đơn hàng, giá trị nền tảng báo cáo, ROAS & AOV',
     columns: ['spend', 'clicks', 'link_clicks', 'landing_page_views', 'conversions', 'cvr', 'cpa', 'purchases', 'conversion_value', 'roas', 'aov'],
   },
   {
     id: 'lead_gen',
-    label: 'Lead Generation',
-    description: 'Reach, traffic efficiency, leads, CPL, and messaging conversations',
+    label: 'Thu hút Lead & Tin nhắn',
+    description: 'Tiếp cận, traffic, Lead, CPL và hội thoại tin nhắn',
     columns: ['spend', 'impressions', 'reach', 'clicks', 'link_clicks', 'ctr', 'cpc', 'leads', 'cpl', 'messages_started', 'cost_per_message'],
   },
   {
     id: 'creative_video',
-    label: 'Creative & Video Engagement',
-    description: 'Video views, hook/hold retention, completion rate, watch time & social engagement',
+    label: 'Nội dung & Video (Hook / Hold)',
+    description: 'Lượt xem video, tỷ lệ giữ chân Hook/Hold, tỷ lệ xem hết & tương tác xã hội',
     columns: ['spend', 'impressions', 'video_views', 'video_views_3s', 'video_views_2s', 'thruplay', 'hook_rate', 'hold_rate', 'video_completion_rate', 'likes', 'comments', 'shares', 'ctr', 'conversions'],
   },
   {
     id: 'business_funnel',
-    label: 'Business Funnel (C3 → L8 → Revenue)',
-    description: 'Ad Spend joined with real Sheets C3, Cost/C3, L2/C3 quality, L4, L8, Collected Tuition, Business ROAS & PL',
+    label: 'Phễu kinh doanh (C3 → L8 → Thực thu)',
+    description: 'Chi phí Ads ghép C3 thực tế từ Sheets, Giá C3, chất lượng L2/C3, L4, L8, Học phí thực thu, Business ROAS & PL%',
     columns: ['spend', 'impressions', 'clicks', 'ctr', 'c3', 'cost_per_c3', 'l2_per_c3', 'l4', 'cost_per_l4', 'l8', 'collected_revenue', 'business_roas', 'pl_pct'],
   },
 ];
@@ -1183,18 +1183,18 @@ export type ComparisonMode =
   | 'custom';
 
 export const DATE_PRESETS: Array<{ key: DatePresetKey; label: string }> = [
-  { key: 'today', label: 'Today' },
-  { key: 'yesterday', label: 'Yesterday' },
-  { key: '7d', label: 'Last 7 days' },
-  { key: '14d', label: 'Last 14 days' },
-  { key: '30d', label: 'Last 30 days' },
-  { key: '90d', label: 'Last 90 days' },
-  { key: 'this_week', label: 'This week' },
-  { key: 'last_week', label: 'Last week' },
-  { key: 'this_month', label: 'This month' },
-  { key: 'last_month', label: 'Last month' },
-  { key: 'max', label: 'Maximum available' },
-  { key: 'custom', label: 'Custom range' },
+  { key: 'today', label: 'Hôm nay' },
+  { key: 'yesterday', label: 'Hôm qua' },
+  { key: '7d', label: '7 ngày qua' },
+  { key: '14d', label: '14 ngày qua' },
+  { key: '30d', label: '30 ngày qua' },
+  { key: '90d', label: '90 ngày qua' },
+  { key: 'this_week', label: 'Tuần này' },
+  { key: 'last_week', label: 'Tuần trước' },
+  { key: 'this_month', label: 'Tháng này' },
+  { key: 'last_month', label: 'Tháng trước' },
+  { key: 'max', label: 'Toàn bộ dữ liệu' },
+  { key: 'custom', label: 'Tùy chọn ngày' },
 ];
 
 function formatIsoDate(d: Date): string {

@@ -1,20 +1,22 @@
 # Resume checkpoint — update each session
 
-Checkpoint: 2026-12-08 (**V6.1 — LIVE BUSINESS INTELLIGENCE & OPTIMIZATION COMPLETION** on `main`), verified live on persistent `marcom-engine-pgdata` (`Data Engine` `127.0.0.1:4173` + `Cloud Portal` `localhost:3110` + headless 60s background scheduler).
+Checkpoint: 2026-12-09 (**V7.0 — AI-NATIVE MARKETING WORKSPACE · VIETNAMESE-FIRST · EMBEDDED COPILOT · SUB-SECOND SQL PERF** on `main`), verified live on persistent `marcom-engine-pgdata` (`Data Engine` `127.0.0.1:4173` + `Cloud Portal` `localhost:3110` + headless 60s background scheduler).
 
-- **Verified Live PostgreSQL Runtime & Full-History EDURA Business Reconciliation (`REAL_XLSX_VERIFIED` · `BUSINESS_RECONCILED`):**
-  - Migration `20261209000100_v6_business_intelligence.sql` verified applied (`9` V6 tables active); V5 live Meta (`806` daily rows) & TikTok (`3,940` daily rows) preserved 100% intact.
-  - Full-history real EDURA ingestion persisted **`38,265` deduplicated contacts**, **`13,038` payments** (`7,115` authoritative), **`9,616` C2B buckets**, **`2,220` tracking keys** with zero customer PII.
-  - Exact DB→API reconciliation: `xuandt` Kaiwa `2026-12-01..2026-12-07` = **`56,705,500 VND` (`10` txns)**; `JLPT` `2026-12-01..2026-12-08` = **`107,777,210 VND` (`22` txns)**; Tracking & Payment Coverage balanced (`delta = 0.0 VND`, `49,079,600 VND` ambiguous revenue held back and never allocated to ads); live TikTok campaigns joined directly with real C3/L4/L8/Tuition/ROAS (`1879733006743697`: `202` C3, `109.4M VND`, `4.69x` Business ROAS).
-- **Verified Live V6.1 Engine, Scheduler, Real LLM Tool Calling & 5-Screen Chromium E2E:**
-  - **Headless Scheduler & Deterministic Rule Engine (browser closed):** Cycle #1 (`rulesEvaluated: 1`, `recommendationsCreated: 2`), Cycle #2 (`recommendationsCreated: 0`, exact cooldown dedup).
-  - **Real Multi-Step LLM Tool-Calling Agent (`v6-ai-agent.ts`):** OpenAI `gpt-4o-mini`, `llmMode: "live_llm_tool_calling"`, `4,490` tokens, `piiRedacted: true`, 3 live read-only tools executed (`39–67ms`).
-  - **Semi-Auto Action Preview & Guardrail Gate:** Rejected `adjust_budget` at `ad` level (`status: "failed"`); held Owner-confirmed campaign pause at `blocked_read_only` (`live_write_enabled: false`) in `public.optimization_actions`.
-  - **Tests & Build:** Python V6 `6/6` + V5 `4/4` PASS, Cloud MarCom Vitest `9/9` PASS, `tsc --noEmit` 0 errors, `next build` **63/63 routes**, **Playwright Chromium E2E 5/5 screens** (`Overview`, `Ads Explorer`, `Data Sources`, `BI Hub`, `Optimization Center`) with **0 console / 0 page / 0 HTTP 5xx errors**.
-- **Immediate Next Owner Action:** Open `http://localhost:3110/dashboard/marcom/sources` to paste your **Google Service Account JSON** + live EDURA Google Sheets URLs (to promote `REAL_XLSX_VERIFIED` → `LIVE_SHEET_VERIFIED` / `DURABLE_SYNC_VERIFIED`), review provisional L4/L5/L8 business rules, and complete Owner UAT sign-off.
+- **Verified Live V7.0 Migration, Data Preservation & Sub-Second SQL Benchmarks:**
+  - Migration `20261209000200_v7_ai_workspace_and_perf.sql` verified applied (`10` V7 composite indexes, `ai_briefings` & `budget_plans`, `v7_query_attribution_coverage` & `v7_query_bi_summary` RPCs); preserved `38,265` contacts, `13,038` payments, and all V5 live Meta/TikTok rows intact.
+  - **Cold vs Warm Benchmarks (vs `13.07s` V6.1 cold baseline):** Attribution Coverage `0.187s` cold / `0.166s` warm (70x faster), BI Executive Overview `0.174s` cold / `0.163s` warm (`postgres_rpc_v7`, 75x faster), Multi-Layer Diagnosis `0.56s` cold (30x faster), Budget Plan `0.47s`, Daily Briefing `0.27s`, Post-Action Eval D1/D3/D7 `0.43s`.
+- **Verified Vietnamese-First UX, Global Context, Context-Aware Copilot & 7-Screenshot Playwright E2E:**
+  - Full Vietnamese-first workspace (`lib/i18n/vi.ts`, `VI/EN` toggle), 3-group sidebar, persistent right-side **MarCom Copilot (`Ctrl+K`)** + inline `<AskAiButton>` across screens, 18 validated tools, fast/reasoning model settings (`/dashboard/marcom/settings`), and 8-step Optimization Decision Workspace.
+  - **Live OpenAI `gpt-4o-mini` Copilot:** HTTP 200, `8,965` tokens (`\$0.001599`), `3` tool calls, emitted `2` validated reversible UI actions (`ui_set_filters` + `ui_set_columns`) + grounded Vietnamese Kaiwa revenue analysis with zero customer PII.
+  - **Tests & E2E:** Python `11/11` PASS, Cloud Vitest `9/9` PASS, `tsc --noEmit` 0 errors, `next build` `63/63` routes, Playwright Chromium E2E across Desktop (`1440x900`) & Tablet (`768x900`) with **0 console / 0 page / 0 HTTP 5xx errors** and `7` visually inspected screenshots in `docs/evidence/V7-001/`.
+- **Immediate Next Owner Actions:**
+  1. Open `http://localhost:3110/dashboard/marcom` (currently running live) to review the V7.0 Vietnamese AI Workspace and complete Owner UAT (`V7-09`).
+  2. Open `http://localhost:3110/dashboard/marcom/sources` to paste **Google Service Account JSON** + live EDURA Google Sheets URLs to enable automatic 1–5 minute live Sheets polling (`V7-03`).
+  3. Live Meta/TikTok ad writes (`V7-07`) remain strictly `DISABLED` until explicit Owner write-scope authorization.
 - **Protected untracked files (do not stage/delete):** `.turbo/`, `docs/evidence/P0-006/screenshots.zip`, `docs/integrations/adport-marcom-patches/0013-mcp-http-fixture.patch`, `docs/HANDOFF_Marketing_Sale.md`, and the two local reference XLSX workbooks in `docs/` (`Copy of 1. BC MKT TT.xlsx`, `Copy of BÁO CÁO SALE - MKT.xlsx` — contain customer PII, NEVER commit to Git!).
 
 ### Prior checkpoints (preserved)
+- Checkpoint 2026-12-08 (V6.1 `f29fd26`): Full-history EDURA reconciliation (`38,265` contacts, `13,038` payments, exact `56,705,500 VND` & `107,777,210 VND`, `delta = 0.0 VND`), 2 headless scheduler cycles, OpenAI tool-calling & Semi-Auto guardrails verified live.
 - Checkpoint 2026-12-08 (V5.0 `6e0025e`): MARCOM ADS INTELLIGENCE V1 — 7-page Meta & TikTok Ads Intelligence product, 4,746 daily live facts + 127 placement breakdowns verified in PostgreSQL & Chromium E2E.
 - Checkpoint 2026-12-07 (V4.2 `d7635ab`): Durable Live PostgreSQL Sync (`marcom-engine-pgdata`), Headless Background Sync Scheduler, Live Meta + TikTok Business + TikTok Social Official MCP.
 - Checkpoint 2026-12-07 V4.0 (`bfd4709`): Unified single-user portal, Campaign Explorer, Social Analytics, and Data Engine Bearer bridges verified on fixtures.

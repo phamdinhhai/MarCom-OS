@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { getAiWorkspaceSettings } from '@/lib/cloud/ai-settings-store';
 import {
   fetchLiveGoogleSheetTemplate,
   getGoogleSheetsConfigSummary,
@@ -8,7 +9,7 @@ import { listAllStoredMcpConnections } from '@/lib/cloud/mcp-connection-store';
 import { syncLiveMcpConnection } from '@/lib/cloud/mcp-live-runner';
 import { noStoreJson } from '@/lib/http';
 import { resolveV5BackgroundEngineConfig, resolveV5EngineConfig } from '@/lib/marcom-v5';
-import { evaluateV6Rules, syncV6BusinessSheets } from '@/lib/marcom-v6';
+import { evaluateV6Rules, queryV7Briefing, syncV6BusinessSheets } from '@/lib/marcom-v6';
 
 function bearerMatches(supplied: string | null, expected: string | undefined): boolean {
   if (!supplied || !expected) return false;
@@ -213,6 +214,26 @@ export async function POST(request: Request) {
     }
   }
 
+  // 4. Optional proactive daily deterministic briefing (at most once per UTC day; ZERO LLM calls on scheduler tick!)
+  const aiSettings = getAiWorkspaceSettings();
+  let briefingsGenerated = 0;
+  if (aiSettings.dailyBriefingEnabled) {
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    for (const [, cfg] of tenantConfigs.entries()) {
+      if (!cfg) continue;
+      try {
+        const existing = (await queryV7Briefing(cfg, { action: 'list' })) as { briefings?: Array<{ briefing_date?: string; briefing_kind?: string }> };
+        const hasToday = (existing.briefings ?? []).some((b) => b.briefing_date === todayUtc && b.briefing_kind === 'daily');
+        if (!hasToday) {
+          await queryV7Briefing(cfg, { action: 'generate', kind: 'daily' });
+          briefingsGenerated += 1;
+        }
+      } catch {
+        // Non-fatal: never interrupt sync ticks
+      }
+    }
+  }
+
   return noStoreJson({
     ok: true,
     cycle,
@@ -235,5 +256,6 @@ export async function POST(request: Request) {
       recommendationsCreated,
       details: ruleDetails,
     },
+    briefingsGenerated,
   }, 200);
 }
