@@ -17,6 +17,19 @@ export function BrandLockup({ size = 'default' }: { size?: 'default' | 'large' }
   );
 }
 
+/** MarCom OS Ads Intelligence brand mark & lockup. */
+export function MarcomBrandLockup() {
+  return (
+    <span className="marcom-brand" aria-label="MarCom OS">
+      <span className="marcom-brand-badge" aria-hidden="true">M</span>
+      <span className="marcom-brand-text">
+        <strong>MarCom OS</strong>
+        <span>Meta &amp; TikTok Ads</span>
+      </span>
+    </span>
+  );
+}
+
 export { providerLabel } from '@/lib/cloud/providers';
 
 export function ProviderLogo({ name }: { name: string }) {

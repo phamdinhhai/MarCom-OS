@@ -1,5 +1,31 @@
 # Current state — handoff snapshot
 
+## 2026-12-08 V5.0 Meta & TikTok Ads Intelligence Product (`MARCOM ADS INTELLIGENCE V1`)
+
+- **Strategic Product Reset (Master Directive V5.0):**
+  - Strictly scoped the active single-user product to **Meta Ads & TikTok Ads ONLY** (`MARCOM_INTERNAL_SINGLE_USER=1`). Frozen external platforms (Google Ads, GA4, GSC, TikTok Social/Organic, Facebook Pages, Instagram Organic, Zalo, Shopee, TikTok Shop, KiotViet, CRM, POS, Commerce, Attribution, Billing/Plans/Teams) are hidden from active navigation and Connection Center UX while preserved intact in backend code.
+  - Rebuilt the custom MarCom OS Ads Intelligence frontend inside `apps/adport/apps/cloud` with custom branding (`MarCom OS · Meta & TikTok Ads`), live sync status indicator, sticky Ads Manager data tables, and exact **7-item navigation**:
+    1. **Overview** (`/dashboard/marcom`) — Executive KPI strip, switchable SVG Daily Trend chart, Meta vs TikTok comparison, Account comparison, Top Campaigns, Top Ads with click-through drill-down.
+    2. **Ads Explorer** (`/dashboard/marcom/explorer`) — 5 entity tabs (`Accounts`, `Campaigns`, `Ad Sets / Ad Groups`, `Ads`, `Creatives`), hierarchical drill-down breadcrumbs, multi-condition Filter Builder (`AND`/`OR`, 15 operators), searchable Column Selector with 4 built-in presets + saveable custom presets, Breakdown selector, Date presets + period comparison, server-side pagination, sticky header/column, Entity & Creative Detail Drawer, CSV & XLSX export.
+    3. **Reports** (`/dashboard/marcom/reports`) — Custom Report Builder + Quick Templates + Saved Views persisted in PostgreSQL (`public.saved_reports`) + Table/Line/Bar visualizations + CSV & XLSX export.
+    4. **Creatives** (`/dashboard/marcom/creatives`) — Creative Analytics Grid & Table views, format/platform/account/date filters, honest placeholder when upstream omits preview media, and Side-by-Side Creative Comparison (up to 4 creatives).
+    5. **Connections** (`/dashboard/connections`) — Scoped strictly to Meta Ads & TikTok Ads with both live Official MCP connections preserved untouched.
+    6. **Data Sync** (`/dashboard/marcom/sync`) — Per-platform & per-account coverage matrix, Sync All / Meta / TikTok / Account actions, 7D/30D/90D/Custom backfill, background schedule cadence (`15m/60m/6h/Manual`), and PostgreSQL Sync Ledger.
+    7. **Settings** (`/dashboard/marcom/settings`) — Minimal internal single-user workspace & accuracy rules (no SaaS bloat).
+- **Additive PostgreSQL Schema & Unified Reporting/Export Engine:**
+  - Applied additive migration `supabase/migrations/20261208000100_v5_ads_intelligence.sql` (`ad_entities`, `ad_fact_daily` with `extra_metrics jsonb`, `ad_breakdown_daily`, `saved_reports`, RLS-enforced views `v_ad_*`, atomic RPCs `ingest_v5_ads_sync`, `upsert_saved_report`, `delete_saved_report`) onto persistent `marcom-engine-pgdata` with zero data loss.
+  - Added unified Python query & export engine (`apps/web/v5_reporting.py` mounted at `/reporting/v5/*` + authenticated Cloud proxies `/api/marcom/v5/*`): recomputes all ratios (`CTR`, `CPC`, `CPM`, `CPA`, `CVR`, `ROAS`, `Hook Rate`, `Hold Rate`) from summed numerators/denominators; protects non-additive `Reach`/`Frequency` (`null` on multi-grain rollups); separates `null` (`—`) from `0`; flags multi-currency rollups as `MIXED`; exports ALL matching rows as UTF-8 BOM CSV or pure-stdlib multi-sheet OOXML `.xlsx` (`Report Data` + `Report Metadata`).
+- **Live V5.0 Full-Hierarchy Sync Verified in PostgreSQL (`2026-11-08 → 2026-12-08`):**
+  - **Meta Ads Official MCP (System User):** `6` enabled accounts (`8` discovered), `8` campaigns, `9` ad sets, `9` ads; real daily facts: `17` acct/day, `244` camp/day, `266` adset/day, `269` ad/day; extended live metrics captured (`3_second_video_plays` = `3,679`, `post_reaction` = `11`).
+  - **TikTok Business Official MCP (OAuth PKCE/DCR):** `8` accounts (`7` enabled, `5` active), `250` campaigns, `388` ad groups, `466` ads, `466` creatives; real daily facts: `137` acct/day, `982` camp/day, `1,267` adset/day, `1,564` ad/day + `127` `placement` breakdown rows.
+  - **Data Coverage Matrix:** [V5_DATA_COVERAGE.md](../integrations/V5_DATA_COVERAGE.md).
+- **Verification Summary:**
+  - Python unit suite (`tests/`): **25/25 passed** (including `tests/test_v5_reporting.py`).
+  - Cloud Vitest (`v5-ads-intelligence.test.tsx`, `marcom-pages.test.tsx`, `marcom-campaigns-and-social.test.tsx`): **8/8 passed**.
+  - `npx tsc --noEmit`: **0 errors**; `npm.cmd run build`: **60/60 routes built cleanly**.
+  - Live Saved Reports PostgreSQL CRUD roundtrip & live 32,396-byte `.xlsx` export verified; live authenticated Chromium E2E verified across all 7 V5.0 pages with 0 console/page/500 errors.
+  - **Gate status:** **`MARCOM ADS INTELLIGENCE V1`** is `REVIEW` (technically complete and live-verified; awaiting Owner UAT sign-off). Broad multi-platform North Star release gate remains `NO-GO` by V5.0 scope freeze.
+
 ## 2026-12-07 V4.2 Durable Live PostgreSQL Sync, Headless Scheduler & Live Meta + TikTok Official MCP
 
 - **Durable PostgreSQL Persistence & Restart Recovery (Workstream A — Verified):**

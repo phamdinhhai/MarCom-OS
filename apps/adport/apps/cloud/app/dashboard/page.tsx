@@ -1,3 +1,4 @@
+import { redirect } from 'next/navigation';
 import { usesAdAccountSlot, providerConnectionsPath } from '@/lib/cloud/providers';
 import { DashboardLink as Link } from '@/components/dashboard-navigation';
 import { Empty, PageHeader, Provider, StatusPill } from '@/components/ui';
@@ -16,6 +17,9 @@ import { overviewRangeFromParams, type OverviewRange } from '@/lib/overview-rang
 export const metadata = { title: 'Overview' };
 
 export default async function OverviewPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> } = {}) {
+  if (process.env.MARCOM_INTERNAL_SINGLE_USER === '1') {
+    redirect('/dashboard/marcom');
+  }
   const tenant = await requireDashboardTenant();
   const query = await searchParams ?? {};
   let initialRange: OverviewRange = 'last_7_days';

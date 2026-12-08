@@ -1,6 +1,6 @@
 'use client';
 
-import { PiBriefcase, PiChartBar, PiCheckCircle, PiClockCounterClockwise, PiCreditCard, PiGear, PiImages, PiLifebuoy, PiLightbulb, PiLinkSimple, PiRobot, PiShieldCheck, PiSquaresFour, PiUsers } from 'react-icons/pi';
+import { PiArrowsClockwise, PiBriefcase, PiChartBar, PiCheckCircle, PiClockCounterClockwise, PiCreditCard, PiFileText, PiGear, PiImages, PiLifebuoy, PiLightbulb, PiLinkSimple, PiRobot, PiShieldCheck, PiSquaresFour, PiTable, PiUsers } from 'react-icons/pi';
 import { Button } from '@/components/controls';
 
 import { DashboardLink, useDashboardPath } from '@/components/dashboard-navigation';
@@ -11,9 +11,11 @@ type NavItem = { label: string; href: string; icon: React.ReactNode; exact?: boo
 
 const icon = {
   overview: <PiSquaresFour aria-hidden="true" />,
+  explorer: <PiTable aria-hidden="true" />,
   connections: <PiLinkSimple aria-hidden="true" />,
   accounts: <PiBriefcase aria-hidden="true" />,
-  reports: <PiChartBar aria-hidden="true" />,
+  reports: <PiFileText aria-hidden="true" />,
+  sync: <PiArrowsClockwise aria-hidden="true" />,
   findings: <PiLightbulb aria-hidden="true" />,
   approvals: <PiCheckCircle aria-hidden="true" />,
   audit: <PiClockCounterClockwise aria-hidden="true" />,
@@ -24,6 +26,7 @@ const icon = {
   library: <PiImages aria-hidden="true" />,
   settings: <PiGear aria-hidden="true" />,
   support: <PiLifebuoy aria-hidden="true" />,
+  chart: <PiChartBar aria-hidden="true" />,
 };
 
 const PRIMARY_ITEMS: NavItem[] = [
@@ -36,14 +39,12 @@ const PRIMARY_ITEMS: NavItem[] = [
 
 const SINGLE_USER_PRIMARY_ITEMS: NavItem[] = [
   { label: 'Overview', href: '/dashboard/marcom', icon: icon.overview, exact: true },
+  { label: 'Ads Explorer', href: '/dashboard/marcom/explorer', icon: icon.explorer, paths: ['/dashboard/marcom/explorer', '/dashboard/marcom/campaigns'] },
+  { label: 'Reports', href: '/dashboard/marcom/reports', icon: icon.reports, paths: ['/dashboard/marcom/reports'] },
+  { label: 'Creatives', href: '/dashboard/marcom/creatives', icon: icon.library, paths: ['/dashboard/marcom/creatives'] },
   { label: 'Connections', href: '/dashboard/connections', icon: icon.connections, paths: ['/dashboard/connections'] },
-  { label: 'Campaigns', href: '/dashboard/marcom/campaigns', icon: icon.reports, paths: ['/dashboard/marcom/campaigns', '/dashboard/reports'] },
-  { label: 'Social Analytics', href: '/dashboard/marcom/social', icon: icon.findings, paths: ['/dashboard/marcom/social'] },
-  { label: 'Commerce', href: '/dashboard/marcom/commerce', icon: icon.accounts, paths: ['/dashboard/marcom/commerce'] },
-  { label: 'Attribution', href: '/dashboard/marcom/attribution', icon: icon.audit, paths: ['/dashboard/marcom/attribution'] },
-  { label: 'Ad accounts', href: '/dashboard/accounts', icon: icon.accounts, paths: ['/dashboard/accounts', '/dashboard/analytics'] },
-  { label: 'Creative library', href: '/dashboard/assets', icon: icon.library },
-  { label: 'AI & MCP', href: '/dashboard/agents', icon: icon.agents },
+  { label: 'Data Sync', href: '/dashboard/marcom/sync', icon: icon.sync, paths: ['/dashboard/marcom/sync'] },
+  { label: 'Settings', href: '/dashboard/marcom/settings', icon: icon.settings, paths: ['/dashboard/marcom/settings', '/dashboard/preferences'] },
 ];
 
 const SETTINGS_ITEMS: NavItem[] = [
@@ -84,10 +85,11 @@ export function Nav({ pendingApprovals = 0, singleUserMode = false }: { pendingA
 }
 
 export function UtilityNav({ canManageOrganization, singleUserMode = false }: { canManageOrganization: boolean; singleUserMode?: boolean }) {
-  const settingsItems = singleUserMode ? SINGLE_USER_SETTINGS_ITEMS : SETTINGS_ITEMS;
+  if (singleUserMode) return null;
+  const settingsItems = SETTINGS_ITEMS;
   return (
     <nav className="nav utility-nav" aria-label="Workspace and help">
-      <NavLinks items={[{ label: 'Settings', href: singleUserMode ? '/dashboard/preferences' : (canManageOrganization ? '/dashboard/organization' : '/dashboard/preferences'),
+      <NavLinks items={[{ label: 'Settings', href: canManageOrganization ? '/dashboard/organization' : '/dashboard/preferences',
         icon: icon.settings, paths: settingsItems.map(item => item.href) }]} />
     </nav>
   );
@@ -111,6 +113,7 @@ export function ContextNav({ canManage = false, singleUserMode = false }: { canM
     reveal();
     return () => observer.disconnect();
   }, [pathname]);
+  if (singleUserMode) return null;
   const settingsSet = singleUserMode ? SINGLE_USER_SETTINGS_ITEMS : SETTINGS_ITEMS;
   const tabs = settingsSet.some(item => isActive(item, pathname))
     ? settingsSet.filter(item => canManage || item.href !== '/dashboard/developer')

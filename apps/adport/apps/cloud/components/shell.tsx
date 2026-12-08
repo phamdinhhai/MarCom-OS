@@ -1,7 +1,7 @@
 import { Button, Chevron } from '@/components/controls';
 import { DashboardContent, DashboardLink, DashboardNavigation } from '@/components/dashboard-navigation';
 import { signOut } from '@/app/dashboard/actions';
-import { BrandLockup } from '@/components/logos';
+import { BrandLockup, MarcomBrandLockup } from '@/components/logos';
 import { ContextNav, Nav, SidebarFrame, UtilityNav } from '@/components/nav';
 import { SupportWidget } from '@/components/support-widget';
 import { ProfileAvatar } from '@/components/profile-identity';
@@ -13,6 +13,7 @@ export interface ShellTenant {
   avatarUrl: string | null;
   role: string;
   organizationRole: string;
+  lastSyncLabel?: string | null;
   projectSwitcher?: React.ReactNode;
   planUsage?: React.ReactNode;
 }
@@ -25,8 +26,21 @@ export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, singleUserMo
     <DashboardNavigation><div className="app-shell">
       <a className="skip-link" href="#content">Skip to content</a>
       <SidebarFrame
-        brand={<DashboardLink className="brand-lockup" href={singleUserMode ? '/dashboard/marcom' : '/dashboard'} aria-label="MarCom OS overview"><BrandLockup /></DashboardLink>}
-        workspace={tenant.projectSwitcher ?? tenant.organizationName}
+        brand={
+          <DashboardLink className="brand-lockup" href={singleUserMode ? '/dashboard/marcom' : '/dashboard'} aria-label="MarCom OS overview">
+            {singleUserMode ? <MarcomBrandLockup /> : <BrandLockup />}
+          </DashboardLink>
+        }
+        workspace={
+          singleUserMode
+            ? (
+              <span className="marcom-sync-pill" title="Latest verified advertising sync">
+                <span className="marcom-sync-dot" aria-hidden="true" />
+                {tenant.lastSyncLabel ? `Last sync ${tenant.lastSyncLabel}` : 'Ready to sync'}
+              </span>
+            )
+            : (tenant.projectSwitcher ?? tenant.organizationName)
+        }
       >
         <Nav pendingApprovals={pendingApprovals} singleUserMode={singleUserMode} />
         {!singleUserMode && analyticsUrl && <nav className="nav" aria-label="MarCom OS">

@@ -47,6 +47,8 @@ type Props = {
   zaloCatalog: ZaloCatalogSnapshot;
 };
 
+const V5_ACTIVE_PLATFORMS = PLATFORM_FAMILIES.filter(p => p.id === 'meta_ads' || p.id === 'tiktok_ads');
+
 function platformTitle(platform: PlatformFamilyId): string {
   return PLATFORM_FAMILIES.find(item => item.id === platform)?.label ?? platform;
 }
@@ -523,11 +525,11 @@ function LiveMcpWorkspaceCard({
               : 'Synced live performance appears automatically in Overview and Campaign Explorer.'}
           </p>
           <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', marginTop: 'auto' }}>
-            <Link className="button small" href="/dashboard/marcom/campaigns">
-              Open Campaign Explorer →
+            <Link className="button small" href="/dashboard/marcom/explorer">
+              Open Ads Explorer →
             </Link>
-            <Link className="button secondary small" href="/dashboard/marcom">
-              Overview
+            <Link className="button secondary small" href="/dashboard/marcom/sync">
+              Data Sync
             </Link>
           </div>
         </div>
@@ -843,11 +845,11 @@ function ConnectPlatformModal({
   return (
     <Dialog title={`Connect ${platformTitle(platformId)}`} onClose={() => { if (!busy) onClose(); }}>
       <div className="stack" style={{ gap: '1rem' }}>
-        {/* Step 1: Platform picker */}
+        {/* Step 1: Platform picker (V5.0 active scope: Meta Ads & TikTok Ads) */}
         <div className="stack" style={{ gap: '0.4rem' }}>
           <span className="field-label">1. Platform</span>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
-            {PLATFORM_FAMILIES.map(p => (
+            {V5_ACTIVE_PLATFORMS.map(p => (
               <button
                 key={p.id}
                 type="button"
@@ -1011,14 +1013,21 @@ export function ConnectionHub({
   officialMcpMethods,
   zaloCatalog,
 }: Props) {
-  const [mcpConnections, setMcpConnections] = useState<StoredMcpConnectionSummary[]>(initialMcpConnections);
-  const totalLiveCount = mcpConnections.length + nativeConnections.length;
+  const [mcpConnections, setMcpConnections] = useState<StoredMcpConnectionSummary[]>(
+    initialMcpConnections.filter(c => c.platform === 'meta_ads' || c.platform === 'tiktok_ads'),
+  );
+  const activeNativeConnections = nativeConnections.filter(c => c.provider === 'meta' || c.provider === 'tiktok');
+  const totalLiveCount = mcpConnections.length + activeNativeConnections.length;
   const [tab, setTab] = useState<HubTab>(totalLiveCount > 0 ? 'active' : 'catalog');
   const [modalPlatform, setModalPlatform] = useState<PlatformFamilyId | null>(null);
 
   const oauthMap = Object.fromEntries(oauthProviders.map(item => [item.id, item.available]));
   const totalAccountsDiscovered = mcpConnections.reduce((sum, c) => sum + (c.discoveredAccounts?.length ?? 0), 0);
-  const fixtureAssetCount = (engineHealth?.connections ?? []).reduce((sum, c) => sum + c.assets.length, 0);
+  const enabledAccountsCount = mcpConnections.reduce(
+    (sum, c) => sum + (c.discoveredAccounts ?? []).filter(a => (!a.status || a.status === 'STATUS_ENABLE' || a.status === 'ACTIVE') && a.mcpEnabled !== false && a.queryable !== false).length,
+    0,
+  );
+  const persistedCount = mcpConnections.filter(c => c.syncState?.postgresPersisted).length;
 
   function openConnectModal(platform: PlatformFamilyId = 'meta_ads') {
     setModalPlatform(platform);
@@ -1026,11 +1035,11 @@ export function ConnectionHub({
 
   return (
     <div className="stack">
-      {/* Clean SaaS Page Header */}
+      {/* Clean V5.0 Two-Platform Header */}
       <div className="saas-header">
         <div>
           <h1>Connections</h1>
-          <p>Connect your ad, social, and commerce accounts, discover assets, and pull live performance into MarCom OS.</p>
+          <p>Connect Meta Ads and TikTok Ads via Official MCP, Native API/OAuth, or Direct Access Token.</p>
         </div>
         {canManage ? (
           <Button type="button" className="button" onClick={() => openConnectModal('meta_ads')}>
@@ -1046,29 +1055,31 @@ export function ConnectionHub({
           <div className="saas-stat-value">{totalLiveCount}</div>
           <div className="saas-stat-sub">
             {mcpConnections.length > 0 ? `${mcpConnections.length} MCP` : 'None yet'}
-            {nativeConnections.length > 0 ? ` · ${nativeConnections.length} Native` : ''}
+            {activeNativeConnections.length > 0 ? ` · ${activeNativeConnections.length} Native` : ''}
           </div>
         </div>
         <div className="saas-stat">
-          <div className="saas-stat-label">Authorized accounts</div>
+          <div className="saas-stat-label">Authorized ad accounts</div>
           <div className="saas-stat-value">{totalAccountsDiscovered}</div>
           <div className="saas-stat-sub">
-            {totalAccountsDiscovered > 0 ? 'Ready to pull live reports' : 'Run Step 1 on a live connection'}
+            {enabledAccountsCount > 0 ? `${enabledAccountsCount} active & queryable` : 'Run discovery on a live connection'}
           </div>
         </div>
         <div className="saas-stat">
-          <div className="saas-stat-label">Supported platforms</div>
-          <div className="saas-stat-value">{PLATFORM_FAMILIES.length}</div>
-          <div className="saas-stat-sub">Meta, TikTok Ads/Social/Shop, Google</div>
+          <div className="saas-stat-label">Active platforms</div>
+          <div className="saas-stat-value">2</div>
+          <div className="saas-stat-sub">Meta Ads &amp; TikTok Ads</div>
         </div>
         <div className="saas-stat">
-          <div className="saas-stat-label">Fixture sandbox</div>
-          <div className="saas-stat-value">{engineReady ? `${fixtureAssetCount} assets` : 'Offline'}</div>
-          <div className="saas-stat-sub">Isolated in Fixture &amp; Engine tab</div>
+          <div className="saas-stat-label">PostgreSQL persistence</div>
+          <div className="saas-stat-value">{engineReady ? `${persistedCount}/${mcpConnections.length}` : 'Offline'}</div>
+          <div className="saas-stat-sub">
+            <Link href="/dashboard/marcom/sync">View Data Sync &amp; coverage →</Link>
+          </div>
         </div>
       </div>
 
-      {/* Clean 3-Tab Navigation */}
+      {/* Clean 2-Tab Navigation (Active connections | Add Platform) */}
       <div className="saas-tabs" role="tablist" aria-label="Connection views">
         <button
           type="button"
@@ -1087,36 +1098,26 @@ export function ConnectionHub({
           className="saas-tab"
           onClick={() => setTab('catalog')}
         >
-          Platform catalog
-          <span className="saas-tab-count">{PLATFORM_FAMILIES.length}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'sandbox'}
-          className="saas-tab"
-          onClick={() => setTab('sandbox')}
-        >
-          Fixture &amp; Data Engine
-          <span className="saas-tab-count">{fixtureAssetCount}</span>
+          Connection methods
+          <span className="saas-tab-count">{V5_ACTIVE_PLATFORMS.length}</span>
         </button>
       </div>
 
-      {/* TAB 1: ACTIVE CONNECTIONS (Calm, guided, actionable) */}
+      {/* TAB 1: ACTIVE CONNECTIONS */}
       {tab === 'active' ? (
         <section className="stack" aria-label="Active connections">
-          {mcpConnections.length === 0 && nativeConnections.length === 0 ? (
+          {mcpConnections.length === 0 && activeNativeConnections.length === 0 ? (
             <div className="saas-empty">
-              <h3>No live platforms connected yet</h3>
+              <h3>No advertising platforms connected yet</h3>
               <p>
-                Connect Meta Ads, TikTok Business Official MCP, or TikTok Social MCP to discover your ad accounts and view live performance.
+                Connect Meta Ads or TikTok Ads to discover ad accounts and synchronize historical performance into PostgreSQL.
               </p>
               <div style={{ display: 'flex', justifyContent: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <Button type="button" className="button" onClick={() => openConnectModal('tiktok_ads')}>
-                  Connect TikTok Ads
-                </Button>
-                <Button type="button" className="button secondary" onClick={() => openConnectModal('meta_ads')}>
+                <Button type="button" className="button" onClick={() => openConnectModal('meta_ads')}>
                   Connect Meta Ads
+                </Button>
+                <Button type="button" className="button secondary" onClick={() => openConnectModal('tiktok_ads')}>
+                  Connect TikTok Ads
                 </Button>
               </div>
             </div>
@@ -1134,19 +1135,19 @@ export function ConnectionHub({
                 />
               ))}
 
-              {nativeConnections.length > 0 ? (
+              {activeNativeConnections.length > 0 ? (
                 <div className="card">
                   <div className="card-head">
                     <h2>Native API &amp; OAuth Connections</h2>
-                    <span className="card-note">{nativeConnections.length} connected</span>
+                    <span className="card-note">{activeNativeConnections.length} connected</span>
                   </div>
                   <div className="card-body">
                     <ProviderConnections
                       organizationId={organizationId}
                       projectName={projectName}
                       canManage={canManage}
-                      connections={nativeConnections}
-                      oauthProviders={oauthProviders.filter(p => nativeConnections.some(c => c.provider === p.id))}
+                      connections={activeNativeConnections}
+                      oauthProviders={oauthProviders.filter(p => activeNativeConnections.some(c => c.provider === p.id))}
                     />
                   </div>
                 </div>
@@ -1156,11 +1157,11 @@ export function ConnectionHub({
         </section>
       ) : null}
 
-      {/* TAB 2: PLATFORM CATALOG (Clean SaaS Integration Marketplace) */}
+      {/* TAB 2: TWO-PLATFORM CONNECTION CATALOG */}
       {tab === 'catalog' ? (
         <section aria-label="Platform catalog">
           <div className="saas-catalog-grid">
-            {PLATFORM_FAMILIES.map(family => {
+            {V5_ACTIVE_PLATFORMS.map(family => {
               const methods = CONNECTION_METHOD_CATALOG.filter(m => m.platform === family.id);
               const liveCount = mcpConnections.filter(c => c.platform === family.id).length;
               return (

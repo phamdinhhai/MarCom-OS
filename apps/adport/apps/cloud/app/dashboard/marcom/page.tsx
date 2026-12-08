@@ -3,6 +3,7 @@ import { DailyTrendChart } from '@/components/daily-trend-chart';
 import { DashboardLink as Link } from '@/components/dashboard-navigation';
 import { ProviderLogo } from '@/components/logos';
 import { PageHeader } from '@/components/ui';
+import { resolveDatePreset } from '@/lib/cloud/ads-metric-catalog';
 import { requireDashboardTenant } from '@/lib/cloud/dashboard';
 import {
   getMarcomAdvertisingReport,
@@ -12,6 +13,8 @@ import {
   marcomAnalyticsUrl,
   marcomTenantIdForOrganization,
 } from '@/lib/marcom-analytics';
+import { queryV5Ads, resolveV5EngineConfig } from '@/lib/marcom-v5';
+import { OverviewClient } from './overview-client';
 
 export const metadata = { title: 'MarCom Analytics' };
 
@@ -26,9 +29,40 @@ export default async function MarcomAnalyticsPage({
 }) {
   const tenant = await requireDashboardTenant();
   const requestHeaders = await headers();
+  const hostHeader = requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host');
+
+  // V5.0 Internal Single-User Meta & TikTok Ads Intelligence Overview
+  if (process.env.MARCOM_INTERNAL_SINGLE_USER === '1') {
+    const v5Config = resolveV5EngineConfig(tenant.organizationId, hostHeader);
+    const range = resolveDatePreset('30d');
+    let initialAccountData = null;
+    let initialCampaignData = null;
+    let initialAdData = null;
+    let initialPlatformData = null;
+    if (v5Config) {
+      const base = { platforms: ['meta', 'tiktok'] as ['meta', 'tiktok'], dateRange: range };
+      [initialAccountData, initialCampaignData, initialAdData, initialPlatformData] = await Promise.all([
+        queryV5Ads(v5Config, { ...base, entityLevel: 'account', groupBy: 'entity', pagination: { page: 1, pageSize: 20 } }).catch(() => null),
+        queryV5Ads(v5Config, { ...base, entityLevel: 'campaign', groupBy: 'entity', pagination: { page: 1, pageSize: 10 } }).catch(() => null),
+        queryV5Ads(v5Config, { ...base, entityLevel: 'ad', groupBy: 'entity', pagination: { page: 1, pageSize: 8 } }).catch(() => null),
+        queryV5Ads(v5Config, { ...base, entityLevel: 'account', groupBy: 'platform', pagination: { page: 1, pageSize: 5 } }).catch(() => null),
+      ]);
+    }
+    return (
+      <OverviewClient
+        initialAccountData={initialAccountData}
+        initialCampaignData={initialCampaignData}
+        initialAdData={initialAdData}
+        initialPlatformData={initialPlatformData}
+        initialFrom={range.from}
+        initialTo={range.to}
+      />
+    );
+  }
+
   const origin = marcomAnalyticsUrl(
     process.env.MARCOM_ANALYTICS_ORIGIN,
-    requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host'),
+    hostHeader,
   );
   const status = await getMarcomAnalyticsStatus(origin);
   const params = await searchParams ?? {};

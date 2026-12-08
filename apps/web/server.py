@@ -30,6 +30,17 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from csv_import import MAX_BYTES, parse_csv, supabase_request
 from provider_fixtures import DAY, FIXTURES, run_fixture
 from provider_operations import LABELS, available, profile_diagnostic, profile_for, run as run_provider_operation, timestamp
+sys.path.insert(0, str(HERE))
+from v5_reporting import (
+    coverage_v5_report,
+    delete_saved_report,
+    export_v5_csv,
+    export_v5_xlsx,
+    ingest_v5_ads_payload,
+    list_saved_reports,
+    query_v5_ads,
+    save_report_config,
+)
 
 PAGES = {
     "overview": "Overview", "advertising": "Advertising performance",
@@ -1971,6 +1982,27 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(200, json_safe(sync_status_report(read_token, expected_tenant)))
             except (ValueError, AccessDenied, HTTPError):
                 return self.json(400, {"error": "Invalid sync-status request"})
+        if path.path == "/reporting/v5/coverage":
+            params = parse_qs(path.query, keep_blank_values=True)
+            try:
+                read_token, expected_tenant = reporting_scope(self.headers, params)
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            try:
+                return self.json(200, json_safe(coverage_v5_report(read_token, expected_tenant)))
+            except (ValueError, AccessDenied, HTTPError):
+                return self.json(400, {"error": "Invalid V5 coverage request"})
+        if path.path == "/reporting/v5/saved-reports":
+            params = parse_qs(path.query, keep_blank_values=True)
+            try:
+                read_token, expected_tenant = reporting_scope(self.headers, params)
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            try:
+                kind = params.get("kind", [""])[0] or None
+                return self.json(200, json_safe({"items": list_saved_reports(read_token, expected_tenant, kind)}))
+            except (ValueError, AccessDenied, HTTPError):
+                return self.json(400, {"error": "Invalid saved-reports request"})
         if path.path == "/reporting/audit":
             expected_token = os.environ.get("MARCOM_REPORTING_TOKEN")
             read_token = os.environ.get("MARCOM_REPORTING_READ_TOKEN") or expected_token
@@ -2063,6 +2095,128 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(status, {"error": "Zalo OA webhook persistence unavailable"})
             except (URLError, TimeoutError):
                 return self.json(502, {"error": "Zalo OA webhook persistence unavailable"})
+        if path.path == "/reporting/v5/ingest":
+            origin = self.headers.get("Origin")
+            if origin is not None and origin != "http://" + self.headers["Host"]:
+                return self.json(403, {"error": "Invalid origin"})
+            try:
+                raw_body = self.read_body(16 * 1024 * 1024)
+                payload = json.loads(raw_body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid V5 ingest payload")
+                tenant_value = str(UUID(str(payload.get("tenant", ""))))
+                read_token, expected_tenant = reporting_scope(self.headers, {"tenant": [tenant_value]})
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+                return self.json(400, {"error": "Invalid V5 ingest payload"})
+            try:
+                return self.json(200, json_safe(ingest_v5_ads_payload(read_token, expected_tenant, payload)))
+            except (KeyError, ValueError) as exc:
+                return self.json(400, {"error": f"Invalid V5 ingest parameters: {exc}"})
+            except HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")[:200]
+                status = 403 if exc.code in (401, 403) else 400 if exc.code == 400 else 502
+                exc.close()
+                return self.json(status, {"error": f"V5 ingest database rejected request: {err_body}"})
+            except (URLError, TimeoutError):
+                return self.json(502, {"error": "V5 ingest database unavailable"})
+        if path.path == "/reporting/v5/query":
+            origin = self.headers.get("Origin")
+            if origin is not None and origin != "http://" + self.headers["Host"]:
+                return self.json(403, {"error": "Invalid origin"})
+            try:
+                raw_body = self.read_body(1024 * 1024)
+                payload = json.loads(raw_body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid V5 query payload")
+                tenant_value = str(UUID(str(payload.get("tenant", ""))))
+                read_token, expected_tenant = reporting_scope(self.headers, {"tenant": [tenant_value]})
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+                return self.json(400, {"error": "Invalid V5 query payload"})
+            try:
+                return self.json(200, json_safe(query_v5_ads(read_token, expected_tenant, payload)))
+            except (KeyError, ValueError) as exc:
+                return self.json(400, {"error": f"Invalid V5 query parameters: {exc}"})
+            except HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")[:200]
+                status = 403 if exc.code in (401, 403) else 400 if exc.code == 400 else 502
+                exc.close()
+                return self.json(status, {"error": f"V5 query database error: {err_body}"})
+            except (URLError, TimeoutError):
+                return self.json(502, {"error": "V5 query database unavailable"})
+        if path.path == "/reporting/v5/export":
+            origin = self.headers.get("Origin")
+            if origin is not None and origin != "http://" + self.headers["Host"]:
+                return self.json(403, {"error": "Invalid origin"})
+            try:
+                raw_body = self.read_body(1024 * 1024)
+                payload = json.loads(raw_body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid V5 export payload")
+                tenant_value = str(UUID(str(payload.get("tenant", ""))))
+                read_token, expected_tenant = reporting_scope(self.headers, {"tenant": [tenant_value]})
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+                return self.json(400, {"error": "Invalid V5 export payload"})
+            try:
+                export_format = str(payload.get("format") or "csv").lower()
+                columns = payload.get("columns") if isinstance(payload.get("columns"), list) else None
+                title = str(payload.get("title") or "MarCom OS Ads Report")[:120]
+                query_payload = dict(payload)
+                query_payload["exportAll"] = True
+                report = query_v5_ads(read_token, expected_tenant, query_payload)
+                dr = report.get("dateRange") or {}
+                slug = f"marcom-ads-{report.get('entityLevel', 'report')}-{dr.get('from', 'start')}-to-{dr.get('to', 'end')}"
+                if export_format == "xlsx":
+                    data = export_v5_xlsx(report, columns=columns, report_title=title)
+                    return self.send(
+                        200,
+                        data,
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        Content_Disposition=f'attachment; filename="{slug}.xlsx"',
+                    )
+                data = export_v5_csv(report, columns=columns)
+                return self.send(
+                    200,
+                    data,
+                    "text/csv; charset=utf-8",
+                    Content_Disposition=f'attachment; filename="{slug}.csv"',
+                )
+            except (KeyError, ValueError) as exc:
+                return self.json(400, {"error": f"Invalid V5 export parameters: {exc}"})
+            except (HTTPError, URLError, TimeoutError):
+                return self.json(502, {"error": "V5 export backend unavailable"})
+        if path.path == "/reporting/v5/saved-reports":
+            origin = self.headers.get("Origin")
+            if origin is not None and origin != "http://" + self.headers["Host"]:
+                return self.json(403, {"error": "Invalid origin"})
+            try:
+                raw_body = self.read_body(256 * 1024)
+                payload = json.loads(raw_body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid saved report payload")
+                tenant_value = str(UUID(str(payload.get("tenant", ""))))
+                read_token, expected_tenant = reporting_scope(self.headers, {"tenant": [tenant_value]})
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+                return self.json(400, {"error": "Invalid saved report payload"})
+            try:
+                if payload.get("action") == "delete":
+                    return self.json(200, json_safe(delete_saved_report(read_token, expected_tenant, str(payload.get("id", "")))))
+                return self.json(200, json_safe(save_report_config(read_token, expected_tenant, payload)))
+            except (KeyError, ValueError) as exc:
+                return self.json(400, {"error": f"Invalid saved report request: {exc}"})
+            except HTTPError as exc:
+                status = 403 if exc.code in (401, 403) else 400 if exc.code == 400 else 502
+                exc.close()
+                return self.json(status, {"error": "Saved report database rejected request"})
+            except (URLError, TimeoutError):
+                return self.json(502, {"error": "Saved report database unavailable"})
         if path.path == "/reporting/live-ingest":
             origin = self.headers.get("Origin")
             if origin is not None and origin != "http://" + self.headers["Host"]:

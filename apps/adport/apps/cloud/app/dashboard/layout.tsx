@@ -12,6 +12,7 @@ import { REQUEST_PATH_HEADER, safeDashboardReturnPath } from '@/lib/return-path'
 import { UpgradeProvider } from '@/components/upgrade-context';
 import { upgradeBillingOptions } from '@/lib/cloud/billing-options';
 import { marcomAnalyticsUrl } from '@/lib/marcom-analytics';
+import { listStoredMcpConnections } from '@/lib/cloud/mcp-connection-store';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,18 +25,26 @@ export default async function DashboardLayout({ children }: { children: React.Re
       redirect('/onboarding?return_to=' + encodeURIComponent(destination));
     }
   }
-  const [pendingApprovals, entitlement, usage] = await Promise.all([
+  const [pendingApprovals, entitlement, usage, mcpConns] = await Promise.all([
     countPendingOperations(tenant.organizationId),
     getOrganizationEntitlement(tenant.organizationId),
     getOrganizationUsage(tenant.organizationId),
+    listStoredMcpConnections(tenant.organizationId).catch(() => []),
   ]);
   const analyticsUrl = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host'));
   const singleUserMode = process.env.MARCOM_INTERNAL_SINGLE_USER === '1'
     || (Boolean(analyticsUrl) && process.env.MARCOM_INTERNAL_SINGLE_USER !== '0');
+  const latestSyncIso = mcpConns
+    .filter(c => c.platform === 'meta_ads' || c.platform === 'tiktok_ads')
+    .map(c => c.syncState?.lastSyncAt)
+    .filter((v): v is string => Boolean(v))
+    .sort()
+    .at(-1);
+  const lastSyncLabel = latestSyncIso ? `${latestSyncIso.slice(11, 16)} UTC` : null;
   return (
     <UpgradeProvider value={{ planId: entitlement.plan.id, canManageBilling: tenant.organizationRole === 'owner', projectId: tenant.organizationId, billingOptions: upgradeBillingOptions(entitlement) }}>
     <Shell tenant={{ organizationName: tenant.organizationName, userName: tenant.userName, avatarUrl: tenant.userAvatarUrl,
-      role: tenant.role, organizationRole: tenant.organizationRole,
+      role: tenant.role, organizationRole: tenant.organizationRole, lastSyncLabel,
       projectSwitcher: singleUserMode ? undefined : <ProjectSwitcher projects={tenant.projects} currentProjectId={tenant.organizationId} />,
       planUsage: singleUserMode ? undefined : <SidebarPlanUsage plan={entitlement.plan} usage={usage} /> }} pendingApprovals={pendingApprovals}
       analyticsUrl={analyticsUrl} singleUserMode={singleUserMode}>

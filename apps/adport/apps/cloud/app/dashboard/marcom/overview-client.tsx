@@ -1,0 +1,487 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import {
+  DATE_PRESETS,
+  METRIC_MAP,
+  formatMetricValue,
+  resolveComparisonRange,
+  resolveDatePreset,
+  type AdsPlatform,
+  type ComparisonMode,
+  type DatePresetKey,
+} from '@/lib/cloud/ads-metric-catalog';
+import type { V5QueryResponse } from '@/lib/marcom-v5';
+import {
+  ComparisonBarChart,
+  DeltaBadge,
+  PlatformBadge,
+  StatusBadge,
+  TrendLineChart,
+} from '@/components/v5/ads-ui-primitives';
+
+const TREND_METRICS = ['spend', 'impressions', 'clicks', 'ctr', 'cpc', 'cpm', 'conversions', 'cpa', 'roas'] as const;
+
+export function OverviewClient({
+  initialAccountData,
+  initialCampaignData,
+  initialAdData,
+  initialPlatformData,
+  initialFrom,
+  initialTo,
+}: {
+  initialAccountData: V5QueryResponse | null;
+  initialCampaignData: V5QueryResponse | null;
+  initialAdData: V5QueryResponse | null;
+  initialPlatformData: V5QueryResponse | null;
+  initialFrom: string;
+  initialTo: string;
+}) {
+  const [platform, setPlatform] = useState<'all' | AdsPlatform>('all');
+  const [accountId, setAccountId] = useState<string>('');
+  const [datePreset, setDatePreset] = useState<DatePresetKey>('30d');
+  const [dateFrom, setDateFrom] = useState(initialFrom);
+  const [dateTo, setDateTo] = useState(initialTo);
+  const [compareMode, setCompareMode] = useState<ComparisonMode>('prev_period');
+  const [trendMetric, setTrendMetric] = useState<string>('spend');
+
+  const [accountData, setAccountData] = useState<V5QueryResponse | null>(initialAccountData);
+  const [campaignData, setCampaignData] = useState<V5QueryResponse | null>(initialCampaignData);
+  const [adData, setAdData] = useState<V5QueryResponse | null>(initialAdData);
+  const [platformData, setPlatformData] = useState<V5QueryResponse | null>(initialPlatformData);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const compareRange = useMemo(
+    () => resolveComparisonRange(dateFrom, dateTo, compareMode),
+    [dateFrom, dateTo, compareMode],
+  );
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const platforms: AdsPlatform[] = platform === 'all' ? ['meta', 'tiktok'] : [platform];
+    const base = {
+      platforms,
+      accountIds: accountId ? [accountId] : [],
+      dateRange: { from: dateFrom, to: dateTo },
+      compareRange,
+    };
+    try {
+      const [accRes, campRes, adRes, platRes] = await Promise.all([
+        fetch('/api/marcom/v5/query', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...base, entityLevel: 'account', groupBy: 'entity', pagination: { page: 1, pageSize: 20 } }),
+        }),
+        fetch('/api/marcom/v5/query', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...base, entityLevel: 'campaign', groupBy: 'entity', pagination: { page: 1, pageSize: 10 } }),
+        }),
+        fetch('/api/marcom/v5/query', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...base, entityLevel: 'ad', groupBy: 'entity', pagination: { page: 1, pageSize: 8 } }),
+        }),
+        fetch('/api/marcom/v5/query', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...base, entityLevel: 'account', groupBy: 'platform', pagination: { page: 1, pageSize: 5 } }),
+        }),
+      ]);
+      const [accJson, campJson, adJson, platJson] = await Promise.all([
+        accRes.json(),
+        campRes.json(),
+        adRes.json(),
+        platRes.json(),
+      ]);
+      if (accRes.ok) setAccountData(accJson as V5QueryResponse);
+      if (campRes.ok) setCampaignData(campJson as V5QueryResponse);
+      if (adRes.ok) setAdData(adJson as V5QueryResponse);
+      if (platRes.ok) setPlatformData(platJson as V5QueryResponse);
+      if (!accRes.ok) setError((accJson as { error?: string }).error ?? 'Failed to load overview data.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load overview data.');
+    } finally {
+      setLoading(false);
+    }
+  }, [platform, accountId, dateFrom, dateTo, compareRange]);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void refresh();
+    }, 150);
+    return () => clearTimeout(t);
+  }, [refresh]);
+
+  const handlePreset = (next: DatePresetKey) => {
+    setDatePreset(next);
+    if (next !== 'custom') {
+      const r = resolveDatePreset(next);
+      setDateFrom(r.from);
+      setDateTo(r.to);
+    }
+  };
+
+  const totals = accountData?.totals ?? {};
+  const deltas = accountData?.deltas ?? {};
+  const currency = typeof totals.currency === 'string' ? totals.currency : 'VND';
+  const accounts = accountData?.availableAccounts ?? [];
+  const platformRows = platformData?.rows ?? [];
+  const accountRows = accountData?.rows ?? [];
+  const topCampaigns = campaignData?.rows ?? [];
+  const topAds = adData?.rows ?? [];
+
+  const explorerLink = (extra: Record<string, string>) => {
+    const qs = new URLSearchParams({ from: dateFrom, to: dateTo, ...extra });
+    return `/dashboard/marcom/explorer?${qs.toString()}`;
+  };
+
+  return (
+    <div className="v5-page">
+      {/* Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>
+            Meta &amp; TikTok Ads Overview
+          </h1>
+          <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
+            Executive performance pulse from verified live PostgreSQL ad reporting · Platform conversion values are separate from settled revenue
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <Link href={explorerLink({ level: 'campaign' })} className="btn btn-sm btn-ghost">
+            Open Ads Explorer →
+          </Link>
+          <Link href="/dashboard/marcom/sync" className="btn btn-sm btn-ghost">
+            Data Sync
+          </Link>
+          <button type="button" className="btn btn-sm btn-primary" disabled={loading} onClick={() => void refresh()}>
+            {loading ? 'Refreshing...' : 'Refresh'}
+          </button>
+        </div>
+      </div>
+
+      {/* Global Controls */}
+      <div className="v5-toolbar">
+        <div className="v5-toolbar-group">
+          <select
+            aria-label="Overview platform filter"
+            value={platform}
+            onChange={(e) => {
+              setPlatform(e.target.value as 'all' | AdsPlatform);
+              setAccountId('');
+            }}
+            style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
+          >
+            <option value="all">All Platforms (Meta + TikTok)</option>
+            <option value="meta">Meta Ads only</option>
+            <option value="tiktok">TikTok Ads only</option>
+          </select>
+
+          <select
+            aria-label="Overview account filter"
+            value={accountId}
+            onChange={(e) => setAccountId(e.target.value)}
+            style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff', maxWidth: 230 }}
+          >
+            <option value="">All Accounts ({accounts.length})</option>
+            {accounts
+              .filter((a) => platform === 'all' || a.provider === platform)
+              .map((a) => (
+                <option key={`${a.provider}:${a.account_id}`} value={a.account_id}>
+                  [{a.provider === 'meta' ? 'Meta' : 'TikTok'}] {a.name}
+                </option>
+              ))}
+          </select>
+
+          <select
+            aria-label="Overview date preset"
+            value={datePreset}
+            onChange={(e) => handlePreset(e.target.value as DatePresetKey)}
+            style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
+          >
+            {DATE_PRESETS.map((p) => (
+              <option key={p.key} value={p.key}>{p.label}</option>
+            ))}
+          </select>
+
+          <input
+            type="date"
+            value={dateFrom}
+            onChange={(e) => {
+              setDatePreset('custom');
+              setDateFrom(e.target.value);
+            }}
+            style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+          />
+          <span style={{ fontSize: '0.78rem', color: '#64748b' }}>→</span>
+          <input
+            type="date"
+            value={dateTo}
+            onChange={(e) => {
+              setDatePreset('custom');
+              setDateTo(e.target.value);
+            }}
+            style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+          />
+
+          <select
+            aria-label="Overview comparison mode"
+            value={compareMode}
+            onChange={(e) => setCompareMode(e.target.value as ComparisonMode)}
+            style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
+          >
+            <option value="none">Compare: Off</option>
+            <option value="prev_period">vs Previous period</option>
+            <option value="prev_week">vs Previous week</option>
+            <option value="prev_month">vs Previous month</option>
+          </select>
+        </div>
+      </div>
+
+      {error && (
+        <div style={{ padding: '10px 14px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: '0.84rem' }}>
+          {error}
+        </div>
+      )}
+
+      {/* KPI Strip */}
+      <div className="v5-kpi-strip">
+        {(['spend', 'impressions', 'clicks', 'ctr', 'conversions', 'cpa', 'roas'] as const).map((mk) => {
+          const def = METRIC_MAP[mk];
+          return (
+            <div key={mk} className="v5-kpi">
+              <div className="v5-kpi-label">{def?.label ?? mk}</div>
+              <div className="v5-kpi-value">{formatMetricValue(mk, totals[mk] as number | null | undefined, currency)}</div>
+              {compareRange && <DeltaBadge deltaPct={deltas[mk]?.deltaPct} higherIsBetter={def?.higherIsBetter ?? true} />}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Main Trend Chart */}
+      <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: '1rem' }}>Daily Performance Trend</h2>
+            <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
+              {dateFrom} → {dateTo}
+              {compareRange ? ` · Dashed line: ${compareRange.from} → ${compareRange.to}` : ''}
+            </div>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            {TREND_METRICS.map((mk) => (
+              <button
+                key={mk}
+                type="button"
+                className={`btn btn-sm ${trendMetric === mk ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => setTrendMetric(mk)}
+              >
+                {METRIC_MAP[mk]?.shortLabel ?? mk}
+              </button>
+            ))}
+          </div>
+        </div>
+        <TrendLineChart
+          series={accountData?.timeSeries ?? []}
+          comparisonSeries={accountData?.comparisonTimeSeries ?? []}
+          metricKey={trendMetric}
+          currency={currency}
+          height={240}
+        />
+      </section>
+
+      {/* Platform & Account Comparisons */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
+        <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <h2 style={{ margin: 0, fontSize: '1rem' }}>Meta vs TikTok Comparison</h2>
+            <Link href={explorerLink({ level: 'account' })} style={{ fontSize: '0.78rem', color: '#2563eb' }}>
+              View all accounts →
+            </Link>
+          </div>
+          <ComparisonBarChart
+            items={platformRows.map((r) => ({
+              id: String(r.provider ?? r.entity_id),
+              label: r.provider === 'meta' ? 'Meta Ads' : 'TikTok Ads',
+              provider: r.provider,
+              value: typeof r.spend === 'number' ? r.spend : null,
+            }))}
+            metricKey="spend"
+            currency={currency}
+          />
+          {platformRows.length > 0 && (
+            <div style={{ marginTop: 14, overflowX: 'auto' }}>
+              <table className="v5-table" style={{ fontSize: '0.78rem' }}>
+                <thead>
+                  <tr>
+                    <th>Platform</th>
+                    <th className="is-num">Spend</th>
+                    <th className="is-num">Clicks</th>
+                    <th className="is-num">CTR</th>
+                    <th className="is-num">Conv.</th>
+                    <th className="is-num">CPA</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {platformRows.map((r) => (
+                    <tr key={r.entity_id}>
+                      <td>
+                        <Link href={explorerLink({ platform: String(r.provider ?? ''), level: 'campaign' })}>
+                          <PlatformBadge platform={r.provider} />
+                        </Link>
+                      </td>
+                      <td className="is-num">{formatMetricValue('spend', r.spend as number | null, r.currency)}</td>
+                      <td className="is-num">{formatMetricValue('clicks', r.clicks as number | null, r.currency)}</td>
+                      <td className="is-num">{formatMetricValue('ctr', r.ctr as number | null, r.currency)}</td>
+                      <td className="is-num">{formatMetricValue('conversions', r.conversions as number | null, r.currency)}</td>
+                      <td className="is-num">{formatMetricValue('cpa', r.cpa as number | null, r.currency)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <h2 style={{ margin: 0, fontSize: '1rem' }}>Account Performance</h2>
+            <Link href={explorerLink({ level: 'account' })} style={{ fontSize: '0.78rem', color: '#2563eb' }}>
+              Explore accounts →
+            </Link>
+          </div>
+          <ComparisonBarChart
+            items={accountRows
+              .filter((r) => typeof r.spend === 'number' && r.spend > 0)
+              .map((r) => ({
+                id: `${r.provider}:${r.entity_id}`,
+                label: r.name,
+                provider: r.provider,
+                value: typeof r.spend === 'number' ? r.spend : null,
+              }))}
+            metricKey="spend"
+            currency={currency}
+          />
+        </section>
+      </div>
+
+      {/* Top Campaigns & Top Ads */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 16 }}>
+        <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <h2 style={{ margin: 0, fontSize: '1rem' }}>Top Campaigns by Spend</h2>
+            <Link href={explorerLink({ level: 'campaign' })} style={{ fontSize: '0.78rem', color: '#2563eb' }}>
+              All campaigns →
+            </Link>
+          </div>
+          <div className="v5-table-wrap" style={{ maxHeight: 360 }}>
+            <table className="v5-table">
+              <thead>
+                <tr>
+                  <th>Campaign</th>
+                  <th>Platform</th>
+                  <th className="is-num">Spend</th>
+                  <th className="is-num">CTR</th>
+                  <th className="is-num">Conv.</th>
+                  <th className="is-num">CPA</th>
+                </tr>
+              </thead>
+              <tbody>
+                {topCampaigns.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: 20 }}>
+                      No campaign rows in this range.
+                    </td>
+                  </tr>
+                ) : (
+                  topCampaigns.map((c) => (
+                    <tr key={`${c.provider}:${c.entity_id}`}>
+                      <td>
+                        <Link
+                          href={explorerLink({
+                            level: 'adset',
+                            platform: String(c.provider ?? ''),
+                            accountId: String(c.account_id ?? ''),
+                            campaignId: c.entity_id,
+                          })}
+                          style={{ fontWeight: 600, color: '#1d4ed8', textDecoration: 'none' }}
+                        >
+                          {c.name}
+                        </Link>
+                        <div style={{ fontSize: '0.7rem', color: '#64748b' }}>{c.account_name}</div>
+                      </td>
+                      <td><PlatformBadge platform={c.provider} /></td>
+                      <td className="is-num">{formatMetricValue('spend', c.spend as number | null, c.currency)}</td>
+                      <td className="is-num">{formatMetricValue('ctr', c.ctr as number | null, c.currency)}</td>
+                      <td className="is-num">{formatMetricValue('conversions', c.conversions as number | null, c.currency)}</td>
+                      <td className="is-num">{formatMetricValue('cpa', c.cpa as number | null, c.currency)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <h2 style={{ margin: 0, fontSize: '1rem' }}>Top Ads &amp; Creatives</h2>
+            <Link href="/dashboard/marcom/creatives" style={{ fontSize: '0.78rem', color: '#2563eb' }}>
+              Creative Analytics →
+            </Link>
+          </div>
+          <div className="v5-table-wrap" style={{ maxHeight: 360 }}>
+            <table className="v5-table">
+              <thead>
+                <tr>
+                  <th>Ad</th>
+                  <th>Status</th>
+                  <th className="is-num">Spend</th>
+                  <th className="is-num">Clicks</th>
+                  <th className="is-num">Conv.</th>
+                </tr>
+              </thead>
+              <tbody>
+                {topAds.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} style={{ textAlign: 'center', color: '#64748b', padding: 20 }}>
+                      Run Data Sync to populate ad-level daily facts.
+                    </td>
+                  </tr>
+                ) : (
+                  topAds.map((ad) => (
+                    <tr key={`${ad.provider}:${ad.entity_id}`}>
+                      <td>
+                        <Link
+                          href={explorerLink({
+                            level: 'ad',
+                            platform: String(ad.provider ?? ''),
+                            accountId: String(ad.account_id ?? ''),
+                          })}
+                          style={{ fontWeight: 600, color: '#0f172a', textDecoration: 'none' }}
+                        >
+                          {ad.name}
+                        </Link>
+                        <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
+                          {ad.provider === 'meta' ? 'Meta' : 'TikTok'} · {ad.parent_campaign_name ?? ad.account_name}
+                        </div>
+                      </td>
+                      <td><StatusBadge status={ad.effective_status ?? ad.status} /></td>
+                      <td className="is-num">{formatMetricValue('spend', ad.spend as number | null, ad.currency)}</td>
+                      <td className="is-num">{formatMetricValue('clicks', ad.clicks as number | null, ad.currency)}</td>
+                      <td className="is-num">{formatMetricValue('conversions', ad.conversions as number | null, ad.currency)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
