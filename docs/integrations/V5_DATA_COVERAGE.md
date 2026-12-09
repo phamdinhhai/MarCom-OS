@@ -1,6 +1,6 @@
 # V5.0 Meta & TikTok Ads Intelligence — Data Coverage Report
 
-Generated: **2026-12-08 (UTC)**  
+Generated: **2026-12-09 (UTC)**  
 Product Target: **MARCOM ADS INTELLIGENCE V1** (Internal Single-User · 2 Platforms Only: Meta Ads & TikTok Ads)  
 Authoritative Storage: Persistent PostgreSQL (`marcom-engine-pgdata` · migration `20261208000100_v5_ads_intelligence.sql`)  
 Provenance: `verified_live` (no fixture rows mixed into live queries)
@@ -11,9 +11,9 @@ Provenance: `verified_live` (no fixture rows mixed into live queries)
 
 | Platform | Connection | Accounts | Campaigns | Ad Sets / Ad Groups | Ads | Creatives | Account/Day | Campaign/Day | Ad Set/Day | Ad/Day | Breakdown Rows | Date Range |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| **Meta Ads** | Official MCP (`System User`, `https://mcp.facebook.com/ads`) | 6 enabled (8 discovered) | 8 | 9 | 9 | 0 (see notes) | 17 | 244 | 266 | 269 | 0 | `2026-11-08 → 2026-12-08` |
-| **TikTok Ads** | Official MCP (`OAuth 2.0 + S256 PKCE + DCR`) | 8 (7 enabled, 5 active) | 250 | 388 | 466 | 466 | 137 | 982 | 1,267 | 1,564 | 127 (`placement`) | `2026-11-08 → 2026-12-08` |
-| **Blended Total** | 2 Active Platforms | **14** | **258** | **397** | **475** | **475 queryable** | **154** | **1,226** | **1,533** | **1,833** | **127** | `2026-11-08 → 2026-12-08` |
+| **Meta Ads** | Official MCP (`System User`, `https://mcp.facebook.com/ads`) | 6 enabled (8 discovered) | 8 | 9 | 9 | 0 (see notes) | 19 | 256 | 288 | 288 | 0 | `2026-11-08 → 2026-12-09` |
+| **TikTok Ads** | Official MCP (`OAuth 2.0 + S256 PKCE + DCR`) | 8 (7 enabled, 5 active) | 269 | 388+ | 466+ | 466+ | 135 | 1,047 | 1,376 | 1,697 | 135 (`placement`) | `2026-11-08 → 2026-12-09` |
+| **Blended Total** | 2 Active Platforms | **14** | **277** | **397+** | **475+** | **475+ queryable** | **154** | **1,303** | **1,664** | **1,985** | **135** | `2026-11-08 → 2026-12-09` |
 
 > **Note on Meta Creatives:** `ads_get_creatives` is allowlisted and invoked non-fatally during sync. For accounts where `ads_get_creatives` does not return creative records without extra creative-ID filters, `v5_reporting.py` accurately maps each ad's daily facts to its `creative_id` / ad record without fabricating missing thumbnails or copy; missing thumbnail URLs display an explicit truthful placeholder in Creative Analytics.
 
@@ -50,8 +50,8 @@ Legend: `YES` = verified at this stage · `PARTIAL` = subset supported by accoun
 | **Traffic** | `clicks`, `link_clicks`, `outbound_clicks`, `landing_page_views`, `ctr`, `link_ctr`, `cpc`, `cost_per_lpv` | `VERIFIED` | `VERIFIED` | Ratios recomputed from summed totals; missing LPV/outbound preserved as `null` (`—`) |
 | **Conversion** | `conversions`, `purchases`, `cpa`, `cvr` | `VERIFIED` | `VERIFIED` | Platform-reported conversions strictly tagged as platform-reported |
 | **Conversion Value** | `conversion_value`, `roas`, `aov` | `VERIFIED` (where reported) | `PARTIAL` (null when account runs lead/messaging) | Strictly separate from settled business revenue; `null` never coerced to `0` |
-| **Video & Retention** | `video_views`, `video_views_2s`, `video_views_3s`, `video_views_6s`, `thruplay`, `video_p25/50/75/100`, `hook_rate`, `hold_rate`, `video_completion_rate`, `avg_watch_time` | `VERIFIED` (`3_second_video_plays` = 3,679 live) | `SUPPORTED` (graceful fallback when account omits rich video columns) | Stored in `ad_fact_daily` + `extra_metrics jsonb`; `hook_rate`/`hold_rate` recomputed from sums |
-| **Engagement** | `engagements`, `likes`, `comments`, `shares`, `saves`, `follows`, `profile_visits` | `VERIFIED` (`post_reaction` = 11 live) | `SUPPORTED` (rich-metric fallback) | Stored in `ad_fact_daily` + `extra_metrics jsonb` |
+| **Video & Retention** | `video_views`, `video_views_2s`, `video_views_3s`, `video_views_6s`, `thruplay`, `video_p25/50/75/100`, `hook_rate`, `hold_rate`, `video_completion_rate`, `avg_watch_time` | `VERIFIED` (`3_second_video_plays` + `video_thruplay_watched_actions` live) | `VERIFIED` (`100%` rows across all 4 levels: `video_play_actions`, `2s/6s`, `p25/50/75/100`, `average_video_play`) | Stored in `ad_fact_daily` + `extra_metrics jsonb`; `hook_rate`/`hold_rate` recomputed from sums |
+| **Engagement** | `engagements`, `likes`, `comments`, `shares`, `saves`, `follows`, `profile_visits` | `VERIFIED` (`post_engagement`, `post_reaction`, `comment`, `post_save` live) | `VERIFIED` (`100%` rows across all 4 levels: `likes`, `comments`, `shares`, `follows`, `profile_visits`, non-negative guard on net unfollows) | Stored in `ad_fact_daily` + `extra_metrics jsonb` |
 | **Messaging & Leads** | `leads`, `cpl`, `messages_started`, `cost_per_message` | `SUPPORTED` (rich-metric fallback) | `SUPPORTED` (`onsite_form`) | Ratios recomputed from sums |
 
 ### 2C. Breakdowns & Exports

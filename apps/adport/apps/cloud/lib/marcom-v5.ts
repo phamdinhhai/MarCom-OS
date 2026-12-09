@@ -338,7 +338,7 @@ export async function ingestV5AdsPayload(
     breakdownDaily?: Array<Record<string, unknown>>;
     metrics?: Record<string, unknown>;
   },
-  timeoutMs = 30000,
+  timeoutMs = 60000,
 ): Promise<{
   job_id?: string;
   entities_changed: number;

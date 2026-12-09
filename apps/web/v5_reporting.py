@@ -1118,6 +1118,13 @@ def _dedupe_entities(items: list) -> list[dict]:
     return list(merged.values())
 
 
+_NON_NEG_FACT_COLS = (
+    "spend", "impressions", "reach", "frequency", "clicks", "link_clicks",
+    "outbound_clicks", "landing_page_views", "conversions", "conversion_value",
+    "leads", "purchases", "video_views", "thruplay", "engagements", "messages_started",
+)
+
+
 def _dedupe_facts(items: list) -> list[dict]:
     merged: dict[tuple, dict] = {}
     for raw in items or []:
@@ -1129,7 +1136,12 @@ def _dedupe_facts(items: list) -> list[dict]:
         dt = str(raw.get("source_date") or "").strip()
         if not acc or not lvl or not eid or not dt:
             continue
-        merged[(acc, lvl, eid, dt)] = raw
+        cleaned = dict(raw)
+        for col in _NON_NEG_FACT_COLS:
+            val = cleaned.get(col)
+            if isinstance(val, (int, float)) and val < 0:
+                cleaned[col] = 0
+        merged[(acc, lvl, eid, dt)] = cleaned
     return list(merged.values())
 
 

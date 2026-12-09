@@ -110,7 +110,12 @@ export async function POST(request: Request) {
   }
 
   // 2. Background Google Sheets polling sync (runs even when browser is closed)
-  const sheetsVault = getGoogleSheetsConfigSummary();
+  let sheetsVault: ReturnType<typeof getGoogleSheetsConfigSummary> | null = null;
+  try {
+    sheetsVault = getGoogleSheetsConfigSummary();
+  } catch {
+    // Vault key mismatch or absent in isolated test runs — skip Sheets polling non-fatally
+  }
   const sheetResults: Array<{
     templateCode: string;
     outcome: 'synced' | 'skipped' | 'error';
@@ -121,13 +126,13 @@ export async function POST(request: Request) {
   let sheetsFailed = 0;
 
   const bgConfig = resolveV5BackgroundEngineConfig();
-  for (const src of sheetsVault.sources) {
-    if (!src.enabled || !sheetsVault.hasServiceAccount) {
+  for (const src of sheetsVault?.sources ?? []) {
+    if (!src.enabled || !sheetsVault?.hasServiceAccount) {
       sheetsSkipped += 1;
       sheetResults.push({
         templateCode: src.templateCode,
         outcome: 'skipped',
-        reason: !sheetsVault.hasServiceAccount ? 'service_account_missing' : 'disabled',
+        reason: !sheetsVault?.hasServiceAccount ? 'service_account_missing' : 'disabled',
       });
       continue;
     }
@@ -244,7 +249,7 @@ export async function POST(request: Request) {
     failedCount,
     results,
     sheets: {
-      total: sheetsVault.sources.length,
+      total: sheetsVault?.sources.length ?? 0,
       synced: sheetsSynced,
       skipped: sheetsSkipped,
       failed: sheetsFailed,

@@ -418,26 +418,40 @@ export async function persistV5SyncToEngine(input: {
     return { persisted: false, entitiesChanged: 0, factsChanged: 0, breakdownsChanged: 0, error: 'Data Engine bridge unconfigured.' };
   }
   try {
-    const res = await ingestV5AdsPayload(
-      { origin, token, tenantId },
-      {
-        connectionId: input.connectionId,
-        provider: input.provider,
-        authRef: `vault:mcp:${input.connectionId}`,
-        windowStart: input.windowStart,
-        windowEnd: input.windowEnd,
-        idempotencyKey: input.idempotencyKey,
-        entities: input.entities,
-        factDaily: input.factDaily,
-        breakdownDaily: input.breakdownDaily ?? [],
-        metrics: input.metrics ?? {},
-      },
-    );
+    // Chunk large factDaily payloads (e.g. 30-90d multi-account syncs with 4k-15k rows) so PostgREST/Engine stays fast & under body/timeout caps.
+    const FACT_BATCH_SIZE = 1000;
+    const factBatches = input.factDaily.length > FACT_BATCH_SIZE
+      ? chunkArray(input.factDaily, FACT_BATCH_SIZE)
+      : [input.factDaily];
+    let entitiesChanged = 0;
+    let factsChanged = 0;
+    let breakdownsChanged = 0;
+    for (let i = 0; i < factBatches.length; i += 1) {
+      const res = await ingestV5AdsPayload(
+        { origin, token, tenantId },
+        {
+          connectionId: input.connectionId,
+          provider: input.provider,
+          authRef: `vault:mcp:${input.connectionId}`,
+          windowStart: input.windowStart,
+          windowEnd: input.windowEnd,
+          idempotencyKey: factBatches.length === 1 ? input.idempotencyKey : `${input.idempotencyKey}:p${i + 1}`,
+          entities: i === 0 ? input.entities : [],
+          factDaily: factBatches[i]!,
+          breakdownDaily: i === 0 ? (input.breakdownDaily ?? []) : [],
+          metrics: { ...(input.metrics ?? {}), batch: i + 1, batches: factBatches.length },
+        },
+        60000,
+      );
+      entitiesChanged += res.entities_changed ?? 0;
+      factsChanged += res.facts_changed ?? 0;
+      breakdownsChanged += res.breakdowns_changed ?? 0;
+    }
     return {
       persisted: true,
-      entitiesChanged: res.entities_changed ?? 0,
-      factsChanged: res.facts_changed ?? 0,
-      breakdownsChanged: res.breakdowns_changed ?? 0,
+      entitiesChanged,
+      factsChanged,
+      breakdownsChanged,
     };
   } catch (err) {
     return {
@@ -879,9 +893,9 @@ const META_RICH_METRIC_FIELDS = [
   'link_click', 'outbound_clicks', 'landing_page_view',
   'omni_purchase', 'omni_purchase_values', 'lead', 'results',
   'post_engagement', 'post_reaction', 'comment', 'post_save',
-  '3_second_video_plays',
+  '3_second_video_plays', 'video_thruplay_watched_actions',
 ];
-const META_CORE_METRIC_FIELDS = ['amount_spent', 'impressions', 'clicks', 'omni_purchase', 'omni_purchase_values', 'results'];
+const META_CORE_METRIC_FIELDS = ['amount_spent', 'impressions', 'reach', 'frequency', 'clicks', 'omni_purchase', 'omni_purchase_values', 'results'];
 
 function buildMetaV5FactRow(
   acc: StoredMcpAccount,
@@ -1348,14 +1362,15 @@ async function fetchMetaCompleteReport(
 }
 
 const TIKTOK_RICH_METRICS = [
-  'spend', 'impressions', 'reach', 'frequency', 'clicks', 'conversion',
-  'complete_payment', 'total_complete_payment_value', 'total_landing_page_view',
+  'spend', 'impressions', 'reach', 'frequency', 'clicks', 'conversion', 'result',
+  'complete_payment', 'total_landing_page_view',
   'video_play_actions', 'video_watched_2s', 'video_watched_6s',
   'video_views_p25', 'video_views_p50', 'video_views_p75', 'video_views_p100',
   'average_video_play', 'likes', 'comments', 'shares', 'follows', 'profile_visits',
   'onsite_form', 'currency',
 ];
-const TIKTOK_CORE_METRICS = ['spend', 'impressions', 'clicks', 'conversion', 'currency'];
+const TIKTOK_CORE_METRICS = ['spend', 'impressions', 'reach', 'frequency', 'clicks', 'conversion', 'currency'];
+const TIKTOK_MINIMAL_METRICS = ['spend', 'impressions', 'clicks', 'conversion', 'currency'];
 
 function buildTikTokV5FactRow(
   acc: StoredMcpAccount,
@@ -1382,12 +1397,21 @@ function buildTikTokV5FactRow(
   setExtra('follows', r.follows);
   setExtra('profile_visits', r.profile_visits);
 
+  const nonNegInt = (v: unknown): number | null => {
+    const n = toNullableInt(v);
+    return n === null ? null : Math.max(0, n);
+  };
+  const nonNegNum = (v: unknown): number | null => {
+    const n = toNullableNumber(v);
+    return n === null ? null : Math.max(0, n);
+  };
+
   const likes = toNullableInt(r.likes);
   const comments = toNullableInt(r.comments);
   const shares = toNullableInt(r.shares);
   const follows = toNullableInt(r.follows);
   const engagements = (likes !== null || comments !== null || shares !== null || follows !== null)
-    ? (likes ?? 0) + (comments ?? 0) + (shares ?? 0) + (follows ?? 0)
+    ? Math.max(0, (likes ?? 0) + (comments ?? 0) + (shares ?? 0) + (follows ?? 0))
     : null;
 
   return {
@@ -1398,22 +1422,53 @@ function buildTikTokV5FactRow(
     source_timezone: acc.timezone ?? 'Asia/Ho_Chi_Minh',
     currency: typeof r.currency === 'string' && r.currency.trim() ? r.currency.trim() : (acc.currency ?? 'VND'),
     attribution_window: 'tiktok_default',
-    spend: toNullableNumber(r.spend),
-    impressions: toNullableInt(r.impressions),
-    reach: toNullableInt(r.reach),
-    frequency: toNullableNumber(r.frequency),
-    clicks: toNullableInt(r.clicks),
-    link_clicks: toNullableInt(r.clicks),
-    landing_page_views: toNullableInt(r.total_landing_page_view),
-    conversions: toNullableNumber(r.conversion),
-    conversion_value: toNullableNumber(r.total_complete_payment_value),
-    leads: toNullableNumber(r.onsite_form),
-    purchases: toNullableNumber(r.complete_payment),
-    video_views: toNullableInt(r.video_play_actions),
-    thruplay: toNullableInt(r.video_watched_6s),
+    spend: nonNegNum(r.spend),
+    impressions: nonNegInt(r.impressions),
+    reach: nonNegInt(r.reach),
+    frequency: nonNegNum(r.frequency),
+    clicks: nonNegInt(r.clicks),
+    link_clicks: nonNegInt(r.clicks),
+    landing_page_views: nonNegInt(r.total_landing_page_view),
+    conversions: nonNegNum(r.conversion),
+    conversion_value: nonNegNum(r.total_complete_payment_value),
+    leads: nonNegNum(r.onsite_form),
+    purchases: nonNegNum(r.complete_payment),
+    video_views: nonNegInt(r.video_play_actions),
+    thruplay: nonNegInt(r.video_watched_6s),
     engagements,
     extra_metrics: extra,
   };
+}
+
+function splitDateRangeChunks(fromIso: string, toIso: string, maxDays = 30): Array<{ from: string; to: string }> {
+  const startMs = Date.parse(`${fromIso}T00:00:00Z`);
+  const endMs = Date.parse(`${toIso}T00:00:00Z`);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
+    return [{ from: fromIso, to: toIso }];
+  }
+  const dayMs = 86_400_000;
+  const stepDays = Math.max(1, maxDays);
+  const chunks: Array<{ from: string; to: string }> = [];
+  let cursorMs = startMs;
+  while (cursorMs <= endMs) {
+    const chunkEndMs = Math.min(endMs, cursorMs + (stepDays - 1) * dayMs);
+    chunks.push({
+      from: new Date(cursorMs).toISOString().slice(0, 10),
+      to: new Date(chunkEndMs).toISOString().slice(0, 10),
+    });
+    cursorMs = chunkEndMs + dayMs;
+  }
+  return chunks;
+}
+
+function extractInvalidTikTokMetricFields(err: unknown): string[] {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  const match = msg.match(/Invalid metric fields:\s*\[([^\]]+)\]/i);
+  if (!match?.[1]) return [];
+  return match[1]
+    .split(',')
+    .map(s => s.trim().replace(/^['"]|['"]$/g, ''))
+    .filter(Boolean);
 }
 
 async function invokeTikTokReportWithFallback(
@@ -1424,8 +1479,27 @@ async function invokeTikTokReportWithFallback(
 ): Promise<unknown> {
   try {
     return await invoke('report_integrated_get', { ...baseArgs, metrics: richMetrics });
-  } catch {
-    return await invoke('report_integrated_get', { ...baseArgs, metrics: coreMetrics });
+  } catch (err) {
+    // If TikTok identifies specific invalid fields for this level/account, strip ONLY those and keep reach/video/engagement!
+    const invalid = extractInvalidTikTokMetricFields(err);
+    if (invalid.length > 0) {
+      const invalidSet = new Set(invalid);
+      const pruned = richMetrics.filter(m => !invalidSet.has(m));
+      if (pruned.length >= 5 && pruned.length < richMetrics.length) {
+        try {
+          return await invoke('report_integrated_get', { ...baseArgs, metrics: pruned });
+        } catch {
+          // Proceed to core-with-reach fallback
+        }
+      }
+    }
+    try {
+      return await invoke('report_integrated_get', { ...baseArgs, metrics: coreMetrics });
+    } catch {
+      const hasCampaignName = coreMetrics.includes('campaign_name');
+      const minimal = hasCampaignName ? ['campaign_name', ...TIKTOK_MINIMAL_METRICS] : TIKTOK_MINIMAL_METRICS;
+      return await invoke('report_integrated_get', { ...baseArgs, metrics: minimal });
+    }
   }
 }
 
@@ -1513,53 +1587,56 @@ async function fetchTikTokCompleteReport(
     acc => (acc.spend ?? 0) > 0 || (acc.impressions ?? 0) > 0 || (acc.clicks ?? 0) > 0 || (acc.conversions ?? 0) > 0,
   );
 
-  // Pass 2: REAL advertiser/day rows (full pagination + rich V5 metrics, never fabricated!)
+  // Pass 2: REAL advertiser/day rows (chunked <= 30d per TikTok stat_time_day cap + full pagination + rich V5 metrics!)
   const dailyRowsForDb: Array<Record<string, unknown>> = [];
+  const dailyDateChunks = window.queryLifetime ? [] : splitDateRangeChunks(window.from, window.to, 30);
   if (!window.queryLifetime && activeAccounts.length > 0) {
     const activeBatches = chunkArray(activeAccounts, TIKTOK_ADVERTISER_BATCH_SIZE);
-    for (const batch of activeBatches) {
-      let page = 1;
-      let totalPage = 1;
-      do {
-        await sleep(220);
-        const rawDaily = await invokeTikTokReportWithFallback(
-          invoke,
-          {
-            ...(batch.length === 1
-              ? { advertiser_id: batch[0]!.id }
-              : { advertiser_ids: batch.map(a => a.id) }),
-            report_type: 'BASIC',
-            data_level: 'AUCTION_ADVERTISER',
-            dimensions: ['advertiser_id', 'stat_time_day'],
-            start_date: window.from,
-            end_date: window.to,
-            page,
-            page_size: 500,
-          },
-          TIKTOK_RICH_METRICS,
-          TIKTOK_CORE_METRICS,
-        );
-        const pageInfo = extractTikTokPageInfo(rawDaily);
-        totalPage = Math.min(pageInfo.totalPage, 10);
-        const parsedDaily = normalizeTabularRows(rawDaily, 500);
-        for (const r of parsedDaily) {
-          const assetId = String(r.advertiser_id ?? batch[0]!.id).trim();
-          const sourceDate = normalizeIsoDate(r.stat_time_day);
-          if (!assetId || !sourceDate) continue;
-          const accObj = byId.get(assetId) ?? batch[0]!;
-          dailyRowsForDb.push({
-            asset_id: assetId,
-            source_date: sourceDate,
-            spend: toNullableNumber(r.spend),
-            impressions: toNullableInt(r.impressions),
-            clicks: toNullableInt(r.clicks),
-            platform_conversions: toNullableNumber(r.conversion),
-            platform_value: toNullableNumber(r.total_complete_payment_value),
-          });
-          v5FactDaily.push(buildTikTokV5FactRow(accObj, 'account', assetId, sourceDate, r));
-        }
-        page += 1;
-      } while (page <= totalPage);
+    for (const chunk of dailyDateChunks) {
+      for (const batch of activeBatches) {
+        let page = 1;
+        let totalPage = 1;
+        do {
+          await sleep(220);
+          const rawDaily = await invokeTikTokReportWithFallback(
+            invoke,
+            {
+              ...(batch.length === 1
+                ? { advertiser_id: batch[0]!.id }
+                : { advertiser_ids: batch.map(a => a.id) }),
+              report_type: 'BASIC',
+              data_level: 'AUCTION_ADVERTISER',
+              dimensions: ['advertiser_id', 'stat_time_day'],
+              start_date: chunk.from,
+              end_date: chunk.to,
+              page,
+              page_size: 500,
+            },
+            TIKTOK_RICH_METRICS,
+            TIKTOK_CORE_METRICS,
+          );
+          const pageInfo = extractTikTokPageInfo(rawDaily);
+          totalPage = Math.min(pageInfo.totalPage, 10);
+          const parsedDaily = normalizeTabularRows(rawDaily, 500);
+          for (const r of parsedDaily) {
+            const assetId = String(r.advertiser_id ?? batch[0]!.id).trim();
+            const sourceDate = normalizeIsoDate(r.stat_time_day);
+            if (!assetId || !sourceDate) continue;
+            const accObj = byId.get(assetId) ?? batch[0]!;
+            dailyRowsForDb.push({
+              asset_id: assetId,
+              source_date: sourceDate,
+              spend: toNullableNumber(r.spend),
+              impressions: toNullableInt(r.impressions),
+              clicks: toNullableInt(r.clicks),
+              platform_conversions: toNullableNumber(r.conversion),
+              platform_value: toNullableNumber(r.total_complete_payment_value),
+            });
+            v5FactDaily.push(buildTikTokV5FactRow(accObj, 'account', assetId, sourceDate, r));
+          }
+          page += 1;
+        } while (page <= totalPage);
+      }
     }
   }
 
@@ -1652,63 +1729,65 @@ async function fetchTikTokCompleteReport(
       }
     } while (page <= totalPage);
 
-    // Pass 4: Real campaign/day, adgroup/day, and ad/day grain + full entity hierarchy for V5
+    // Pass 4: Real campaign/day, adgroup/day, and ad/day grain + full entity hierarchy for V5 (chunked <= 30d)
     if (options?.includeDailyAndEntities !== false && !window.queryLifetime) {
       try {
-        let cdPage = 1;
-        let cdTotalPage = 1;
-        do {
-          await sleep(220);
-          const rawCd = await invokeTikTokReportWithFallback(
-            invoke,
-            {
-              advertiser_id: acc.id,
-              report_type: 'BASIC',
-              data_level: 'AUCTION_CAMPAIGN',
-              dimensions: ['campaign_id', 'stat_time_day'],
-              start_date: window.from,
-              end_date: window.to,
-              page: cdPage,
-              page_size: 1000,
-              order_field: 'spend',
-              order_type: 'DESC',
-            },
-            ['campaign_name', ...TIKTOK_RICH_METRICS],
-            ['campaign_name', ...TIKTOK_CORE_METRICS],
-          );
-          const cdInfo = extractTikTokPageInfo(rawCd);
-          cdTotalPage = Math.min(cdInfo.totalPage, 4);
-          const cdRows = normalizeTabularRows(rawCd, 1000);
-          let sawZeroCd = false;
-          for (const r of cdRows) {
-            const spend = toNullableNumber(r.spend);
-            const impressions = toNullableInt(r.impressions);
-            const clicks = toNullableInt(r.clicks);
-            const conv = toNullableNumber(r.conversion);
-            if ((spend ?? 0) === 0 && (impressions ?? 0) === 0 && (clicks ?? 0) === 0 && (conv ?? 0) === 0) {
-              sawZeroCd = true;
-              continue;
+        for (const chunk of dailyDateChunks) {
+          let cdPage = 1;
+          let cdTotalPage = 1;
+          do {
+            await sleep(220);
+            const rawCd = await invokeTikTokReportWithFallback(
+              invoke,
+              {
+                advertiser_id: acc.id,
+                report_type: 'BASIC',
+                data_level: 'AUCTION_CAMPAIGN',
+                dimensions: ['campaign_id', 'stat_time_day'],
+                start_date: chunk.from,
+                end_date: chunk.to,
+                page: cdPage,
+                page_size: 1000,
+                order_field: 'spend',
+                order_type: 'DESC',
+              },
+              ['campaign_name', ...TIKTOK_RICH_METRICS],
+              ['campaign_name', ...TIKTOK_CORE_METRICS],
+            );
+            const cdInfo = extractTikTokPageInfo(rawCd);
+            cdTotalPage = Math.min(cdInfo.totalPage, 6);
+            const cdRows = normalizeTabularRows(rawCd, 1000);
+            let sawZeroCd = false;
+            for (const r of cdRows) {
+              const spend = toNullableNumber(r.spend);
+              const impressions = toNullableInt(r.impressions);
+              const clicks = toNullableInt(r.clicks);
+              const conv = toNullableNumber(r.conversion);
+              if ((spend ?? 0) === 0 && (impressions ?? 0) === 0 && (clicks ?? 0) === 0 && (conv ?? 0) === 0) {
+                sawZeroCd = true;
+                continue;
+              }
+              const sourceDate = normalizeIsoDate(r.stat_time_day);
+              const campaignId = String(r.campaign_id ?? '').trim();
+              if (!sourceDate || !campaignId) continue;
+              campaignDailyForDb.push({
+                asset_id: acc.id,
+                campaign_id: campaignId,
+                campaign_name: String(r.campaign_name ?? `Campaign ${campaignId}`),
+                source_date: sourceDate,
+                attribution_window: 'tiktok_default',
+                spend,
+                impressions,
+                clicks,
+                platform_conversions: conv,
+                platform_value: toNullableNumber(r.total_complete_payment_value),
+              });
+              v5FactDaily.push(buildTikTokV5FactRow(acc, 'campaign', campaignId, sourceDate, r));
             }
-            const sourceDate = normalizeIsoDate(r.stat_time_day);
-            const campaignId = String(r.campaign_id ?? '').trim();
-            if (!sourceDate || !campaignId) continue;
-            campaignDailyForDb.push({
-              asset_id: acc.id,
-              campaign_id: campaignId,
-              campaign_name: String(r.campaign_name ?? `Campaign ${campaignId}`),
-              source_date: sourceDate,
-              attribution_window: 'tiktok_default',
-              spend,
-              impressions,
-              clicks,
-              platform_conversions: conv,
-              platform_value: toNullableNumber(r.total_complete_payment_value),
-            });
-            v5FactDaily.push(buildTikTokV5FactRow(acc, 'campaign', campaignId, sourceDate, r));
-          }
-          if (sawZeroCd) break;
-          cdPage += 1;
-        } while (cdPage <= cdTotalPage);
+            if (sawZeroCd) break;
+            cdPage += 1;
+          } while (cdPage <= cdTotalPage);
+        }
       } catch {
         // Non-fatal: keep advertiser/day and campaign totals
       }
@@ -1788,83 +1867,87 @@ async function fetchTikTokCompleteReport(
             }
           }
 
-          // Real daily rows for Ad Group & Ad levels (up to 2 pages x 1000 active rows per account)
-          let edPage = 1;
-          let edTotalPage = 1;
-          do {
-            await sleep(220);
-            const rawEd = await invokeTikTokReportWithFallback(
-              invoke,
-              {
-                advertiser_id: acc.id,
-                report_type: 'BASIC',
-                data_level: dataLevel,
-                dimensions: [idField, 'stat_time_day'],
-                start_date: window.from,
-                end_date: window.to,
-                page: edPage,
-                page_size: 1000,
-                order_field: 'spend',
-                order_type: 'DESC',
-              },
-              TIKTOK_RICH_METRICS,
-              TIKTOK_CORE_METRICS,
-            );
-            const edInfo = extractTikTokPageInfo(rawEd);
-            edTotalPage = Math.min(edInfo.totalPage, 2);
-            let sawZeroEd = false;
-            for (const r of normalizeTabularRows(rawEd, 1000)) {
-              const sp = toNullableNumber(r.spend);
-              const imp = toNullableInt(r.impressions);
-              if ((sp ?? 0) === 0 && (imp ?? 0) === 0) {
-                sawZeroEd = true;
-                continue;
+          // Real daily rows for Ad Group & Ad levels (chunked <= 30d, up to 6 pages x 1000 active rows per account)
+          for (const chunk of dailyDateChunks) {
+            let edPage = 1;
+            let edTotalPage = 1;
+            do {
+              await sleep(220);
+              const rawEd = await invokeTikTokReportWithFallback(
+                invoke,
+                {
+                  advertiser_id: acc.id,
+                  report_type: 'BASIC',
+                  data_level: dataLevel,
+                  dimensions: [idField, 'stat_time_day'],
+                  start_date: chunk.from,
+                  end_date: chunk.to,
+                  page: edPage,
+                  page_size: 1000,
+                  order_field: 'spend',
+                  order_type: 'DESC',
+                },
+                TIKTOK_RICH_METRICS,
+                TIKTOK_CORE_METRICS,
+              );
+              const edInfo = extractTikTokPageInfo(rawEd);
+              edTotalPage = Math.min(edInfo.totalPage, 6);
+              let sawZeroEd = false;
+              for (const r of normalizeTabularRows(rawEd, 1000)) {
+                const sp = toNullableNumber(r.spend);
+                const imp = toNullableInt(r.impressions);
+                if ((sp ?? 0) === 0 && (imp ?? 0) === 0) {
+                  sawZeroEd = true;
+                  continue;
+                }
+                const sDate = normalizeIsoDate(r.stat_time_day);
+                const eid = String(r[idField] ?? '').trim();
+                if (!sDate || !eid) continue;
+                v5FactDaily.push(buildTikTokV5FactRow(acc, v5Level, eid, sDate, r));
               }
-              const sDate = normalizeIsoDate(r.stat_time_day);
-              const eid = String(r[idField] ?? '').trim();
-              if (!sDate || !eid) continue;
-              v5FactDaily.push(buildTikTokV5FactRow(acc, v5Level, eid, sDate, r));
-            }
-            if (sawZeroEd) break;
-            edPage += 1;
-          } while (edPage <= edTotalPage);
+              if (sawZeroEd) break;
+              edPage += 1;
+            } while (edPage <= edTotalPage);
+          }
         } catch {
           // Non-fatal: keep core campaign/day metrics
         }
       }
 
-      // Bounded Breakdown sync (Placement at account level, non-fatal)
+      // Bounded Breakdown sync (Placement at account level, chunked <= 30d, non-fatal)
       try {
-        await sleep(220);
-        const rawBd = await invoke('report_integrated_get', {
-          advertiser_id: acc.id,
-          report_type: 'AUDIENCE',
-          data_level: 'AUCTION_ADVERTISER',
-          dimensions: ['advertiser_id', 'placement', 'stat_time_day'],
-          metrics: ['spend', 'impressions', 'clicks', 'conversion', 'currency'],
-          start_date: window.from,
-          end_date: window.to,
-          page: 1,
-          page_size: 500,
-        });
-        for (const r of normalizeTabularRows(rawBd, 500)) {
-          const sDate = normalizeIsoDate(r.stat_time_day);
-          const bVal = String(r.placement ?? '').trim();
-          if (!sDate || !bVal) continue;
-          v5BreakdownDaily.push({
-            account_id: acc.id,
-            entity_level: 'account',
-            entity_id: acc.id,
-            source_date: sDate,
-            breakdown_type: 'placement',
-            breakdown_value: bVal,
-            source_timezone: acc.timezone ?? 'Asia/Ho_Chi_Minh',
-            currency: typeof r.currency === 'string' && r.currency ? r.currency : (acc.currency ?? 'VND'),
-            spend: toNullableNumber(r.spend),
-            impressions: toNullableInt(r.impressions),
-            clicks: toNullableInt(r.clicks),
-            conversions: toNullableNumber(r.conversion),
+        for (const chunk of dailyDateChunks) {
+          await sleep(220);
+          const rawBd = await invoke('report_integrated_get', {
+            advertiser_id: acc.id,
+            report_type: 'AUDIENCE',
+            data_level: 'AUCTION_ADVERTISER',
+            dimensions: ['advertiser_id', 'placement', 'stat_time_day'],
+            metrics: ['spend', 'impressions', 'clicks', 'conversion', 'currency'],
+            start_date: chunk.from,
+            end_date: chunk.to,
+            page: 1,
+            page_size: 500,
           });
+          for (const r of normalizeTabularRows(rawBd, 500)) {
+            const sDate = normalizeIsoDate(r.stat_time_day);
+            const bVal = String(r.placement ?? '').trim();
+            if (!sDate || !bVal) continue;
+            v5BreakdownDaily.push({
+              account_id: acc.id,
+              entity_level: 'account',
+              entity_id: acc.id,
+              source_date: sDate,
+              breakdown_type: 'placement',
+              breakdown_value: bVal,
+              source_timezone: acc.timezone ?? 'Asia/Ho_Chi_Minh',
+              currency: typeof r.currency === 'string' && r.currency ? r.currency : (acc.currency ?? 'VND'),
+              spend: toNullableNumber(r.spend),
+              impressions: toNullableInt(r.impressions),
+              clicks: toNullableInt(r.clicks),
+              conversions: toNullableNumber(r.conversion),
+            });
+          }
         }
       } catch {
         // Non-fatal: audience breakdown may not be enabled on every TikTok account
@@ -2013,6 +2096,7 @@ export async function executeLiveMcpOperation(input: {
 
         // Persist durably into MarCom Data Engine PostgreSQL (legacy + V5 full hierarchy)
         let pgReceipt: PostgresPersistReceipt | undefined;
+        let v5Receipt: Awaited<ReturnType<typeof persistV5SyncToEngine>> | undefined;
         if (!window.queryLifetime) {
           pgReceipt = await persistLiveSyncToEngine({
             organizationId: input.organizationId,
@@ -2045,7 +2129,7 @@ export async function executeLiveMcpOperation(input: {
               entity_rows: result.entitiesForDb.length,
             },
           });
-          await persistV5SyncToEngine({
+          v5Receipt = await persistV5SyncToEngine({
             organizationId: input.organizationId,
             connectionId: input.connectionId,
             provider: 'tiktok',
@@ -2113,6 +2197,7 @@ export async function executeLiveMcpOperation(input: {
           rows: result.rows.slice(0, 200),
           totals: result.totals,
           postgres: pgReceipt,
+          v5Postgres: v5Receipt,
           connection: updated,
         };
       }
@@ -2273,6 +2358,7 @@ export async function executeLiveMcpOperation(input: {
           : (targets[0]?.name ?? requestedAdvertiser);
 
         let pgReceipt: PostgresPersistReceipt | undefined;
+        let v5Receipt: Awaited<ReturnType<typeof persistV5SyncToEngine>> | undefined;
         if (!window.queryLifetime) {
           pgReceipt = await persistLiveSyncToEngine({
             organizationId: input.organizationId,
@@ -2305,7 +2391,7 @@ export async function executeLiveMcpOperation(input: {
               entity_rows: result.entitiesForDb.length,
             },
           });
-          await persistV5SyncToEngine({
+          v5Receipt = await persistV5SyncToEngine({
             organizationId: input.organizationId,
             connectionId: input.connectionId,
             provider: 'meta',
@@ -2371,6 +2457,7 @@ export async function executeLiveMcpOperation(input: {
           rows: result.rows.slice(0, 200),
           totals: result.totals,
           postgres: pgReceipt,
+          v5Postgres: v5Receipt,
           connection: updated,
         };
       }
