@@ -87,14 +87,14 @@ export const METRIC_CATALOG: MetricDefinition[] = [
   },
   {
     key: 'reach',
-    label: 'Reach',
-    shortLabel: 'Reach',
+    label: 'C1 (Reach)',
+    shortLabel: 'C1 (Reach)',
     group: 'delivery',
     format: 'number',
-    aggregation: 'non_additive',
+    aggregation: 'sum',
     platforms: ['meta', 'tiktok'],
     entityLevels: ['account', 'campaign', 'adset', 'ad', 'creative'],
-    description: 'Unique users reached. Non-additive across days or entities; shown only when exact single-grain reach is returned.',
+    description: 'Tổng Reach từng ngày ở cấp đang xem. Một người có thể được tính nhiều lần qua các ngày hoặc các mẫu quảng cáo.',
     higherIsBetter: true,
   },
   {
@@ -106,8 +106,8 @@ export const METRIC_CATALOG: MetricDefinition[] = [
     aggregation: 'non_additive',
     platforms: ['meta', 'tiktok'],
     entityLevels: ['account', 'campaign', 'adset', 'ad', 'creative'],
-    description: 'Average impressions per unique user (Impressions / Reach). Non-additive across windows.',
-    formulaNote: 'impressions / reach',
+    description: 'Số lượt hiển thị trung bình trên một người theo Reach gốc của nền tảng tại một ngày. Không cộng tần suất giữa các ngày.',
+    formulaNote: 'Impressions / platform reach for one daily record',
   },
   {
     key: 'cpm',
@@ -126,8 +126,8 @@ export const METRIC_CATALOG: MetricDefinition[] = [
   // Traffic
   {
     key: 'clicks',
-    label: 'Clicks (All)',
-    shortLabel: 'Clicks',
+    label: 'C2 (Click)',
+    shortLabel: 'C2 (Click)',
     group: 'traffic',
     format: 'number',
     aggregation: 'sum',
@@ -1007,36 +1007,46 @@ export interface ColumnPreset {
   columns: string[];
 }
 
+export const REQUIRED_ADS_METRICS = ['spend', 'reach', 'clicks'] as const;
+
+export function isRequiredAdsMetric(key: string): boolean {
+  return REQUIRED_ADS_METRICS.some((metric) => metric === key);
+}
+
+export function normalizeMetricColumns(columns: readonly string[]): string[] {
+  return [...new Set([...REQUIRED_ADS_METRICS, ...columns.map((key) => key === 'reach_daily_sum' ? 'reach' : key)])];
+}
+
 export const DEFAULT_COLUMN_PRESETS: ColumnPreset[] = [
   {
     id: 'general',
     label: 'Hiệu suất tổng quan',
     description: 'Chi tiêu, hiển thị, tiếp cận, tần suất, CPM, click, CTR, CPC, chuyển đổi, CPA & ROAS nền tảng',
-    columns: ['spend', 'impressions', 'reach', 'frequency', 'cpm', 'clicks', 'ctr', 'cpc', 'conversions', 'cpa', 'roas'],
+    columns: normalizeMetricColumns(['spend', 'impressions', 'reach', 'frequency', 'cpm', 'clicks', 'ctr', 'cpc', 'conversions', 'cpa', 'roas']),
   },
   {
     id: 'conversion',
     label: 'Chuyển đổi & Giá trị nền tảng',
     description: 'Click, LPV, chuyển đổi, đơn hàng, giá trị nền tảng báo cáo, ROAS & AOV',
-    columns: ['spend', 'clicks', 'link_clicks', 'landing_page_views', 'conversions', 'cvr', 'cpa', 'purchases', 'conversion_value', 'roas', 'aov'],
+    columns: normalizeMetricColumns(['spend', 'reach', 'clicks', 'link_clicks', 'landing_page_views', 'conversions', 'cvr', 'cpa', 'purchases', 'conversion_value', 'roas', 'aov']),
   },
   {
     id: 'lead_gen',
     label: 'Thu hút Lead & Tin nhắn',
     description: 'Tiếp cận, traffic, Lead, CPL và hội thoại tin nhắn',
-    columns: ['spend', 'impressions', 'reach', 'clicks', 'link_clicks', 'ctr', 'cpc', 'leads', 'cpl', 'messages_started', 'cost_per_message'],
+    columns: normalizeMetricColumns(['spend', 'impressions', 'reach', 'clicks', 'link_clicks', 'ctr', 'cpc', 'leads', 'cpl', 'messages_started', 'cost_per_message']),
   },
   {
     id: 'creative_video',
     label: 'Nội dung & Video (Hook / Hold)',
     description: 'Lượt xem video, tỷ lệ giữ chân Hook/Hold, tỷ lệ xem hết & tương tác xã hội',
-    columns: ['spend', 'impressions', 'video_views', 'video_views_3s', 'video_views_2s', 'thruplay', 'hook_rate', 'hold_rate', 'video_completion_rate', 'likes', 'comments', 'shares', 'ctr', 'conversions'],
+    columns: normalizeMetricColumns(['spend', 'impressions', 'reach', 'video_views', 'video_views_3s', 'video_views_2s', 'thruplay', 'hook_rate', 'hold_rate', 'video_completion_rate', 'likes', 'comments', 'shares', 'ctr', 'conversions']),
   },
   {
     id: 'business_funnel',
     label: 'Phễu kinh doanh (C3 → L8 → Thực thu)',
     description: 'Chi phí Ads ghép C3 thực tế từ Sheets, Giá C3, chất lượng L2/C3, L4, L8, Học phí thực thu, Business ROAS & PL%',
-    columns: ['spend', 'impressions', 'clicks', 'ctr', 'c3', 'cost_per_c3', 'l2_per_c3', 'l4', 'cost_per_l4', 'l8', 'collected_revenue', 'business_roas', 'pl_pct'],
+    columns: normalizeMetricColumns(['spend', 'impressions', 'reach', 'clicks', 'ctr', 'c3', 'cost_per_c3', 'l2_per_c3', 'l4', 'cost_per_l4', 'l8', 'collected_revenue', 'business_roas', 'pl_pct']),
   },
 ];
 
@@ -1116,6 +1126,7 @@ export const FILTER_FIELDS: FilterFieldOption[] = [
   { key: 'currency', label: 'Currency', kind: 'text' },
   { key: 'spend', label: 'Spend', kind: 'number' },
   { key: 'impressions', label: 'Impressions', kind: 'number' },
+  { key: 'reach', label: 'C1 (Reach)', kind: 'number' },
   { key: 'clicks', label: 'Clicks', kind: 'number' },
   { key: 'ctr', label: 'CTR (%)', kind: 'number' },
   { key: 'cpc', label: 'CPC', kind: 'number' },
@@ -1292,6 +1303,7 @@ export function formatMetricValue(
   key: string,
   value: number | string | null | undefined,
   currency = 'VND',
+  locale: 'vi' | 'en' = 'en',
 ): string {
   if (value === null || value === undefined || value === '') return '—';
   const def = METRIC_MAP[key];
@@ -1303,11 +1315,12 @@ export function formatMetricValue(
   switch (format) {
     case 'currency': {
       const zeroDecimal = currency === 'VND' || currency === 'JPY' || currency === 'KRW';
-      const formatted = new Intl.NumberFormat('en-US', {
+      const formatted = new Intl.NumberFormat(locale === 'vi' ? 'vi-VN' : 'en-US', {
         maximumFractionDigits: zeroDecimal ? 0 : 2,
         minimumFractionDigits: zeroDecimal ? 0 : 2,
       }).format(num);
-      return currency === 'MIXED' ? `${formatted} (mixed)` : `${formatted} ${currency}`;
+      if (currency === 'MIXED') return locale === 'vi' ? `${formatted} (đa tiền tệ)` : `${formatted} (mixed)`;
+      return locale === 'vi' && currency === 'VND' ? `${formatted}\u00a0₫` : `${formatted} ${currency}`;
     }
     case 'percent':
       return `${(num * 100).toFixed(2)}%`;
@@ -1319,7 +1332,7 @@ export function formatMetricValue(
       return `${num.toFixed(1)}s`;
     case 'number':
     default:
-      return new Intl.NumberFormat('en-US', {
+      return new Intl.NumberFormat(locale === 'vi' ? 'vi-VN' : 'en-US', {
         maximumFractionDigits: Number.isInteger(num) ? 0 : 2,
       }).format(num);
   }

@@ -9,6 +9,7 @@ import math
 import statistics
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlencode
 from typing import Any
 
 from csv_import import supabase_request
@@ -62,7 +63,7 @@ def compute_data_readiness(coverage: dict[str, Any], sources: list[dict[str, Any
     if stale_sources:
         reasons.append(f"Nguồn dữ liệu cũ hơn 24h: {', '.join(stale_sources)}.")
     if mapping_rate < 0.25:
-        reasons.append(f"Tỷ lệ gắn mã Tracking C3 xác thực thấp ({mapping_rate * 100:.1f}%) — do lịch sử kinh doanh dài hơn cửa sổ đồng bộ Ads hoặc mã tracking chưa chuẩn hóa.")
+        reasons.append(f"Tỷ lệ gắn mã theo dõi C3 xác thực thấp ({mapping_rate * 100:.1f}%) — do lịch sử kinh doanh dài hơn cửa sổ đồng bộ Ads hoặc mã tracking chưa chuẩn hóa.")
     if ambiguous_amt > 0 and total_pay > 0:
         reasons.append(f"Đang giữ lại {ambiguous_amt:,.0f} VND học phí từ các mã tracking mơ hồ (chưa xác nhận).")
 
@@ -202,6 +203,7 @@ def build_v7_optimization_diagnosis(
             "observedMetrics": {
                 "spend": spend,
                 "impressions": _to_float(row.get("impressions")),
+                "reach": _to_float(row.get("reach")),
                 "clicks": _to_float(row.get("clicks")),
                 "ctr": _to_float(row.get("ctr")),
                 "cpc": _to_float(row.get("cpc")),
@@ -235,7 +237,14 @@ def build_v7_optimization_diagnosis(
             "expectedBenefitHypothesis": expected_hypothesis,
             "risks": risks,
             "requiredAuthorization": "Xác nhận của Chủ sở hữu (Read-Only mặc định; không tự thực thi write).",
-            "deepLink": f"/dashboard/marcom/explorer?level=campaign&platform={plat}&from={date_from}&to={date_to}",
+            "deepLink": "/dashboard/marcom/explorer?" + urlencode({
+                "level": "campaign",
+                "platform": plat,
+                "accountId": row.get("account_id") or "",
+                "campaignId": eid,
+                "from": date_from,
+                "to": date_to,
+            }),
         })
 
     target_cost_c3 = kpi_map.get("cost_per_c3") or 180000.0
@@ -262,9 +271,9 @@ def build_v7_optimization_diagnosis(
                 "critical",
                 "business_efficiency",
                 r,
-                f"Chi phí cao không có C3/Chuyển đổi: {name[:55]}",
+                f"Chi phí cao nhưng chưa ghi nhận C3 hoặc chuyển đổi: {name[:55]}",
                 ["Ngân sách đã chi lớn nhưng chưa ghi nhận C3 xác thực hay chuyển đổi nền tảng.", "Có thể do mã tracking chưa khớp hoặc tệp đối tượng/creative không chuyển đổi."],
-                "Kiểm tra mã Tracking trước; nếu xác nhận không sinh C3, xem xét tạm dừng Campaign hoặc giảm 20% ngân sách.",
+                "Kiểm tra mã theo dõi trước; nếu xác nhận không sinh C3, xem xét tạm dừng Campaign hoặc giảm 20% ngân sách.",
                 "pause",
                 "Giả thuyết: giảm chi phí lãng phí hằng ngày nếu chiến dịch thực sự không mang về contact.",
                 ["Rủi ro độ trễ dữ liệu hoặc contact chưa được map mã tracking."],
@@ -282,7 +291,7 @@ def build_v7_optimization_diagnosis(
                 r,
                 f"Ứng viên nhân rộng hiệu quả cao (ROAS {broas:.2f}x): {name[:50]}",
                 ["Đạt doanh thu thực thu xác thực cao so với chi phí quảng cáo.", "Đủ cỡ mẫu C3 và thanh toán thực tế."],
-                "Xem xét tăng ngân sách từng bước (+15% đến +20% ở cấp Campaign/Ad Set) và theo dõi Giá C3 trong 3–7 ngày.",
+                "Xem xét tăng ngân sách từng bước (+15% đến +20% ở cấp chiến dịch hoặc nhóm quảng cáo) và theo dõi Giá C3 trong 3–7 ngày.",
                 "adjust_budget",
                 "Giả thuyết: mở rộng sản lượng C3 và học phí thực thu (lưu ý ROAS có thể giảm dần khi tăng ngân sách).",
                 ["Tăng ngân sách đột ngột có thể kích hoạt lại pha máy học (learning phase) và đẩy Giá C3 tăng."],
@@ -298,7 +307,7 @@ def build_v7_optimization_diagnosis(
                 "warning",
                 "contact_quality",
                 r,
-                f"Chất lượng contact thấp (L2/C3 = {l2_c3*100:.1f}%): {name[:50]}",
+                f"Chất lượng khách tiềm năng thấp (L2/C3 = {l2_c3*100:.1f}%): {name[:50]}",
                 ["Tỷ lệ khách đúng đối tượng (L2/C3) thấp hơn ngưỡng khuyến nghị.", "Thông điệp quảng cáo hoặc form câu hỏi lọc chưa sàng lọc đúng thị trường/thời gian ở Nhật."],
                 "Rà soát lại hook nội dung, thêm câu hỏi sàng lọc trong form/tin nhắn và kiểm tra tệp mục tiêu.",
                 "review",
@@ -308,7 +317,7 @@ def build_v7_optimization_diagnosis(
                 "Cao (dựa trên C3 đã phân loại)",
             )
 
-        # 4. Creative Fatigue / Low CTR vs Peer Median
+        # 4. Mẫu quảng cáo giảm hiệu quả / Low CTR vs Peer Median
         if spend >= 1_000_000 and ctr is not None and med_ctr is not None and med_ctr > 0 and ctr < med_ctr * 0.55:
             push_item(
                 f"creative:{plat}:{eid}",
@@ -316,9 +325,9 @@ def build_v7_optimization_diagnosis(
                 "warning",
                 "creative_effectiveness",
                 r,
-                f"Dấu hiệu mệt mỏi Creative (CTR {ctr*100:.2f}% < 55% trung vị): {name[:48]}",
+                f"Dấu hiệu mẫu quảng cáo giảm hiệu quả (CTR {ctr*100:.2f}% < 55% trung vị): {name[:48]}",
                 [f"CTR hiện tại ({ctr*100:.2f}%) thấp hơn đáng kể so với trung vị cùng nền tảng {plat.upper()} ({med_ctr*100:.2f}%)."],
-                "Làm mới 3 giây đầu (hook) hoặc thay thế nhóm mẫu quảng cáo mới trong cùng Ad Set.",
+                "Làm mới 3 giây đầu (hook) hoặc thay thế nhóm mẫu quảng cáo mới trong cùng nhóm quảng cáo.",
                 "review",
                 "Giả thuyết: khôi phục CTR về mức trung vị giúp giảm CPC và Giá C3.",
                 ["CTR thấp không phải lúc nào cũng đồng nghĩa ROAS thấp nếu tệp click có ý định mua cao."],
@@ -410,6 +419,7 @@ def build_v7_budget_scenarios(
     base_budget = target_budget if (target_budget is not None and target_budget > 0) else max(total_actual_spend, 50_000_000.0)
 
     by_platform: dict[str, dict[str, float]] = defaultdict(lambda: {"spend": 0.0, "c3": 0.0, "revenue": 0.0, "campaigns": 0})
+    delivery_by_platform: dict[str, list[dict]] = defaultdict(list)
     scaling_candidates = []
     reduction_candidates = []
     testing_candidates = []
@@ -424,6 +434,7 @@ def build_v7_budget_scenarios(
         by_platform[plat]["c3"] += c3
         by_platform[plat]["revenue"] += rev
         by_platform[plat]["campaigns"] += 1
+        delivery_by_platform[plat].append(r)
 
         entry = {
             "provider": plat,
@@ -432,6 +443,8 @@ def build_v7_budget_scenarios(
             "name": r.get("name"),
             "currency": r.get("currency") or "VND",
             "currentWindowSpend": sp,
+            "reach": _to_float(r.get("reach")),
+            "clicks": _to_float(r.get("clicks")),
             "c3": int(c3),
             "cost_per_c3": _to_float(r.get("cost_per_c3")),
             "collected_revenue": rev,
@@ -444,12 +457,20 @@ def build_v7_budget_scenarios(
         elif sp < 1_500_000:
             testing_candidates.append({**entry, "suggestedDeltaPct": 0, "rationale": "Đang ở ngưỡng ngân sách thử nghiệm — tiếp tục thu thập cỡ mẫu."})
 
+    def sum_reported_delivery(platform: str, field: str) -> float | None:
+        values = [_to_float(row.get(field)) for row in delivery_by_platform[platform]]
+        if any(value is None for value in values):
+            return None
+        return sum(value for value in values if value is not None)
+
     platform_allocations = []
     for plat, stats in sorted(by_platform.items()):
         share = _safe_div(stats["spend"], total_actual_spend) or 0.5
         platform_allocations.append({
             "platform": plat,
             "actualSpend": stats["spend"],
+            "reach": sum_reported_delivery(plat, "reach"),
+            "clicks": sum_reported_delivery(plat, "clicks"),
             "actualShare": share,
             "suggestedBudget": round(base_budget * share, 0),
             "c3": int(stats["c3"]),
@@ -539,6 +560,12 @@ def evaluate_post_action_outcomes(
                 "cpa": _safe_div(sp, conv),
             }
 
+        act_status = str(act.get("status") or "").lower()
+        if act_status not in ("executed", "succeeded"):
+            not_exec = {"applicable": False, "mature": False, "note": "Chưa thực thi live — không đánh giá hiệu quả sau thực thi."}
+            out_actions.append({**act, "evaluation_d1": not_exec, "evaluation_d3": not_exec, "evaluation_d7": not_exec})
+            continue
+
         baseline = window_stats(act_date - timedelta(days=7), act_date - timedelta(days=1))
         d1 = window_stats(act_date, act_date + timedelta(days=1)) if elapsed >= 1 else {"mature": False, "note": "Chưa đủ 1 ngày quan sát"}
         d3 = window_stats(act_date, act_date + timedelta(days=3)) if elapsed >= 3 else {"mature": False, "note": "Chưa đủ 3 ngày quan sát"}
@@ -593,7 +620,7 @@ def generate_v7_proactive_briefing(
     lines = [
         f"### Bản tin Marketing & Tối ưu Quảng cáo ({date_from} → {date_to})",
         f"- **Mức độ sẵn sàng dữ liệu:** {dr['label']} (Tỷ lệ map C3 xác thực: {dr['contactMappingRate']*100:.1f}%, phân bổ học phí: {dr['paymentAllocationRate']*100:.1f}%).",
-        f"- **Hàng đợi quyết định:** **{qs['total']}** mục ưu tiên ({qs['potentialWaste']} lãng phí tiềm năng · {qs['highPerforming']} ứng viên nhân rộng · {qs['contactQuality']} chất lượng contact · {qs['creativeFatigue']} mệt mỏi creative).",
+        f"- **Hàng đợi quyết định:** **{qs['total']}** mục ưu tiên ({qs['potentialWaste']} lãng phí tiềm năng · {qs['highPerforming']} ứng viên nhân rộng · {qs['contactQuality']} chất lượng contact · {qs['creativeFatigue']} mẫu quảng cáo giảm hiệu quả).",
     ]
     if q:
         lines.append("\n#### Các mục cần chú ý nhất:")

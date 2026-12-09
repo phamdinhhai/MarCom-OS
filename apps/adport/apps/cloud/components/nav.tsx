@@ -58,9 +58,13 @@ const SINGLE_USER_NAV_GROUPS: NavGroup[] = [
   {
     groupKey: 'nav.group.data',
     items: [
-      { label: 'Nguồn dữ liệu', i18nKey: 'nav.sources', href: '/dashboard/marcom/sources', icon: icon.policies, paths: ['/dashboard/marcom/sources'] },
-      { label: 'Kết nối nền tảng', i18nKey: 'nav.connections', href: '/dashboard/connections', icon: icon.connections, paths: ['/dashboard/connections'] },
-      { label: 'Đồng bộ & Đối soát', i18nKey: 'nav.sync', href: '/dashboard/marcom/sync', icon: icon.sync, paths: ['/dashboard/marcom/sync'] },
+      {
+        label: 'Dữ liệu & Kết nối',
+        i18nKey: 'nav.sources',
+        href: '/dashboard/marcom/sources',
+        icon: icon.connections,
+        paths: ['/dashboard/marcom/sources', '/dashboard/connections', '/dashboard/marcom/sync'],
+      },
       { label: 'Cài đặt', i18nKey: 'nav.settings', href: '/dashboard/marcom/settings', icon: icon.settings, paths: ['/dashboard/marcom/settings', '/dashboard/preferences'] },
     ],
   },

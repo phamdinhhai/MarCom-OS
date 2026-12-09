@@ -2175,7 +2175,7 @@ input.control-checkbox:disabled { cursor: not-allowed; opacity: .45; }
 
 .v5-kpi-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
   gap: 0.65rem;
 }
 .v5-kpi {
@@ -2494,6 +2494,20 @@ input.control-checkbox:disabled { cursor: not-allowed; opacity: .45; }
   white-space: nowrap;
 }
 .v5-toolbar-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-width: 0; }
+.v5-date-pair { display: inline-flex; align-items: center; gap: 0.4rem; min-width: 0; max-width: 100%; }
+.v5-date-pair input { flex: 1 1 0; min-width: 0; }
+.v5-kpi { min-width: 0; }
+.v5-kpi-value, .v5-kpi-val { white-space: nowrap; }
+.v5-table .is-num { white-space: nowrap; }
+.v5-ads-table .v5-ads-entity { min-width: 12rem; max-width: 16rem; white-space: normal; }
+.v5-ads-entity button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v5-ads-entity span { overflow-wrap: anywhere; }
+@media (min-width: 721px) and (max-width: 1599px) {
+  .v5-kpi-strip-ads { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .v5-ads-table .v5-ads-entity { min-width: 8rem; max-width: 9rem; }
+}
 .v5-kpi-value, .v5-kpi-val { display: block; color: var(--ink); font-size: 1.25rem; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums lining-nums; }
 .v5-kpi-delta.is-up { color: var(--success); }
 .v5-kpi-delta.is-down { color: var(--danger); }

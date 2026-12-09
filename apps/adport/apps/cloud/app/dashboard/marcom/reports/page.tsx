@@ -5,7 +5,7 @@ import { resolveDatePreset } from '@/lib/cloud/ads-metric-catalog';
 import { listV5SavedReports, queryV5Ads, resolveV5EngineConfig } from '@/lib/marcom-v5';
 import { ReportsBuilderClient } from './reports-builder-client';
 
-export const metadata: Metadata = { title: 'Reports' };
+export const metadata: Metadata = { title: 'Báo cáo đã lưu' };
 export const dynamic = 'force-dynamic';
 
 export default async function ReportsPage() {

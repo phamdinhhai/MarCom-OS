@@ -19,7 +19,7 @@ export const VI_DICT: Record<string, string> = {
   'nav.optimization': 'Trung tâm tối ưu',
   'nav.rules': 'Quy tắc tự động',
   'nav.actions': 'Lịch sử hành động',
-  'nav.sources': 'Nguồn dữ liệu',
+  'nav.sources': 'Dữ liệu & Kết nối',
   'nav.connections': 'Kết nối nền tảng',
   'nav.sync': 'Đồng bộ & Đối soát',
   'nav.settings': 'Cài đặt',
@@ -47,8 +47,8 @@ export const VI_DICT: Record<string, string> = {
   'common.allPlatforms': 'Tất cả nền tảng (Meta + TikTok)',
   'common.allProducts': 'Tất cả sản phẩm (Kaiwa + JLPT)',
   'common.allMarkets': 'Tất cả thị trường (Nhật + Việt)',
-  'common.allMarketers': 'Tất cả Marketer',
-  'common.allSales': 'Tất cả Sale',
+  'common.allMarketers': 'Tất cả nhân viên tiếp thị',
+  'common.allSales': 'Tất cả tư vấn viên',
   'common.unknown': 'Chưa xác định',
 
   // Date presets
@@ -67,10 +67,10 @@ export const VI_DICT: Record<string, string> = {
 
   // Entity levels
   'level.account': 'Tài khoản',
-  'level.campaign': 'Chiến dịch (Campaign)',
-  'level.adset': 'Nhóm QC (Ad Set / Ad Group)',
-  'level.ad': 'Quảng cáo (Ad)',
-  'level.creative': 'Nội dung (Creative)',
+  'level.campaign': 'Chiến dịch',
+  'level.adset': 'Nhóm quảng cáo',
+  'level.ad': 'Quảng cáo',
+  'level.creative': 'Nội dung quảng cáo',
 
   // Copilot
   'copilot.title': 'MarCom Copilot · Trợ lý AI Marketing',
@@ -177,12 +177,14 @@ interface LocaleContextValue {
   locale: Locale;
   setLocale: (next: Locale) => void;
   t: (key: string, fallback?: string) => string;
+  text: (vi: string, en: string) => string;
 }
 
 const LocaleContext = createContext<LocaleContextValue>({
   locale: 'vi',
   setLocale: () => {},
   t: (key, fallback) => translate('vi', key, fallback),
+  text: (vi) => vi,
 });
 
 export function LocaleProvider({ children }: { children: React.ReactNode }) {
@@ -208,7 +210,7 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
 
   return createElement(
     LocaleContext.Provider,
-    { value: { locale, setLocale, t: (k, fb) => translate(locale, k, fb) } },
+    { value: { locale, setLocale, t: (k, fb) => translate(locale, k, fb), text: (vi, en) => locale === 'vi' ? vi : en } },
     children,
   );
 }

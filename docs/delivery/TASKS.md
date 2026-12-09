@@ -88,6 +88,17 @@
 ## Task update protocol
 Add entry below for every attempted task: date/session ID, task ID, owner, status transition, files changed, evidence (commands and sanitized outcome), blockers and next action. Mark BLOCKED_PERMISSION in capability ledger when appropriate; a blocked live read is not DONE. Use [task template](../templates/TASK_TEMPLATE.md) for detailed implementation notes. No fabricated checkmarks.
 
+### MARCOM-UX-UAT-02 · 2026-12-09 · REVIEW
+
+- V5-01, V70-01. Khóa Chi tiêu, C1 và C2 ở các bảng hiệu suất, sửa đường ghi đè cấu hình cột, Việt hóa nhãn. Chromium fixture đã qua trên desktop và tablet. Bản mới đang chạy cục bộ, chờ Owner xác nhận với phiên đã đăng nhập. [Bằng chứng kiểm thử](../evidence/MARCOM-UX-UAT-02.md)
+
+### MARCOM-UX-UAT-01 · 2026-12-09 · REVIEW
+
+- Rebuild cục bộ thành công. Build `N7DxLTsgWzKMwAYtIRpQ9` đang chạy trên 3110/4173. HTTP smoke đạt, UAT có đăng nhập còn mở.
+
+- V5-01, V70-01 và V70-04 nhận phản hồi UAT về ngôn ngữ, media, Reach, Hook %, bố cục và luồng Trung tâm tối ưu. Reach và đường dẫn chiến dịch đã có bản sửa và kiểm thử cục bộ.
+- Kiểm chứng tiếp trên browser có đăng nhập, kiểm tra quyền đọc media Meta/TikTok và đối soát Hook theo quảng cáo/ngày trước khi đóng UAT. [Bằng chứng kiểm tra](../evidence/MARCOM-UX-UAT-01.md)
+
 ### V7.0 · 2026-12-09 · Owner Internal
 
 - `V70-02` → DONE; `V70-01`, `V70-03`, `V70-04` → REVIEW (technically complete and live-verified; awaiting formal Owner UAT); `V70-05` → BLOCKED on Owner Google Service Account JSON + live EDURA Sheet URLs & formal UAT sign-off.
@@ -205,3 +216,11 @@ Add entry below for every attempted task: date/session ID, task ID, owner, statu
   - Applied `supabase/migrations/20261209000100_v6_business_intelligence.sql` onto persistent `marcom-engine-pgdata` (preserving Meta `806` + TikTok `3,940` daily live rows), ingested full history of both real EDURA workbooks (`38,265` deduplicated contacts, `13,038` payments, `9,616` C2B buckets, `2,220` tracking keys, zero customer PII stored).
   - Fixed PostgreSQL `21000` batch dedup (`v6_sheets_connector.py`), payment-period filter propagation (`v6_bi_engine.py`), Python 3.10 fractional-second cooldown parsing (`v6_advanced.py`), and 10k-row `fetch_paginated` + single-flight 300s write-invalidated cache (`24.2s` → `0.279s` warm).
   - Verified exact DB→API financial reconciliation (`56,705,500 VND` xuandt Kaiwa `L8new`, `107,777,210 VND` `L8_JLPT`), balanced Tracking Coverage (`delta = 0.0 VND`, `49,079,600 VND` ambiguous held back), BI CSV/XLSX export, 2 headless scheduler cycles (`rulesEvaluated: 1`, `recommendationsCreated: 2 → 0`), Semi-Auto Action Preview guardrails (Ad-level budget rejected; campaign pause `blocked_read_only`), Real Multi-Step OpenAI `gpt-4o-mini` Tool-Calling Agent (`3` live tools, `4,490` tokens, `piiRedacted: true`), and authenticated Playwright Chromium E2E across all 5 screens (`0` console/page/5xx errors).
+
+### V8.0 Production Data Integrity & Product Experience · 2026-12-09
+
+- `V8-01..V8-06` → **DONE** (live-verified on persistent `marcom-engine-pgdata`, live Meta/TikTok MCP, live EDURA Google Sheets, and Playwright Chromium Desktop & Tablet); `V8-07` → **REVIEW** (awaiting formal Owner UAT sign-off). Implemented [ADR-0014](../adr/0014-v8-production-real-data-and-owner-ai-hub.md):
+  - Created `79.47 MB` recoverable `pg_dump` backup, removed V6.1 test rules/recs/actions & legacy fixture connections while keeping all live Meta/TikTok & EDURA data intact.
+  - Switched `google-sheets-vault.ts` to `SERIAL_NUMBER`, added canonical Sale (`36`) & Marketer (`13`) dictionaries in `v6_sheets_connector.py` / `v6_bi_engine.py`, added partial prior-period guard in `v5_reporting.py`, unexecuted-action D1/D3/D7 guard in `v7_workspace_engine.py`, and `C1 (Reach)` across Overview/Explorer/Reports.
+  - Built Owner-controlled Multi-Provider AI Hub (`ai-provider-hub.ts`, `ai-settings-client.tsx`), consolidated 8-item Vietnamese UX, `<MarkdownView />`, compact BI filters, and Split/Expanded `MarCom Copilot`.
+  - Verified Python `13/13`, `tsc` `0` errors, Vitest `27/27`, `next build` clean, `verify_v80_uat.py` (`console_errors=0, page_errors=0, http_5xx=0`), and screenshots `docs/evidence/V8-001/v8-01..07-*.png`.

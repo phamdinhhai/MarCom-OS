@@ -5,7 +5,7 @@ import { resolveDatePreset } from '@/lib/cloud/ads-metric-catalog';
 import { queryV5Ads, resolveV5EngineConfig } from '@/lib/marcom-v5';
 import { CreativesClient } from './creatives-client';
 
-export const metadata: Metadata = { title: 'Creatives' };
+export const metadata: Metadata = { title: 'Nội dung quảng cáo' };
 export const dynamic = 'force-dynamic';
 
 export default async function CreativesPage() {

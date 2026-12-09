@@ -14,4 +14,7 @@ Baseline decisions are **proposed**, not proof of implemented infrastructure. Ac
 | [0008](0008-product-reporting-and-audit.md) | Product reporting, campaign Insights and optional offline diagnostics | Accepted for local implementation |
 | [0009](0009-fork-first-internal-product.md) | Evaluate complete upstream apps and adopt the internal product | Accepted |
 
+| [0013](0013-reach-daily-sum.md) | Dùng Reach cộng theo ngày trong các báo cáo hiệu suất quảng cáo V5 | Owner xác nhận quy ước |
+| [0014](0014-v8-production-real-data-and-owner-ai-hub.md) | V8.0 Real-Data-Only, Google Sheets SERIAL_NUMBER, Master Dictionaries & Owner-Controlled AI Hub | Accepted for V8.0 |
+
 Use [ADR template](../templates/ADR_TEMPLATE.md) for new decisions.

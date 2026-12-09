@@ -88,6 +88,7 @@ export interface V5QueryResponse {
   platforms: AdsPlatform[];
   dateRange: { from: string; to: string };
   compareRange: { from: string; to: string } | null;
+  comparisonCoverage?: { currentDays: number; priorDays: number; complete: boolean; note: string | null } | null;
   sourceType: 'live';
   totals: Record<string, number | string | string[] | null>;
   comparisonTotals: Record<string, number | string | string[] | null> | null;

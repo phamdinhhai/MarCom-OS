@@ -104,11 +104,68 @@ def _normalize_id(val: Any) -> str | None:
         return None
     if re.fullmatch(r"\d+\.0+", s):
         s = s.split(".", 1)[0]
-    if s.lower() in ("id", "ma", "mã", "1", "1.0", "2", "3", "stt"):
+    low = s.lower()
+    if low in ("id", "ma", "mã", "1", "1.0", "2", "3", "stt") or low.startswith("id ") or "ngày" in low:
         return None
     if len(s) < 4:
         return None
     return s
+
+
+# Canonical EDURA personnel & dimension validation (rejects numeric contact IDs, channel tokens, and header artifacts)
+NON_PERSONNEL_TOKENS = frozenset({
+    "sale", "sales", "tên sale", "ten sale", "marketer", "mkt", "nhân viên", "nhan vien",
+    "mess", "message", "fb", "facebook", "meta", "tiktok", "tt", "ads", "page", "fanpage",
+    "ib", "inbox", "hotline", "network", "referral", "gt", "hvgt", "ga", "google",
+    "x", "xx", "xxx", "không", "khong", "none", "null", "n/a", "na", "-", "--", "old", "test", "spam",
+    "chưa chia", "chua chia", "chưa có", "chua co", "unknown", "other", "khác",
+})
+
+MARKETER_CANONICAL_ALIASES: dict[str, str] = {
+    "mkt xuandt": "xuandt",
+    "mkt nhannv": "nhannv",
+    "mkt datkh": "datkh",
+    "mkt anhvtp": "anhvtp",
+    "tự tim": "tự tìm",
+    "tu tim": "tự tìm",
+    "huynnn": "huynn",
+}
+
+SALE_CANONICAL_ALIASES: dict[str, str] = {
+    "khanhtk2": "khanhkt2",
+}
+
+
+def _normalize_marketer(val: Any) -> str | None:
+    s = _clean_str(val, 120)
+    if not s:
+        return None
+    low = re.sub(r"\s+", " ", s.strip().lower())
+    low = MARKETER_CANONICAL_ALIASES.get(low, low)
+    if low.startswith("mkt ") and len(low) > 4:
+        low = low[4:].strip()
+    if low in NON_PERSONNEL_TOKENS or len(low) < 2:
+        return None
+    # Reject numeric IDs, phone numbers, dates, or URLs
+    if re.fullmatch(r"[\d.,/\-:]+", low) or "http" in low or "@" in low:
+        return None
+    return low
+
+
+def _normalize_sale(val: Any) -> str | None:
+    s = _clean_str(val, 120)
+    if not s:
+        return None
+    low = re.sub(r"\s+", " ", s.strip().lower())
+    low = SALE_CANONICAL_ALIASES.get(low, low)
+    if low in NON_PERSONNEL_TOKENS or len(low) < 2:
+        return None
+    # Strictly reject numeric contact IDs (e.g. 420288655 / 427894753), dates, URLs, or multi-word sentences
+    if re.fullmatch(r"[\d.,/\-:]+", low) or re.fullmatch(r"\d{6,}", low) or "http" in low or "@" in low:
+        return None
+    if len(low.split()) > 3:
+        return None
+    return low
 
 
 def _normalize_channel(raw_channel: str | None, tracking: str | None = None) -> str:
@@ -299,12 +356,23 @@ def normalize_edura_marketing(
     quality_checks: list[dict] = []
     max_date_seen: str | None = None
 
+    today_iso = date.today().isoformat()
+    future_date_anomalies = 0
+    invalid_sale_tokens = 0
+    invalid_mkt_tokens = 0
+
     def bump_max(d: str | None):
-        nonlocal max_date_seen
-        if d and (max_date_seen is None or d > max_date_seen):
+        nonlocal max_date_seen, future_date_anomalies
+        if not d:
+            return
+        if d > today_iso:
+            future_date_anomalies += 1
+            return
+        if max_date_seen is None or d > max_date_seen:
             max_date_seen = d
 
     # 1. C3 K (Kaiwa Marketing Contacts) — strict PII stripping (skip Col H Name!)
+    # Col 20 (U) is a VLOOKUP Contact ID (420xxxxxx); Col 21 (V) is the actual Sale alias! NEVER fallback to Col 20.
     c3k_rows = sheets.get("C3 K") or []
     c3k_dups = 0
     c3k_missing_id = 0
@@ -323,7 +391,10 @@ def normalize_edura_marketing(
         c3k_seen_ids.add(raw_id)
         bump_max(mkt_date)
 
-        marketer = _clean_str(_cell(r, 1), 120)
+        raw_mkt = _clean_str(_cell(r, 1), 120)
+        marketer = _normalize_marketer(raw_mkt)
+        if raw_mkt and not marketer:
+            invalid_mkt_tokens += 1
         tracking = _clean_str(_cell(r, 5), 500)
         channel = _normalize_channel(_clean_str(_cell(r, 3), 64), tracking)
         product = _normalize_product(_clean_str(_cell(r, 6), 64), tracking, default_prod="kaiwa")
@@ -332,7 +403,10 @@ def normalize_edura_marketing(
         l4_date = _parse_date(_cell(r, 13))
         level_raw = _clean_str(_cell(r, 17), 128) or _clean_str(_cell(r, 22), 32)
         level_short = _normalize_level(level_raw)
-        sale_name = _clean_str(_cell(r, 21), 120) or _clean_str(_cell(r, 20), 120)
+        raw_sale = _clean_str(_cell(r, 21), 120)
+        sale_name = _normalize_sale(raw_sale)
+        if raw_sale and not sale_name:
+            invalid_sale_tokens += 1
         l4_ok = bool(test_raw and test_raw.upper().startswith("T"))
         l5_ok = bool(test_raw and test_raw.upper().startswith("T3"))
 
@@ -344,8 +418,8 @@ def normalize_edura_marketing(
             "source_group": "mkt",
             "mkt_created_at": mkt_date,
             "sale_intake_at": None,
-            "marketer_code": marketer.lower() if marketer else None,
-            "current_sale_code": sale_name.lower() if sale_name else None,
+            "marketer_code": marketer,
+            "current_sale_code": sale_name,
             "product_code": product,
             "market_code": market,
             "channel": channel,
@@ -399,7 +473,7 @@ def normalize_edura_marketing(
         if min_date_cutoff and ev_date < min_date_cutoff:
             continue
         bump_max(ev_date)
-        marketer = (_clean_str(_cell(r, 4), 120) or "unknown").lower()
+        marketer = _normalize_marketer(_cell(r, 4)) or "unknown"
         tracking = _clean_str(_cell(r, 8), 500) or "unknown"
         channel = _normalize_channel(_clean_str(_cell(r, 6), 64), tracking)
         market = _normalize_market(_clean_str(_cell(r, 13), 64), tracking)
@@ -418,10 +492,10 @@ def normalize_edura_marketing(
         if min_date_cutoff and paid_at < min_date_cutoff:
             continue
         bump_max(paid_at)
-        marketer = _clean_str(_cell(r, 3), 120)
+        marketer = _normalize_marketer(_cell(r, 3))
         market = _normalize_market(_clean_str(_cell(r, 4), 64), _clean_str(_cell(r, 7), 500))
         tracking = _clean_str(_cell(r, 7), 500)
-        sale = _clean_str(_cell(r, 9), 120)
+        sale = _normalize_sale(_cell(r, 9))
         channel = _normalize_channel(_clean_str(_cell(r, 11), 64), tracking)
         tx_key = f"mkt_l8:{raw_id}:{paid_at}:{int(round(amt))}:{idx}"
         payments[tx_key] = {
@@ -434,8 +508,8 @@ def normalize_edura_marketing(
             "currency": "VND",
             "payment_status": "unknown",
             "payment_status_raw": "mkt_l8_sheet",
-            "marketer_code": marketer.lower() if marketer else None,
-            "sale_code": sale.lower() if sale else None,
+            "marketer_code": marketer,
+            "sale_code": sale,
             "market_code": market,
             "channel": channel,
             "tracking_raw": tracking,
@@ -465,8 +539,8 @@ def normalize_edura_marketing(
             p_status = "partial"
         else:
             p_status = "unknown"
-        sale = _clean_str(_cell(r, 2), 120)
-        marketer = _clean_str(_cell(r, 20), 120) or _clean_str(_cell(r, 16), 120)
+        sale = _normalize_sale(_cell(r, 2))
+        marketer = _normalize_marketer(_cell(r, 20)) or _normalize_marketer(_cell(r, 16))
         tracking = _clean_str(_cell(r, 23), 500)
         channel = _normalize_channel(_clean_str(_cell(r, 24), 64), tracking)
         tx_key = f"mkt_l8_jlpt:{raw_id}:{paid_at}:{int(round(amt))}:{idx}"
@@ -480,8 +554,8 @@ def normalize_edura_marketing(
             "currency": "VND",
             "payment_status": p_status,
             "payment_status_raw": status_raw or None,
-            "marketer_code": marketer.lower() if marketer else None,
-            "sale_code": sale.lower() if sale else None,
+            "marketer_code": marketer,
+            "sale_code": sale,
             "market_code": _normalize_market(None, tracking),
             "channel": channel,
             "tracking_raw": tracking,
@@ -584,9 +658,17 @@ def normalize_edura_sale(
     quality_checks: list[dict] = []
     max_date_seen: str | None = None
 
+    today_iso = date.today().isoformat()
+    sale_future_anomalies = 0
+
     def bump_max(d: str | None):
-        nonlocal max_date_seen
-        if d and (max_date_seen is None or d > max_date_seen):
+        nonlocal max_date_seen, sale_future_anomalies
+        if not d:
+            return
+        if d > today_iso:
+            sale_future_anomalies += 1
+            return
+        if max_date_seen is None or d > max_date_seen:
             max_date_seen = d
 
     # Lookup maps from C3 (ID -> Sale) and L4 (ID -> test status/date)
@@ -594,17 +676,17 @@ def normalize_edura_sale(
     c3_dups = 0
     for r in sheets.get("C3") or []:
         rid = _normalize_id(_cell(r, 0))
-        sname = _clean_str(_cell(r, 1), 120)
+        sname = _normalize_sale(_cell(r, 1))
         if rid and sname:
             if rid in sale_by_id:
                 c3_dups += 1
-            sale_by_id[rid] = sname.lower()
+            sale_by_id[rid] = sname
 
     for r in (sheets.get("Tên sale") or [])[1:]:
         rid = _normalize_id(_cell(r, 0))
-        sname = _clean_str(_cell(r, 1), 120)
+        sname = _normalize_sale(_cell(r, 1))
         if rid and sname and rid not in sale_by_id:
-            sale_by_id[rid] = sname.lower()
+            sale_by_id[rid] = sname
 
     l4_by_id: dict[str, tuple[str | None, str | None]] = {}
     for r in sheets.get("L4") or []:
@@ -617,7 +699,7 @@ def normalize_edura_sale(
             if not prev or (t_status and t_status.upper().startswith("T3")):
                 l4_by_id[rid] = (t_status, t_date)
 
-    # Total sheet (Row 1 = 1.0..34.0 indices; Row 2/3 = headers; data follows)
+    # Total sheet (Row 0 = 1.0..34.0 indices; Row 1/2 = headers & filter summary; data starts from row 3+)
     total_dups = 0
     missing_tij = 0
     total_rows = sheets.get("Total") or []
@@ -636,7 +718,7 @@ def normalize_edura_sale(
         if ckey in contacts:
             total_dups += 1
 
-        marketer = _clean_str(_cell(r, 3), 120)
+        marketer = _normalize_marketer(_cell(r, 3))
         tracking = _clean_str(_cell(r, 7), 500)
         channel = _normalize_channel(_clean_str(_cell(r, 5), 64), tracking)
         source_raw = _clean_str(_cell(r, 6), 128)
@@ -652,7 +734,7 @@ def normalize_edura_sale(
         if tij_group == "unknown":
             missing_tij += 1
 
-        sale_code = (_clean_str(_cell(r, 24), 120) or sale_by_id.get(raw_id) or "").lower() or None
+        sale_code = _normalize_sale(_cell(r, 24)) or sale_by_id.get(raw_id)
         test_from_total = _clean_str(_cell(r, 26), 64)
         test_date_total = _parse_date(_cell(r, 27))
         l4_ext = l4_by_id.get(raw_id, (None, None))
@@ -668,7 +750,7 @@ def normalize_edura_sale(
             "source_group": source_group,
             "mkt_created_at": contact_date if source_group == "mkt" else None,
             "sale_intake_at": intake_date,
-            "marketer_code": marketer.lower() if marketer else None,
+            "marketer_code": marketer,
             "current_sale_code": sale_code,
             "product_code": product,
             "market_code": market,
@@ -730,9 +812,9 @@ def normalize_edura_sale(
         bump_max(paid_at)
         ckey = f"id:{raw_id}"
         c_meta = contacts.get(ckey) or {}
-        marketer = _clean_str(_cell(r, 3), 120) or c_meta.get("marketer_code")
+        marketer = _normalize_marketer(_cell(r, 3)) or c_meta.get("marketer_code")
         market = _normalize_market(_clean_str(_cell(r, 4), 64), c_meta.get("tracking_raw"))
-        sale_code = c_meta.get("current_sale_code") or sale_by_id.get(raw_id)
+        sale_code = _normalize_sale(c_meta.get("current_sale_code")) or sale_by_id.get(raw_id)
         # Preserve partial vs full based on contact snapshot level (provisional until tuition_due rule confirmed)
         c_lvl = c_meta.get("current_level")
         p_status = "full" if c_lvl == "L8" else ("partial" if c_lvl == "L7" else "unknown")
@@ -747,8 +829,8 @@ def normalize_edura_sale(
             "currency": "VND",
             "payment_status": p_status,
             "payment_status_raw": f"sale_level:{c_lvl or 'unknown'}",
-            "marketer_code": marketer.lower() if isinstance(marketer, str) else None,
-            "sale_code": sale_code.lower() if isinstance(sale_code, str) else None,
+            "marketer_code": marketer,
+            "sale_code": sale_code,
             "market_code": market if market != "unknown" else c_meta.get("market_code", "unknown"),
             "channel": c_meta.get("channel") or "unknown",
             "tracking_raw": c_meta.get("tracking_raw"),

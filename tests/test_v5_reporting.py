@@ -81,7 +81,7 @@ def _mock_fetcher(_token, view, _select, _order=None, **filters):
 
 
 class V5ReportingTests(unittest.TestCase):
-    def test_ratio_recomputation_and_non_additive_reach(self):
+    def test_ratio_recomputation_and_daily_reach(self):
         res = query_v5_ads(
             "tok",
             "tenant-1",
@@ -89,18 +89,20 @@ class V5ReportingTests(unittest.TestCase):
                 "entityLevel": "account",
                 "platforms": ["meta", "tiktok"],
                 "dateRange": {"from": "2026-12-05", "to": "2026-12-06"},
+                "compareRange": {"from": "2026-12-06", "to": "2026-12-06"},
                 "groupBy": "entity",
             },
             fetcher=_mock_fetcher,
         )
         by_id = {r["entity_id"]: r for r in res["rows"]}
 
-        # Meta had 2 daily rows -> reach & frequency MUST be None (non-additive across days)
+        # Meta Reach sums both days. Frequency is only available at the daily grain.
         meta = by_id["m1"]
         self.assertEqual(meta["spend"], 300000.0)
         self.assertEqual(meta["impressions"], 40000.0)
         self.assertEqual(meta["clicks"], 800.0)
-        self.assertIsNone(meta["reach"])
+        self.assertEqual(meta["reach"], 28000.0)
+        self.assertEqual(meta["reach_daily_sum"], meta["reach"])
         self.assertIsNone(meta["frequency"])
         self.assertAlmostEqual(meta["ctr"], 800.0 / 40000.0)
         self.assertAlmostEqual(meta["roas"], 1200000.0 / 300000.0)
@@ -116,7 +118,28 @@ class V5ReportingTests(unittest.TestCase):
         self.assertEqual(res["totals"]["spend"], 800000.0)
         self.assertEqual(res["totals"]["impressions"], 90000.0)
         self.assertAlmostEqual(res["totals"]["ctr"], 1800.0 / 90000.0)
-        self.assertIsNone(res["totals"]["reach"])
+        self.assertEqual(res["totals"]["reach"], 68000.0)
+        self.assertEqual(res["currencyBreakdown"]["VND"]["reach"], 68000.0)
+        self.assertEqual(res["comparisonTotals"]["reach"], 60000.0)
+        self.assertEqual(res["deltas"]["reach"]["delta"], 8000.0)
+        self.assertNotIn("_reach_incomplete", meta)
+        self.assertIsNone(res["totals"]["frequency"])
+
+    def test_daily_reach_totals_ignore_entities_without_facts(self):
+        def fetcher(token, view, select, order=None, **filters):
+            rows = _mock_fetcher(token, view, select, order, **filters)
+            if view == "v_ad_entities" and rows:
+                rows.append({**SAMPLE_ENTITIES[0], "account_id": "empty", "entity_id": "empty"})
+            return rows
+
+        report = query_v5_ads(
+            "tok", "tenant-1",
+            {"entityLevel": "account", "dateRange": {"from": "2026-12-05", "to": "2026-12-06"}},
+            fetcher=fetcher,
+        )
+        rows = {row["entity_id"]: row for row in report["rows"]}
+        self.assertIsNone(rows["empty"]["reach"])
+        self.assertEqual(report["totals"]["reach"], 68000.0)
 
     def test_creative_aggregation_and_video_ratios(self):
         res = query_v5_ads(
@@ -134,6 +157,7 @@ class V5ReportingTests(unittest.TestCase):
         self.assertEqual(cr["entity_id"], "cr1")
         self.assertEqual(cr["associated_ads_count"], 2)
         self.assertEqual(cr["spend"], 200000.0)
+        self.assertIsNone(cr["reach"])
         self.assertAlmostEqual(cr["hook_rate"], 9000.0 / 30000.0)
         self.assertAlmostEqual(cr["hold_rate"], 3000.0 / 9000.0)
 
@@ -163,6 +187,9 @@ class V5ReportingTests(unittest.TestCase):
         csv_text = csv_bytes.decode("utf-8-sig")
         self.assertIn("TikTok Video Scale", csv_text)
         self.assertIn("TOTAL (1 rows)", csv_text)
+        reach_csv = export_v5_csv(res, columns=["name", "reach_daily_sum", "reach"]).decode("utf-8-sig")
+        self.assertEqual(reach_csv.splitlines()[0].count("Reach"), 1)
+        self.assertIn(",40000", reach_csv)
 
         xlsx_bytes = export_v5_xlsx(res, columns=["provider", "name", "spend", "clicks"], report_title="Test V5 Export")
         with zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r") as zf:

@@ -328,7 +328,7 @@ export async function fetchLiveGoogleSheetTemplate(
     let attempt = 0;
     while (attempt < 4) {
       attempt += 1;
-      const valUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(rng)}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`;
+      const valUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(rng)}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`;
       const valRes = await fetch(valUrl, {
         headers: { Authorization: `Bearer ${token}` },
         cache: 'no-store',

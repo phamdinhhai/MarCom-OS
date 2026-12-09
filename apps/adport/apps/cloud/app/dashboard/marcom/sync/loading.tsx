@@ -1,5 +1,9 @@
+'use client';
+
+import { useLocale } from '@/lib/i18n/vi';
 import { RouteLoading } from '@/components/route-loading';
 
 export default function Loading() {
-  return <RouteLoading title="Data Sync" label="Loading Data Sync…" layout="list" />;
+  const { t } = useLocale();
+  return <RouteLoading title={t('nav.sync')} label={t('common.loading')} layout="list" />;
 }

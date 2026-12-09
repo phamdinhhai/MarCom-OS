@@ -1,5 +1,14 @@
 import 'server-only';
-import { estimateLlmCostUsd, getAiWorkspaceSettings } from '@/lib/cloud/ai-settings-store';
+import {
+  AI_PROVIDER_DEFAULTS,
+  estimateProviderCostUsd,
+  invokeUnifiedProviderChat,
+  resolveAiRuntimeForTask,
+  type AiProviderKind,
+  type AiTaskSlot,
+  type ResolvedAiRuntimeProfile,
+  type UnifiedChatMessage,
+} from '@/lib/cloud/ai-provider-hub';
 import { METRIC_MAP } from '@/lib/cloud/ads-metric-catalog';
 import { queryV5Ads, type V5EngineConfig } from '@/lib/marcom-v5';
 import {
@@ -11,7 +20,6 @@ import {
   queryV6Optimization,
   queryV7BudgetPlan,
   queryV7Diagnosis,
-  runV6AiAgent,
   runV6Backtest,
 } from '@/lib/marcom-v6';
 
@@ -32,8 +40,11 @@ export interface CopilotUiAction {
 }
 
 export interface V6AiAgentResponse {
-  llmMode: 'live_llm_tool_calling' | 'deterministic_fallback';
-  provider: 'openai' | 'anthropic' | 'deterministic';
+  llmMode: 'live_llm_tool_calling' | 'not_configured' | 'provider_error';
+  provider: AiProviderKind | 'none';
+  providerLabel: string;
+  profileId: string | null;
+  profileName: string | null;
   model: string;
   question: string;
   answer: string;
@@ -52,8 +63,10 @@ export interface V6AiAgentResponse {
     promptTokens: number;
     completionTokens: number;
     totalTokens: number;
-    estimatedCostUsd: number;
+    estimatedCostUsd: number | null;
   } | null;
+  latencyMs: number;
+  fallbackUsed: boolean;
   fallbackReason?: string | null;
   piiRedacted: true;
   generatedAt: string;
@@ -676,142 +689,95 @@ function extractBulletInsights(markdown: string): string[] {
     .slice(0, 6);
 }
 
-async function runOpenAiToolLoop(
-  apiKey: string,
-  model: string,
+async function runUnifiedProviderLoop(
+  profile: ResolvedAiRuntimeProfile,
   question: string,
   config: V5EngineConfig,
   defaults: { dateFrom: string; dateTo: string },
-  toolTraces: AiToolCallTrace[],
   contextSummary: string,
   historyMessages: Array<{ role: 'user' | 'assistant'; content: string }>,
+  fallbackUsed: boolean,
+  fallbackReason: string | null,
 ): Promise<V6AiAgentResponse> {
-  type OpenAiMessage =
-    | { role: 'system' | 'user'; content: string }
-    | { role: 'assistant'; content: string | null; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> }
-    | { role: 'tool'; tool_call_id: string; content: string };
-
+  const startedAt = Date.now();
   const uiActions: CopilotUiAction[] = [];
-  const messages: OpenAiMessage[] = [
+  const toolTraces: AiToolCallTrace[] = [];
+
+  const messages: UnifiedChatMessage[] = [
     { role: 'system', content: `${SYSTEM_PROMPT}\n\nNGỮ CẢNH GIAO DIỆN HIỆN TẠI:\n${contextSummary}` },
     ...historyMessages.slice(-6).map((m) => ({ role: m.role, content: m.content.slice(0, 1200) })),
-    { role: 'user', content: `Cửa sổ phân tích mặc định: ${defaults.dateFrom} → ${defaults.dateTo}.\n\nYêu cầu của Chủ sở hữu: ${question}` },
-  ];
-
-  const tools = V6_AGENT_TOOLS.map((t) => ({
-    type: 'function' as const,
-    function: {
-      name: t.name,
-      description: t.description,
-      parameters: t.parameters,
+    {
+      role: 'user',
+      content: `Cửa sổ phân tích mặc định: ${defaults.dateFrom} → ${defaults.dateTo}.\n\nYêu cầu của Chủ sở hữu: ${question}`,
     },
-  }));
+  ];
 
   let promptTokens = 0;
   let completionTokens = 0;
   let finalText = '';
 
   for (let round = 0; round < 4; round += 1) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 35000);
-    let resp: Response;
-    try {
-      resp = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model,
-          temperature: 0.15,
-          messages,
-          tools,
-          tool_choice: round === 0 ? 'required' : 'auto',
-        }),
-        signal: controller.signal,
-        cache: 'no-store',
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    const turn = await invokeUnifiedProviderChat(profile, messages, V6_AGENT_TOOLS);
+    promptTokens += turn.promptTokens;
+    completionTokens += turn.completionTokens;
 
-    const data = (await resp.json().catch(() => ({}))) as {
-      error?: { message?: string };
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
-      choices?: Array<{
-        message?: {
-          content?: string | null;
-          tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>;
-        };
-      }>;
-    };
-    if (!resp.ok) {
-      throw new Error(data.error?.message || `OpenAI API returned HTTP ${resp.status}`);
-    }
-    promptTokens += data.usage?.prompt_tokens ?? 0;
-    completionTokens += data.usage?.completion_tokens ?? 0;
-
-    const msg = data.choices?.[0]?.message;
-    if (!msg) throw new Error('OpenAI returned empty choice.');
-
-    const calls = msg.tool_calls ?? [];
-    if (calls.length === 0) {
-      finalText = (msg.content ?? '').trim();
+    if (turn.toolCalls.length === 0) {
+      finalText = turn.text.trim();
       break;
     }
 
-    messages.push({ role: 'assistant', content: msg.content ?? null, tool_calls: calls });
-    for (const tc of calls.slice(0, 4)) {
-      const started = Date.now();
+    messages.push({ role: 'assistant', content: turn.text, toolCalls: turn.toolCalls });
+    for (const tc of turn.toolCalls.slice(0, 4)) {
+      const t0 = Date.now();
       let parsedArgs: Record<string, unknown> = {};
       try {
-        parsedArgs = tc.function.arguments ? (JSON.parse(tc.function.arguments) as Record<string, unknown>) : {};
+        parsedArgs = tc.argumentsJson ? (JSON.parse(tc.argumentsJson) as Record<string, unknown>) : {};
       } catch {
         parsedArgs = {};
       }
       try {
-        const exec = await executeAgentTool(config, tc.function.name, parsedArgs, defaults, uiActions);
+        const exec = await executeAgentTool(config, tc.name, parsedArgs, defaults, uiActions);
         toolTraces.push({
-          toolName: tc.function.name,
+          toolName: tc.name,
           args: parsedArgs,
           ok: true,
-          durationMs: Date.now() - started,
+          durationMs: Date.now() - t0,
           summary: exec.summary,
         });
         messages.push({
           role: 'tool',
-          tool_call_id: tc.id,
+          toolCallId: tc.id,
+          toolName: tc.name,
           content: JSON.stringify(exec.result).slice(0, 14000),
         });
       } catch (err) {
-        const errMsg = err instanceof Error ? err.message : 'Tool failed';
+        const errMsg = err instanceof Error ? err.message : 'Công cụ dữ liệu gặp lỗi';
         toolTraces.push({
-          toolName: tc.function.name,
+          toolName: tc.name,
           args: parsedArgs,
           ok: false,
-          durationMs: Date.now() - started,
+          durationMs: Date.now() - t0,
           summary: errMsg,
         });
         messages.push({
           role: 'tool',
-          tool_call_id: tc.id,
+          toolCallId: tc.id,
+          toolName: tc.name,
           content: JSON.stringify({ error: errMsg }),
         });
       }
     }
   }
 
-  if (!finalText) {
-    finalText = 'Completed live tool diagnostics across MarCom OS data; see tool trace for exact metrics.';
-  }
-
   return {
     llmMode: 'live_llm_tool_calling',
-    provider: 'openai',
-    model,
+    provider: profile.provider,
+    providerLabel: AI_PROVIDER_DEFAULTS[profile.provider].label,
+    profileId: profile.id,
+    profileName: profile.displayName,
+    model: profile.modelId,
     question,
-    answer: finalText,
+    answer: finalText || 'Đã hoàn tất phân tích công cụ trực tiếp trên dữ liệu thật MarCom OS.',
     insights: extractBulletInsights(finalText),
     recommendations: [],
     uiActions,
@@ -820,147 +786,11 @@ async function runOpenAiToolLoop(
       promptTokens,
       completionTokens,
       totalTokens: promptTokens + completionTokens,
-      estimatedCostUsd: estimateLlmCostUsd(model, promptTokens, completionTokens),
+      estimatedCostUsd: estimateProviderCostUsd(profile.provider, profile.modelId, promptTokens, completionTokens),
     },
-    fallbackReason: null,
-    piiRedacted: true,
-    generatedAt: new Date().toISOString(),
-  };
-}
-
-async function runAnthropicToolLoop(
-  apiKey: string,
-  model: string,
-  question: string,
-  config: V5EngineConfig,
-  defaults: { dateFrom: string; dateTo: string },
-  toolTraces: AiToolCallTrace[],
-  contextSummary: string,
-  historyMessages: Array<{ role: 'user' | 'assistant'; content: string }>,
-): Promise<V6AiAgentResponse> {
-  type AnthropicContent =
-    | { type: 'text'; text: string }
-    | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
-    | { type: 'tool_result'; tool_use_id: string; content: string; is_error?: boolean };
-
-  const uiActions: CopilotUiAction[] = [];
-  const messages: Array<{ role: 'user' | 'assistant'; content: string | AnthropicContent[] }> = [
-    ...historyMessages.slice(-6).map((m) => ({ role: m.role, content: m.content.slice(0, 1200) })),
-    { role: 'user', content: `Ngữ cảnh trang: ${contextSummary}\nCửa sổ phân tích: ${defaults.dateFrom} → ${defaults.dateTo}.\n\nYêu cầu: ${question}` },
-  ];
-
-  const tools = V6_AGENT_TOOLS.map((t) => ({
-    name: t.name,
-    description: t.description,
-    input_schema: t.parameters,
-  }));
-
-  let promptTokens = 0;
-  let completionTokens = 0;
-  let finalText = '';
-
-  for (let round = 0; round < 4; round += 1) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 35000);
-    let resp: Response;
-    try {
-      resp = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: {
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: 1400,
-          system: SYSTEM_PROMPT,
-          tools,
-          messages,
-        }),
-        signal: controller.signal,
-        cache: 'no-store',
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-
-    const data = (await resp.json().catch(() => ({}))) as {
-      error?: { message?: string };
-      usage?: { input_tokens?: number; output_tokens?: number };
-      content?: AnthropicContent[];
-    };
-    if (!resp.ok) {
-      throw new Error(data.error?.message || `Anthropic API returned HTTP ${resp.status}`);
-    }
-    promptTokens += data.usage?.input_tokens ?? 0;
-    completionTokens += data.usage?.output_tokens ?? 0;
-
-    const blocks = data.content ?? [];
-    const toolUses = blocks.filter((b): b is Extract<AnthropicContent, { type: 'tool_use' }> => b.type === 'tool_use');
-    const texts = blocks.filter((b): b is Extract<AnthropicContent, { type: 'text' }> => b.type === 'text').map((b) => b.text);
-
-    if (toolUses.length === 0) {
-      finalText = texts.join('\n').trim();
-      break;
-    }
-
-    messages.push({ role: 'assistant', content: blocks });
-    const toolResults: AnthropicContent[] = [];
-    for (const tu of toolUses.slice(0, 4)) {
-      const started = Date.now();
-      const args = tu.input ?? {};
-      try {
-        const exec = await executeAgentTool(config, tu.name, args, defaults, uiActions);
-        toolTraces.push({
-          toolName: tu.name,
-          args,
-          ok: true,
-          durationMs: Date.now() - started,
-          summary: exec.summary,
-        });
-        toolResults.push({
-          type: 'tool_result',
-          tool_use_id: tu.id,
-          content: JSON.stringify(exec.result).slice(0, 14000),
-        });
-      } catch (err) {
-        const errMsg = err instanceof Error ? err.message : 'Tool failed';
-        toolTraces.push({
-          toolName: tu.name,
-          args,
-          ok: false,
-          durationMs: Date.now() - started,
-          summary: errMsg,
-        });
-        toolResults.push({
-          type: 'tool_result',
-          tool_use_id: tu.id,
-          content: JSON.stringify({ error: errMsg }),
-          is_error: true,
-        });
-      }
-    }
-    messages.push({ role: 'user', content: toolResults });
-  }
-
-  return {
-    llmMode: 'live_llm_tool_calling',
-    provider: 'anthropic',
-    model,
-    question,
-    answer: finalText || 'Đã hoàn tất phân tích công cụ trực tiếp trên MarCom OS.',
-    insights: extractBulletInsights(finalText),
-    recommendations: [],
-    uiActions,
-    toolCalls: toolTraces,
-    tokensUsed: {
-      promptTokens,
-      completionTokens,
-      totalTokens: promptTokens + completionTokens,
-      estimatedCostUsd: estimateLlmCostUsd(model, promptTokens, completionTokens),
-    },
-    fallbackReason: null,
+    latencyMs: Date.now() - startedAt,
+    fallbackUsed,
+    fallbackReason,
     piiRedacted: true,
     generatedAt: new Date().toISOString(),
   };
@@ -972,12 +802,14 @@ export async function runLiveV6AiAgent(
     question?: string;
     dateFrom?: string;
     dateTo?: string;
-    preferredProvider?: 'openai' | 'anthropic';
+    profileId?: string | null;
+    taskSlot?: AiTaskSlot;
     taskTier?: 'fast' | 'reasoning';
     context?: Record<string, unknown>;
     conversationHistory?: Array<{ role: 'user' | 'assistant'; content: string }>;
   },
 ): Promise<V6AiAgentResponse> {
+  const startedAt = Date.now();
   const question = (input.question ?? '').trim() || 'Phân tích tổng quan hiệu quả Marketing, chất lượng C3 (L2/C3), doanh thu thực thu và đề xuất tối ưu ngân sách.';
   const today = new Date();
   const ctxRange = (input.context?.dateRange as { from?: string; to?: string } | undefined) ?? undefined;
@@ -987,59 +819,118 @@ export async function runLiveV6AiAgent(
   const contextSummary = JSON.stringify(sanitizeForLlm(input.context ?? { currentPage: '/dashboard/marcom' })).slice(0, 2200);
   const history = Array.isArray(input.conversationHistory) ? input.conversationHistory : [];
 
-  const settings = getAiWorkspaceSettings();
-  const openaiKey = process.env.OPENAI_API_KEY?.trim();
-  const anthropicKey = process.env.ANTHROPIC_API_KEY?.trim();
-  const openaiModel = input.taskTier === 'reasoning' ? settings.reasoningModel : settings.fastModel;
-  const anthropicModel = process.env.MARCOM_ANTHROPIC_MODEL?.trim() || 'claude-3-5-sonnet-20241022';
+  const slot: AiTaskSlot = input.taskSlot ?? (input.taskTier === 'reasoning' ? 'deepAnalysis' : 'fastCopilot');
+  const { primary, fallback } = resolveAiRuntimeForTask(slot, input.profileId);
 
-  const attempts: Array<() => Promise<V6AiAgentResponse>> = [];
-  const errors: string[] = [];
-
-  if (input.preferredProvider === 'anthropic') {
-    if (anthropicKey) attempts.push(() => runAnthropicToolLoop(anthropicKey, anthropicModel, question, config, { dateFrom: defaultFrom, dateTo: defaultTo }, [], contextSummary, history));
-    if (openaiKey) attempts.push(() => runOpenAiToolLoop(openaiKey, openaiModel, question, config, { dateFrom: defaultFrom, dateTo: defaultTo }, [], contextSummary, history));
-  } else {
-    if (openaiKey) attempts.push(() => runOpenAiToolLoop(openaiKey, openaiModel, question, config, { dateFrom: defaultFrom, dateTo: defaultTo }, [], contextSummary, history));
-    if (anthropicKey) attempts.push(() => runAnthropicToolLoop(anthropicKey, anthropicModel, question, config, { dateFrom: defaultFrom, dateTo: defaultTo }, [], contextSummary, history));
+  if (!primary) {
+    return {
+      llmMode: 'not_configured',
+      provider: 'none',
+      providerLabel: 'Chưa cấu hình AI',
+      profileId: null,
+      profileName: null,
+      model: '—',
+      question,
+      answer:
+        'Chưa có nhà cung cấp AI nào được Chủ sở hữu kích hoạt. Vui lòng vào **Cài đặt → Nhà cung cấp AI** để thêm API Key (OpenAI, Anthropic, Google Gemini, OpenRouter hoặc Local AI) và kiểm tra kết nối trước khi sử dụng MarCom Copilot.\n\n*(Các bảng số liệu, báo cáo kinh doanh và quy tắc tối ưu tất định vẫn hoạt động bình thường không cần LLM.)*',
+      insights: [],
+      recommendations: [],
+      uiActions: [
+        {
+          id: 'ui_open_ai_settings',
+          kind: 'navigate',
+          label: 'Mở Cài đặt Nhà cung cấp AI',
+          description: 'Cấu hình API Key và kiểm tra kết nối AI ngay trên giao diện',
+          payload: { path: '/dashboard/marcom/settings' },
+        },
+      ],
+      toolCalls: [],
+      tokensUsed: null,
+      latencyMs: Date.now() - startedAt,
+      fallbackUsed: false,
+      fallbackReason: 'Chủ sở hữu chưa cấu hình hoặc chưa kích hoạt hồ sơ AI nào trong vault.',
+      piiRedacted: true,
+      generatedAt: new Date().toISOString(),
+    };
   }
 
-  for (const attempt of attempts) {
-    try {
-      return await attempt();
-    } catch (err) {
-      errors.push(err instanceof Error ? err.message : 'LLM invocation failed');
+  try {
+    return await runUnifiedProviderLoop(
+      primary,
+      question,
+      config,
+      { dateFrom: defaultFrom, dateTo: defaultTo },
+      contextSummary,
+      history,
+      false,
+      null,
+    );
+  } catch (primaryErr) {
+    const primaryMsg = primaryErr instanceof Error ? primaryErr.message : 'Nhà cung cấp AI chính gặp lỗi';
+    if (fallback) {
+      try {
+        return await runUnifiedProviderLoop(
+          fallback,
+          question,
+          config,
+          { dateFrom: defaultFrom, dateTo: defaultTo },
+          contextSummary,
+          history,
+          true,
+          `Chuyển sang hồ sơ dự phòng do Chủ sở hữu duyệt (${fallback.displayName}) vì ${primary.displayName} lỗi: ${primaryMsg.slice(0, 140)}`,
+        );
+      } catch (fbErr) {
+        const fbMsg = fbErr instanceof Error ? fbErr.message : 'Hồ sơ dự phòng cũng lỗi';
+        return {
+          llmMode: 'provider_error',
+          provider: primary.provider,
+          providerLabel: AI_PROVIDER_DEFAULTS[primary.provider].label,
+          profileId: primary.id,
+          profileName: primary.displayName,
+          model: primary.modelId,
+          question,
+          answer: `Không thể thực hiện yêu cầu AI do cả hồ sơ chính (**${primary.displayName}**: ${primaryMsg.slice(0, 180)}) và hồ sơ dự phòng (**${fallback.displayName}**: ${fbMsg.slice(0, 180)}) đều không phản hồi.\n\nVui lòng kiểm tra lại API Key, hạn mức hoặc kết nối trong **Cài đặt → Nhà cung cấp AI**.`,
+          insights: [],
+          recommendations: [],
+          uiActions: [],
+          toolCalls: [],
+          tokensUsed: null,
+          latencyMs: Date.now() - startedAt,
+          fallbackUsed: true,
+          fallbackReason: `${primaryMsg} | Fallback: ${fbMsg}`.slice(0, 300),
+          piiRedacted: true,
+          generatedAt: new Date().toISOString(),
+        };
+      }
     }
+
+    return {
+      llmMode: 'provider_error',
+      provider: primary.provider,
+      providerLabel: AI_PROVIDER_DEFAULTS[primary.provider].label,
+      profileId: primary.id,
+      profileName: primary.displayName,
+      model: primary.modelId,
+      question,
+      answer: `Nhà cung cấp AI **${primary.displayName}** (${primary.modelId}) trả về lỗi: ${primaryMsg.slice(0, 220)}.\n\nHệ thống **không tự động chuyển sang nhà cung cấp khác** khi bạn chưa cấu hình hồ sơ dự phòng. Vui lòng kiểm tra lại khóa hoặc kết nối tại **Cài đặt → Nhà cung cấp AI**.`,
+      insights: [],
+      recommendations: [],
+      uiActions: [
+        {
+          id: 'ui_open_ai_settings_err',
+          kind: 'navigate',
+          label: 'Kiểm tra cấu hình AI',
+          description: 'Mở trang Cài đặt để kiểm tra kết nối hoặc đổi hồ sơ AI',
+          payload: { path: '/dashboard/marcom/settings' },
+        },
+      ],
+      toolCalls: [],
+      tokensUsed: null,
+      latencyMs: Date.now() - startedAt,
+      fallbackUsed: false,
+      fallbackReason: primaryMsg.slice(0, 260),
+      piiRedacted: true,
+      generatedAt: new Date().toISOString(),
+    };
   }
-
-  const fallback = (await runV6AiAgent(config, { question, dateRange: { from: defaultFrom, to: defaultTo } })) as {
-    answer?: string;
-    answerMarkdown?: string;
-    insights?: string[];
-    toolsUsed?: string[];
-  };
-
-  return {
-    llmMode: 'deterministic_fallback',
-    provider: 'deterministic',
-    model: 'marcom-deterministic-bi-tools',
-    question,
-    answer: fallback.answer || fallback.answerMarkdown || 'Đã hoàn tất phân tích dữ liệu bằng bộ công cụ tất định.',
-    insights: Array.isArray(fallback.insights) ? fallback.insights : [],
-    recommendations: [],
-    uiActions: [],
-    toolCalls: (fallback.toolsUsed ?? []).map((t) => ({
-      toolName: t,
-      args: { dateFrom: defaultFrom, dateTo: defaultTo },
-      ok: true,
-      durationMs: 0,
-      summary: 'Executed deterministic Data Engine query.',
-    })),
-    tokensUsed: null,
-    fallbackReason: errors.length > 0
-      ? `Live LLM provider unavailable (${errors.join(' | ')}). Returned deterministic tool analysis.`
-      : 'No OPENAI_API_KEY or ANTHROPIC_API_KEY configured in runtime environment. Returned deterministic tool analysis.',
-    piiRedacted: true,
-    generatedAt: new Date().toISOString(),
-  };
 }

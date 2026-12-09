@@ -5,6 +5,7 @@ import {
   BREAKDOWN_CATALOG,
   DATE_PRESETS,
   DEFAULT_COLUMN_PRESETS,
+  normalizeMetricColumns,
   METRIC_MAP,
   formatMetricValue,
   resolveComparisonRange,
@@ -16,6 +17,8 @@ import {
   type DatePresetKey,
   type FilterCondition,
 } from '@/lib/cloud/ads-metric-catalog';
+import { useLocale } from '@/lib/i18n/vi';
+import { adsMetricLabel, adsBreakdownLabel } from '@/lib/i18n/ads';
 import type { V5QueryResponse, V5SavedReport } from '@/lib/marcom-v5';
 import {
   ColumnSelectorModal,
@@ -43,10 +46,12 @@ interface ReportConfigState {
   sortDir: 'asc' | 'desc';
 }
 
-const STARTER_TEMPLATES: Array<{ name: string; description: string; patch: Partial<ReportConfigState> }> = [
+const STARTER_TEMPLATES: Array<{ name: string; nameVi: string; description: string; descriptionVi: string; patch: Partial<ReportConfigState> }> = [
   {
     name: 'Platform Performance Summary',
+    nameVi: 'Hiệu suất theo nền tảng',
     description: 'Meta Ads vs TikTok Ads spend, traffic, conversions & CPA',
+    descriptionVi: 'So sánh Chi tiêu, C1, C2 và chuyển đổi giữa Meta và TikTok.',
     patch: {
       entityLevel: 'account',
       groupBy: 'platform',
@@ -57,18 +62,22 @@ const STARTER_TEMPLATES: Array<{ name: string; description: string; patch: Parti
   },
   {
     name: 'Daily Spend & Conversions Trend',
+    nameVi: 'Xu hướng chi tiêu và chuyển đổi',
     description: 'Day-by-day blended performance across connected accounts',
+    descriptionVi: 'Theo dõi hiệu suất từng ngày trên các tài khoản đã kết nối.',
     patch: {
       entityLevel: 'account',
       groupBy: 'date',
       viz: 'line',
       chartMetric: 'spend',
-      columns: ['spend', 'impressions', 'clicks', 'ctr', 'cpc', 'conversions', 'cpa', 'roas'],
+      columns: normalizeMetricColumns(['impressions', 'ctr', 'cpc', 'conversions', 'cpa', 'roas']),
     },
   },
   {
     name: 'Top Campaigns Efficiency',
+    nameVi: 'Hiệu suất chiến dịch',
     description: 'Campaign breakdown sorted by spend with conversion funnel metrics',
+    descriptionVi: 'Xem các chiến dịch theo chi tiêu và chỉ số chuyển đổi.',
     patch: {
       entityLevel: 'campaign',
       groupBy: 'none',
@@ -78,7 +87,9 @@ const STARTER_TEMPLATES: Array<{ name: string; description: string; patch: Parti
   },
   {
     name: 'Creative Video Retention Funnel',
+    nameVi: 'Tỷ lệ giữ chân video',
     description: 'Ad & creative video plays, hook rate, hold rate & social engagement',
+    descriptionVi: 'Xem lượt xem, tỷ lệ giữ chân và tương tác của mẫu quảng cáo.',
     patch: {
       entityLevel: 'creative',
       groupBy: 'none',
@@ -100,8 +111,9 @@ export function ReportsBuilderClient({
   initialTo: string;
 }) {
   const [savedReports, setSavedReports] = useState<V5SavedReport[]>(initialSavedReports);
+  const { locale, t, text: tx } = useLocale();
   const [activeReportId, setActiveReportId] = useState<string | null>(null);
-  const [reportName, setReportName] = useState('Untitled Ads Report');
+  const [reportName, setReportName] = useState('Báo cáo quảng cáo chưa đặt tên');
   const [reportDesc, setReportDesc] = useState('');
 
   const [cfg, setCfg] = useState<ReportConfigState>({
@@ -176,7 +188,7 @@ export function ReportsBuilderClient({
       if (!res.ok) throw new Error(body.error ?? `Query failed (${res.status})`);
       setData(body);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Report query failed.');
+      setError(err instanceof Error ? err.message : tx("Không tải được báo cáo.", "Report query failed."));
     } finally {
       setLoading(false);
     }
@@ -207,12 +219,12 @@ export function ReportsBuilderClient({
         }),
       });
       const saved = (await res.json()) as V5SavedReport & { error?: string };
-      if (!res.ok) throw new Error(saved.error ?? 'Failed to save report.');
+      if (!res.ok) throw new Error(saved.error ?? 'Không thể lưu báo cáo.');
       setActiveReportId(saved.id);
       setSavedReports((prev) => [saved, ...prev.filter((r) => r.id !== saved.id)]);
-      setNotice(`Saved "${saved.name}" to PostgreSQL.`);
+      setNotice(tx(`Đã lưu báo cáo “${saved.name}”.`, `Saved "${saved.name}".`));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Save failed.');
+      setError(err instanceof Error ? err.message : tx("Không lưu được báo cáo.", "Save failed."));
     } finally {
       setSaving(false);
     }
@@ -235,7 +247,7 @@ export function ReportsBuilderClient({
       setSavedReports((prev) => prev.filter((r) => r.id !== id));
       if (activeReportId === id) setActiveReportId(null);
       setPendingDeleteId(null);
-      setNotice(`Deleted saved report "${name}".`);
+      setNotice(tx(`Đã xóa báo cáo “${name}”.`, `Deleted saved report "${name}".`));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete saved report.');
     } finally {
@@ -253,9 +265,9 @@ export function ReportsBuilderClient({
       ...prev,
       ...c,
       platforms: Array.isArray(c.platforms) && c.platforms.length > 0 ? c.platforms : prev.platforms,
-      columns: Array.isArray(c.columns) && c.columns.length > 0 ? c.columns : prev.columns,
+      columns: Array.isArray(c.columns) && c.columns.length > 0 ? normalizeMetricColumns(c.columns) : prev.columns,
     }));
-    setNotice(`Loaded saved report "${rep.name}".`);
+    setNotice(tx(`Đã mở báo cáo “${rep.name}”.`, `Loaded saved report "${rep.name}".`));
   };
 
   const handleExport = async (format: 'csv' | 'xlsx') => {
@@ -298,7 +310,7 @@ export function ReportsBuilderClient({
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Export failed.');
+      setError(err instanceof Error ? err.message : tx("Không xuất được báo cáo.", "Export failed."));
     } finally {
       setExporting(null);
     }
@@ -316,20 +328,20 @@ export function ReportsBuilderClient({
     <div className="v5-page">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Custom Reports &amp; Saved Views</h1>
+          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Báo cáo tùy chỉnh &amp; Chế độ xem đã lưu</h1>
           <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
-            Build ad-hoc cross-platform reports, save reusable views to PostgreSQL, and export complete CSV or Excel (.xlsx) files
+            {tx("Lọc dữ liệu quảng cáo, lưu cấu hình báo cáo và xuất CSV hoặc Excel.", "Build ad-hoc cross-platform reports, save reusable views to PostgreSQL, and export complete CSV or Excel (.xlsx) files")}
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button type="button" className="btn btn-sm btn-ghost" disabled={exporting !== null} onClick={() => void handleExport('csv')}>
-            {exporting === 'csv' ? 'Exporting...' : 'Export CSV'}
+            {exporting === 'csv' ? 'Đang xuất...' : 'Xuất CSV'}
           </button>
           <button type="button" className="btn btn-sm btn-ghost" disabled={exporting !== null} onClick={() => void handleExport('xlsx')}>
-            {exporting === 'xlsx' ? 'Exporting...' : 'Export XLSX'}
+            {exporting === 'xlsx' ? 'Đang xuất...' : 'Xuất Excel'}
           </button>
           <button type="button" className="btn btn-sm btn-primary" disabled={saving} onClick={() => void handleSave()}>
-            {saving ? 'Saving...' : activeReportId ? 'Update Saved Report' : 'Save Report'}
+            {saving ? 'Đang lưu...' : activeReportId ? 'Cập nhật báo cáo' : 'Lưu báo cáo'}
           </button>
         </div>
       </div>
@@ -339,7 +351,7 @@ export function ReportsBuilderClient({
         <aside style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <strong style={{ fontSize: '0.82rem' }}>Saved Reports ({savedReports.length})</strong>
+              <strong style={{ fontSize: '0.82rem' }}>Báo cáo đã lưu ({savedReports.length})</strong>
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
@@ -349,12 +361,12 @@ export function ReportsBuilderClient({
                   setReportDesc('');
                 }}
               >
-                + New
+                + Mới
               </button>
             </div>
             {savedReports.length === 0 ? (
               <p style={{ fontSize: '0.78rem', color: '#64748b', margin: 0 }}>
-                No saved reports yet. Configure a view and click &ldquo;Save Report&rdquo;.
+                Chưa có báo cáo đã lưu. Cấu hình chế độ xem rồi bấm &ldquo;Lưu báo cáo&rdquo;.
               </p>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -388,7 +400,7 @@ export function ReportsBuilderClient({
                           disabled={deletingId === rep.id}
                           onClick={() => void handleDelete(rep.id, rep.name)}
                         >
-                          {deletingId === rep.id ? '...' : 'Delete'}
+                          {deletingId === rep.id ? '…' : tx('Xóa', 'Delete')}
                         </button>
                         <button
                           type="button"
@@ -396,15 +408,15 @@ export function ReportsBuilderClient({
                           disabled={deletingId === rep.id}
                           onClick={() => setPendingDeleteId(null)}
                         >
-                          Cancel
+                          {tx("Hủy", "Cancel")}
                         </button>
                       </span>
                     ) : (
                       <button
                         type="button"
                         className="btn btn-sm btn-ghost"
-                        title="Delete saved report"
-                        aria-label={`Delete saved report ${rep.name}`}
+                        title={tx("Xóa báo cáo", "Delete saved report")}
+                        aria-label={tx('Xóa báo cáo', 'Delete saved report') + ' ' + rep.name}
                         onClick={() => setPendingDeleteId(rep.id)}
                       >
                         ×
@@ -417,16 +429,16 @@ export function ReportsBuilderClient({
           </div>
 
           <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 12 }}>
-            <strong style={{ fontSize: '0.82rem', display: 'block', marginBottom: 8 }}>Quick Templates</strong>
+            <strong style={{ fontSize: '0.82rem', display: 'block', marginBottom: 8 }}>Mẫu nhanh</strong>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {STARTER_TEMPLATES.map((tpl) => (
                 <button
-                  key={tpl.name}
+                  key={tx(tpl.nameVi, tpl.name)}
                   type="button"
                   onClick={() => {
                     setActiveReportId(null);
-                    setReportName(tpl.name);
-                    setReportDesc(tpl.description);
+                    setReportName(tx(tpl.nameVi, tpl.name));
+                    setReportDesc(tx(tpl.descriptionVi, tpl.description));
                     updateCfg((prev) => ({ ...prev, ...tpl.patch }));
                   }}
                   style={{
@@ -438,8 +450,8 @@ export function ReportsBuilderClient({
                     cursor: 'pointer',
                   }}
                 >
-                  <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#1e293b' }}>{tpl.name}</div>
-                  <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: 2 }}>{tpl.description}</div>
+                  <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#1e293b' }}>{tx(tpl.nameVi, tpl.name)}</div>
+                  <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: 2 }}>{tx(tpl.descriptionVi, tpl.description)}</div>
                 </button>
               ))}
             </div>
@@ -453,25 +465,25 @@ export function ReportsBuilderClient({
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: 10 }}>
               <input
                 type="text"
-                aria-label="Report title"
+                aria-label={tx("Tên báo cáo", "Report title")}
                 value={reportName}
                 onChange={(e) => setReportName(e.target.value)}
-                placeholder="Report name"
+                placeholder="Tên báo cáo"
                 style={{ padding: '7px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontWeight: 600, fontSize: '0.9rem' }}
               />
               <input
                 type="text"
-                aria-label="Report description"
+                aria-label={tx("Mô tả báo cáo", "Report description")}
                 value={reportDesc}
                 onChange={(e) => setReportDesc(e.target.value)}
-                placeholder="Short description (optional)"
+                placeholder={tx("Mô tả ngắn (không bắt buộc)", "Short description (optional)")}
                 style={{ padding: '7px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.84rem' }}
               />
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
               <select
-                aria-label="Report platforms"
+                aria-label={tx("Nền tảng", "Report platforms")}
                 value={cfg.platforms.length === 2 ? 'all' : cfg.platforms[0]}
                 onChange={(e) =>
                   updateCfg((p) => ({
@@ -488,12 +500,12 @@ export function ReportsBuilderClient({
               </select>
 
               <select
-                aria-label="Report account"
+                aria-label={tx("Tài khoản quảng cáo", "Report account")}
                 value={cfg.accountIds[0] ?? ''}
                 onChange={(e) => updateCfg((p) => ({ ...p, accountIds: e.target.value ? [e.target.value] : [] }))}
                 style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', maxWidth: 200 }}
               >
-                <option value="">All Accounts</option>
+                <option value="">{tx("Tất cả tài khoản", "All Accounts")}</option>
                 {accounts
                   .filter((a) => cfg.platforms.includes(a.provider))
                   .map((a) => (
@@ -504,31 +516,31 @@ export function ReportsBuilderClient({
               </select>
 
               <select
-                aria-label="Report entity level"
+                aria-label={tx("Cấp quảng cáo", "Report entity level")}
                 value={cfg.entityLevel}
                 onChange={(e) => updateCfg((p) => ({ ...p, entityLevel: e.target.value as AdsEntityLevel }))}
                 style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
               >
-                <option value="account">Level: Accounts</option>
-                <option value="campaign">Level: Campaigns</option>
-                <option value="adset">Level: Ad Sets / Groups</option>
-                <option value="ad">Level: Ads</option>
-                <option value="creative">Level: Creatives</option>
+                <option value="account">{tx("Tài khoản", "Level: Accounts")}</option>
+                <option value="campaign">{tx("Chiến dịch", "Level: Campaigns")}</option>
+                <option value="adset">{tx("Nhóm quảng cáo", "Level: Ad Sets / Groups")}</option>
+                <option value="ad">{tx("Quảng cáo", "Level: Ads")}</option>
+                <option value="creative">{tx("Nội dung quảng cáo", "Level: Creatives")}</option>
               </select>
 
               <select
-                aria-label="Report group by"
+                aria-label={tx("Phân nhóm", "Report group by")}
                 value={cfg.groupBy}
                 onChange={(e) => updateCfg((p) => ({ ...p, groupBy: e.target.value as BreakdownKey }))}
                 style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
               >
                 {BREAKDOWN_CATALOG.map((b) => (
-                  <option key={b.key} value={b.key}>Group: {b.label}</option>
+                  <option key={b.key} value={b.key}>{adsBreakdownLabel(b.key, locale)}</option>
                 ))}
               </select>
 
               <select
-                aria-label="Report date preset"
+                aria-label={tx("Khoảng ngày", "Report date preset")}
                 value={cfg.datePreset}
                 onChange={(e) => {
                   const preset = e.target.value as DatePresetKey;
@@ -542,43 +554,45 @@ export function ReportsBuilderClient({
                 style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
               >
                 {DATE_PRESETS.map((dp) => (
-                  <option key={dp.key} value={dp.key}>{dp.label}</option>
+                  <option key={dp.key} value={dp.key}>{t('date.' + dp.key, dp.label)}</option>
                 ))}
               </select>
 
-              <input
-                type="date"
-                aria-label="Report date from"
-                value={cfg.dateFrom}
-                onChange={(e) => updateCfg((p) => ({ ...p, datePreset: 'custom', dateFrom: e.target.value }))}
-                style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-              />
-              <input
-                type="date"
-                aria-label="Report date to"
-                value={cfg.dateTo}
-                onChange={(e) => updateCfg((p) => ({ ...p, datePreset: 'custom', dateTo: e.target.value }))}
-                style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-              />
+              <div className="v5-date-pair">
+                <input
+                  type="date"
+                  aria-label={tx("Từ ngày", "Report date from")}
+                  value={cfg.dateFrom}
+                  onChange={(e) => updateCfg((p) => ({ ...p, datePreset: 'custom', dateFrom: e.target.value }))}
+                  style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                />
+                <input
+                  type="date"
+                  aria-label={tx("Đến ngày", "Report date to")}
+                  value={cfg.dateTo}
+                  onChange={(e) => updateCfg((p) => ({ ...p, datePreset: 'custom', dateTo: e.target.value }))}
+                  style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                />
+              </div>
 
               <select
-                aria-label="Report comparison period"
+                aria-label={tx("Kỳ so sánh", "Report comparison period")}
                 value={cfg.compareMode}
                 onChange={(e) => updateCfg((p) => ({ ...p, compareMode: e.target.value as ComparisonMode }))}
                 style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
               >
-                <option value="none">Compare: Off</option>
-                <option value="prev_period">vs Previous period</option>
-                <option value="prev_week">vs Previous week</option>
-                <option value="prev_month">vs Previous month</option>
-                <option value="prev_year">vs Previous year</option>
+                <option value="none">{tx("Tắt so sánh", "Compare: Off")}</option>
+                <option value="prev_period">{tx("So với kỳ trước", "vs Previous period")}</option>
+                <option value="prev_week">{tx("So với tuần trước", "vs Previous week")}</option>
+                <option value="prev_month">{tx("So với tháng trước", "vs Previous month")}</option>
+                <option value="prev_year">{tx("So với năm trước", "vs Previous year")}</option>
               </select>
 
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowColumns(true)}>
-                Metrics ({cfg.columns.length})
+                {tx('Chỉ số', 'Metrics')} ({cfg.columns.length})
               </button>
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowFilters((v) => !v)}>
-                Filters ({cfg.filterConditions.length})
+                {tx('Bộ lọc', 'Filters')} ({cfg.filterConditions.length})
               </button>
             </div>
 
@@ -598,13 +612,13 @@ export function ReportsBuilderClient({
               </div>
               {cfg.viz !== 'table' && (
                 <select
-                  aria-label="Chart metric"
+                  aria-label={tx("Chỉ số biểu đồ", "Chart metric")}
                   value={cfg.chartMetric}
                   onChange={(e) => setCfg((p) => ({ ...p, chartMetric: e.target.value }))}
                   style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
                 >
                   {cfg.columns.map((c) => (
-                    <option key={c} value={c}>Metric: {METRIC_MAP[c]?.label ?? c}</option>
+                    <option key={c} value={c}>{adsMetricLabel(c, locale)}</option>
                   ))}
                 </select>
               )}
@@ -680,7 +694,7 @@ export function ReportsBuilderClient({
                         gap: 4,
                       }}
                     >
-                      <span>{cfg.groupBy === 'none' ? 'Entity' : BREAKDOWN_CATALOG.find((b) => b.key === cfg.groupBy)?.label}</span>
+                      <span>{cfg.groupBy === 'none' ? tx('Đối tượng', 'Entity') : adsBreakdownLabel(cfg.groupBy, locale)}</span>
                       {cfg.sortField === 'name' && <span aria-hidden="true">{cfg.sortDir === 'desc' ? '↓' : '↑'}</span>}
                     </button>
                   </th>
@@ -701,7 +715,7 @@ export function ReportsBuilderClient({
                           gap: 4,
                         }}
                       >
-                        <span>Platform</span>
+                        <span>{tx("Nền tảng", "Platform")}</span>
                         {cfg.sortField === 'provider' && <span aria-hidden="true">{cfg.sortDir === 'desc' ? '↓' : '↑'}</span>}
                       </button>
                     </th>
@@ -729,7 +743,7 @@ export function ReportsBuilderClient({
                           width: '100%',
                         }}
                       >
-                        <span>{METRIC_MAP[ck]?.shortLabel ?? ck}</span>
+                        <span>{adsMetricLabel(ck, locale, true)}</span>
                         {cfg.sortField === ck && <span aria-hidden="true">{cfg.sortDir === 'desc' ? '↓' : '↑'}</span>}
                       </button>
                     </th>
@@ -740,7 +754,7 @@ export function ReportsBuilderClient({
                 {rows.length === 0 ? (
                   <tr>
                     <td colSpan={cfg.columns.length + (cfg.groupBy === 'none' ? 2 : 1)} style={{ textAlign: 'center', padding: 24, color: '#64748b' }}>
-                      {loading ? 'Running report...' : 'No rows matched this report configuration.'}
+                      {loading ? tx("Đang chạy báo cáo…", "Running report...") : tx("Không có kết quả theo cấu hình báo cáo.", "No rows matched this report configuration.")}
                     </td>
                   </tr>
                 ) : (
@@ -755,7 +769,7 @@ export function ReportsBuilderClient({
                       {cfg.groupBy === 'none' && <td><PlatformBadge platform={row.provider} /></td>}
                       {cfg.columns.map((ck) => (
                         <td key={ck} className="is-num">
-                          {formatMetricValue(ck, row[ck] as number | null | undefined, row.currency || currency)}
+                          {formatMetricValue(ck, row[ck] as number | null | undefined, row.currency || currency, locale)}
                         </td>
                       ))}
                     </tr>
@@ -765,11 +779,11 @@ export function ReportsBuilderClient({
               {rows.length > 0 && (
                 <tfoot>
                   <tr>
-                    <td><strong>Total ({pagination.totalRows.toLocaleString()})</strong></td>
+                    <td><strong>{tx('Tổng', 'Total')} ({pagination.totalRows.toLocaleString(locale)})</strong></td>
                     {cfg.groupBy === 'none' && <td />}
                     {cfg.columns.map((ck) => (
                       <td key={ck} className="is-num">
-                        {formatMetricValue(ck, totals[ck] as number | null | undefined, currency)}
+                        {formatMetricValue(ck, totals[ck] as number | null | undefined, currency, locale)}
                       </td>
                     ))}
                   </tr>
@@ -780,13 +794,13 @@ export function ReportsBuilderClient({
 
           <div className="v5-pagination">
             <div>
-              Showing <strong>{startRow}–{endRow}</strong> of <strong>{pagination.totalRows.toLocaleString()}</strong> rows
+              {tx('Hiển thị', 'Showing')} <strong>{startRow}–{endRow}</strong> {tx('trên', 'of')} <strong>{pagination.totalRows.toLocaleString(locale)}</strong> {tx('hàng', 'rows')}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                Rows/page:
+                {tx('Hàng mỗi trang', 'Rows per page')}
                 <select
-                  aria-label="Report rows per page"
+                  aria-label={tx("Số hàng mỗi trang", "Report rows per page")}
                   value={pageSize}
                   onChange={(e) => {
                     setPageSize(Number(e.target.value));
@@ -805,10 +819,10 @@ export function ReportsBuilderClient({
                 disabled={pagination.page <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
-                Previous
+                {tx("Trang trước", "Previous")}
               </button>
               <span>
-                Page {pagination.page} / {pagination.totalPages}
+                {tx('Trang', 'Page')} {pagination.page} / {pagination.totalPages}
               </span>
               <button
                 type="button"
@@ -816,7 +830,7 @@ export function ReportsBuilderClient({
                 disabled={pagination.page >= pagination.totalPages}
                 onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
               >
-                Next
+                {tx("Trang sau", "Next")}
               </button>
             </div>
           </div>
@@ -830,7 +844,7 @@ export function ReportsBuilderClient({
         onChangeColumns={(nextCols) =>
           setCfg((p) => ({
             ...p,
-            columns: nextCols,
+            columns: normalizeMetricColumns(nextCols),
             chartMetric: nextCols.includes(p.chartMetric) ? p.chartMetric : (nextCols[0] ?? p.chartMetric),
           }))
         }

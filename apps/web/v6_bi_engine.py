@@ -11,6 +11,14 @@ from typing import Any
 
 from csv_import import supabase_request
 from v5_reporting import fetch_paginated, query_v5_ads
+from v6_sheets_connector import _normalize_marketer, _normalize_sale
+
+
+def _sanitize_filter_options(raw_opts: dict | None) -> dict[str, list[str]]:
+    raw_opts = raw_opts or {}
+    clean_mkts = sorted({m for x in (raw_opts.get("marketers") or []) if (m := _normalize_marketer(x))})
+    clean_sales = sorted({s for x in (raw_opts.get("sales") or []) if (s := _normalize_sale(x))})
+    return {"marketers": clean_mkts, "sales": clean_sales}
 
 LEVEL_RANK = {"L1": 1, "L2": 2, "L3": 3, "L4": 4, "L5": 5, "L6": 6, "L7": 7, "L8": 8}
 
@@ -383,6 +391,7 @@ def query_v6_overview(token: str, tenant: str, req: dict, fetcher=None) -> dict[
                     "business_roas": _safe_div(period_rev, total_spend),
                     "pl_pct": _safe_div(total_spend, period_rev if period_rev > 0 else None),
                     "arpu_paid": _safe_div(cohort_rev, float(paid_any_n) if paid_any_n else None),
+                    "reach": _to_float(ads_totals.get("reach")),
                     "impressions": _to_float(ads_totals.get("impressions")),
                     "clicks": _to_float(ads_totals.get("clicks")),
                     "platform_conversions": _to_float(ads_totals.get("conversions")),
@@ -408,7 +417,7 @@ def query_v6_overview(token: str, tenant: str, req: dict, fetcher=None) -> dict[
                     "byMarketer": sql_bi.get("byMarketer") or [],
                     "sources": sources,
                     "qualityChecks": qchecks[:15],
-                    "filterOptions": sql_bi.get("filterOptions") or {"marketers": [], "sales": []},
+                    "filterOptions": _sanitize_filter_options(sql_bi.get("filterOptions")),
                     "provisionalNotice": "Quy tắc L4/L5 (T2.1–T3), dedup C3 và phân biệt L7/L8 đang ở trạng thái tạm thời (Provisional) chờ Chủ sở hữu xác nhận.",
                 }
         except Exception:
@@ -461,6 +470,7 @@ def query_v6_overview(token: str, tenant: str, req: dict, fetcher=None) -> dict[
         c2b=c2b_total if messages else None,
         period_revenue=period_revenue,
     )
+    summary["reach"] = _to_float(ads_totals.get("reach"))
     summary["impressions"] = _to_float(ads_totals.get("impressions"))
     summary["clicks"] = _to_float(ads_totals.get("clicks"))
     summary["platform_conversions"] = _to_float(ads_totals.get("conversions"))
@@ -517,8 +527,8 @@ def query_v6_overview(token: str, tenant: str, req: dict, fetcher=None) -> dict[
         "byMarketer": by_marketer,
         "sources": ds["sources"],
         "qualityChecks": ds["quality_checks"][:15],
-        "filterOptions": {"marketers": all_marketers, "sales": all_sales},
-        "provisionalNotice": "L4/L5 test mapping (T2.1-T3), C3 ID dedup, and L8 full-payment status are marked Provisional until confirmed by Owner.",
+        "filterOptions": _sanitize_filter_options({"marketers": all_marketers, "sales": all_sales}),
+        "provisionalNotice": "Quy tắc L4/L5 (T2.1–T3), dedup C3 và phân biệt L7/L8 đang ở trạng thái tạm thời (Provisional) chờ Chủ sở hữu xác nhận.",
     }
 
 
@@ -1058,8 +1068,8 @@ def evaluate_v6_alerts_and_rules(token: str, tenant: str, req: dict, fetcher=Non
                 "id": f"nospendconv:{prov}:{eid}",
                 "category": "budget_monitoring",
                 "severity": "critical",
-                "title": f"High spend with 0 conversions: {row['name'][:60]}",
-                "summary": f"Spent {spend:,.0f} VND in {date_from}..{date_to} with 0 platform conversions and 0 mapped C3. Verify tracking before pausing.",
+                "title": f"Chi tiêu cao nhưng chưa ghi nhận chuyển đổi: {row['name'][:60]}",
+                "summary": f"Spent {spend:,.0f} VND in {date_from}..{date_to} with 0 platform conversions and 0 mapped C3. Kiểm tra mã theo dõi trước khi cân nhắc tạm dừng.",
                 "deepLink": deep,
                 "evidence": {"spend": spend, "conversions": conv, "c3": c3, "provider": prov},
             })
@@ -1089,7 +1099,7 @@ def evaluate_v6_alerts_and_rules(token: str, tenant: str, req: dict, fetcher=Non
                 "category": "revenue",
                 "severity": "opportunity",
                 "title": f"Scale Candidate (Business ROAS {b_roas:.2f}x): {row['name'][:50]}",
-                "summary": f"Strong Business ROAS on {spend:,.0f} VND spend. Verify cohort maturity before incremental budget increase.",
+                "summary": f"ROAS thực thu cao với {spend:,.0f} đ chi tiêu. Kiểm tra nhóm khách đã đủ thời gian theo dõi trước khi cân nhắc tăng ngân sách.",
                 "deepLink": deep,
                 "evidence": {"spend": spend, "business_roas": b_roas, "collected_revenue": row.get("collected_revenue")},
             })

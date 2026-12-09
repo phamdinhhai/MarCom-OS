@@ -1,5 +1,7 @@
 'use client';
 
+import { useLocale } from '@/lib/i18n/vi';
+
 import { useCallback, useState } from 'react';
 import Link from 'next/link';
 import type { V5CoverageResponse } from '@/lib/marcom-v5';
@@ -14,6 +16,7 @@ export function DataSyncClient({
   initialCoverage: V5CoverageResponse | null;
   initialConnections: StoredMcpConnectionSummary[];
 }) {
+  const { text: tx } = useLocale();
   const [coverage, setCoverage] = useState<V5CoverageResponse | null>(initialCoverage);
   const [preset, setPreset] = useState<'7d' | '30d' | '90d' | 'custom'>('30d');
   const [customFrom, setCustomFrom] = useState(() => new Date(Date.now() - 29 * 86_400_000).toISOString().slice(0, 10));
@@ -121,21 +124,21 @@ export function DataSyncClient({
         <div className="v5-toolbar-group">
           <strong style={{ fontSize: '0.8rem' }}>Cửa sổ đồng bộ / Backfill:</strong>
           <select
-            aria-label="Backfill window"
+            aria-label={tx("Khoảng ngày bổ sung", "Backfill window")}
             value={preset}
             onChange={(e) => setPreset(e.target.value as '7d' | '30d' | '90d' | 'custom')}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
             <option value="7d">7 ngày gần nhất (tăng dần)</option>
             <option value="30d">30 ngày gần nhất (tiêu chuẩn)</option>
-            <option value="90d">90 ngày gần nhất (backfill)</option>
-            <option value="custom">Tùy chọn khoảng backfill</option>
+            <option value="90d">{tx("Bổ sung 90 ngày gần nhất", "90 ngày gần nhất (backfill)")}</option>
+            <option value="custom">{tx("Chọn khoảng ngày cần bổ sung", "Tùy chọn khoảng backfill")}</option>
           </select>
           {preset === 'custom' && (
             <>
               <input
                 type="date"
-                aria-label="Backfill date from"
+                aria-label={tx("Bổ sung từ ngày", "Backfill date from")}
                 value={customFrom}
                 onChange={(e) => setCustomFrom(e.target.value)}
                 style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
@@ -143,7 +146,7 @@ export function DataSyncClient({
               <span>→</span>
               <input
                 type="date"
-                aria-label="Backfill date to"
+                aria-label={tx("Bổ sung đến ngày", "Backfill date to")}
                 value={customTo}
                 onChange={(e) => setCustomTo(e.target.value)}
                 style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
@@ -176,10 +179,10 @@ export function DataSyncClient({
               onChange={(e) => void updateSchedule(Number(e.target.value))}
               style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem', background: '#fff' }}
             >
-              <option value={15}>Every 15 min</option>
-              <option value={60}>Every 60 min</option>
-              <option value={360}>Every 6 hours</option>
-              <option value={0}>Manual only</option>
+              <option value={15}>{tx("Mỗi 15 phút", "Every 15 min")}</option>
+              <option value={60}>{tx("Mỗi giờ", "Every 60 min")}</option>
+              <option value={360}>{tx("Mỗi 6 giờ", "Every 6 hours")}</option>
+              <option value={0}>{tx("Chỉ đồng bộ thủ công", "Manual only")}</option>
             </select>
           </label>
         </div>
@@ -229,28 +232,28 @@ export function DataSyncClient({
 
       {/* Per-Account Coverage Table */}
       <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
-        <h2 style={{ margin: '0 0 10px', fontSize: '1rem' }}>Account Coverage Matrix ({accounts.length})</h2>
+        <h2 style={{ margin: '0 0 10px', fontSize: '1rem' }}>{tx('Độ phủ dữ liệu theo tài khoản', 'Account coverage')} ({accounts.length})</h2>
         <div className="v5-table-wrap">
           <table className="v5-table">
             <thead>
               <tr>
-                <th>Account</th>
-                <th>Platform</th>
-                <th>Status</th>
-                <th>Currency / TZ</th>
-                <th className="is-num">Campaigns</th>
-                <th className="is-num">Ad Sets</th>
-                <th className="is-num">Ads</th>
-                <th className="is-num">Daily Rows</th>
-                <th>Date Range</th>
-                <th className="is-num">Action</th>
+                <th>{tx("Tài khoản", "Account")}</th>
+                <th>{tx("Nền tảng", "Platform")}</th>
+                <th>{tx("Trạng thái", "Status")}</th>
+                <th>{tx("Tiền tệ / Múi giờ", "Currency / TZ")}</th>
+                <th className="is-num">{tx("Chiến dịch", "Campaigns")}</th>
+                <th className="is-num">{tx("Nhóm quảng cáo", "Ad Sets")}</th>
+                <th className="is-num">{tx("Quảng cáo", "Ads")}</th>
+                <th className="is-num">{tx("Dòng dữ liệu ngày", "Daily Rows")}</th>
+                <th>{tx("Khoảng ngày", "Date Range")}</th>
+                <th className="is-num">{tx("Thao tác", "Action")}</th>
               </tr>
             </thead>
             <tbody>
               {accounts.length === 0 ? (
                 <tr>
                   <td colSpan={10} style={{ textAlign: 'center', padding: 24, color: '#64748b' }}>
-                    No accounts synced to V5 tables yet. Click &ldquo;Sync All Platforms&rdquo; above.
+                    {tx('Chưa có tài khoản được đồng bộ. Chọn Đồng bộ tất cả nền tảng để bắt đầu.', 'No synced accounts yet. Select Sync All Platforms to begin.')}
                   </td>
                 </tr>
               ) : (
@@ -292,24 +295,24 @@ export function DataSyncClient({
 
       {/* PostgreSQL Sync Ledger */}
       <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
-        <h2 style={{ margin: '0 0 10px', fontSize: '1rem' }}>PostgreSQL Sync Ledger (Recent Jobs)</h2>
+        <h2 style={{ margin: '0 0 10px', fontSize: '1rem' }}>{tx("Lịch sử đồng bộ gần đây", "PostgreSQL Sync Ledger (Recent Jobs)")}</h2>
         <div className="v5-table-wrap" style={{ maxHeight: 340 }}>
           <table className="v5-table">
             <thead>
               <tr>
-                <th>Time (UTC)</th>
-                <th>Platform</th>
-                <th>Resource</th>
-                <th>Window</th>
-                <th>Status</th>
-                <th>Details</th>
+                <th>{tx("Thời gian (UTC)", "Time (UTC)")}</th>
+                <th>{tx("Nền tảng", "Platform")}</th>
+                <th>{tx("Loại dữ liệu", "Resource")}</th>
+                <th>{tx("Khoảng ngày", "Window")}</th>
+                <th>{tx("Trạng thái", "Status")}</th>
+                <th>{tx("Chi tiết", "Details")}</th>
               </tr>
             </thead>
             <tbody>
               {ledger.length === 0 ? (
                 <tr>
                   <td colSpan={6} style={{ textAlign: 'center', padding: 20, color: '#64748b' }}>
-                    No sync ledger entries yet.
+                    {tx("Chưa có lần đồng bộ nào.", "No sync ledger entries yet.")}
                   </td>
                 </tr>
               ) : (

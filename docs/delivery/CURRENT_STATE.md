@@ -1,5 +1,32 @@
 # Current state — handoff snapshot
 
+## 2026-12-09 V8.0 Production Data Integrity & Product Experience (`MARCOM V8` · Real-Data-Only · Live Google Sheets `SERIAL_NUMBER` · Owner-Controlled AI Hub · Vietnamese UX)
+
+- **Authoritative ADR:** [ADR-0014](../adr/0014-v8-production-real-data-and-owner-ai-hub.md) — `V8-01..V8-06` PASS, `V8-07` `REVIEW` (awaiting formal Owner UAT sign-off).
+- **Production Real-Data-Only & Backup (`V8-01`):**
+  - Created recoverable `pg_dump` backup (`79.47 MB`) prior to cleanup; removed `1` V6.1 test rule, `4` test recommendations, `2` test actions and revoked `8` legacy seeded fixture `platform_connections` while preserving 100% of live Meta/TikTok facts and real EDURA records intact.
+- **Live Google Sheets `SERIAL_NUMBER` Sync, Master Dictionaries & Exact Reconciliation (`V8-02`, `V8-03`):**
+  - Switched `apps/adport/apps/cloud/lib/cloud/google-sheets-vault.ts` to `dateTimeRenderOption=SERIAL_NUMBER`, eliminating `MM/DD`↔`DD/MM` inversion, duplicate payment keys, and future payment dates, and restoring live `C2B` (`2,592` buckets / `8,673` messages).
+  - Updated `apps/web/v6_sheets_connector.py` & `v6_bi_engine.py` with canonical Sale (`36` clean labels) and Marketer (`13` clean labels) dictionaries rejecting 9-digit VLOOKUP customer IDs, `Total` summary rows, and channel/noise tokens (`mess`, `sale`, `x`). Verified exact live reconciliation: `xuandt` Kaiwa `10` txns = `56,705,500 VND` (`0 VND` variance), `JLPT` `22` txns = `107,777,210 VND` (`0 VND` variance), `future_pay = 0`.
+  - Added partial prior-period comparison guard (`v5_reporting.py`: hides misleading `%` deltas when `priorDays < 50%`), unexecuted-action guard in `v7_workspace_engine.py` (never computes D1/D3/D7 on `blocked_read_only` actions), and `C1 (Reach)` (`reach` / `reach_daily_sum`) across Overview KPI strip, Ads Explorer, presets, and exports per [ADR-0013](../adr/0013-reach-daily-sum.md).
+- **Owner-Controlled Multi-Provider AI Hub & Consolidated Vietnamese UX (`V8-04`, `V8-05`, `V8-06`):**
+  - Built `apps/adport/apps/cloud/lib/cloud/ai-provider-hub.ts` (AES-256-GCM vault `.marcom-vault/ai-providers.enc.json`, `openai`, `anthropic`, `gemini`, `openrouter`, `openai_compatible`, SSRF URL validation, zero auto-activated env keys, real 3-step `Auth + Completion + Tool Calling` verification, per-task routing, optional explicit fallback) + rebuilt `/dashboard/marcom/settings`.
+  - Consolidated 8-item Vietnamese navigation (`Dữ liệu & Kết nối`), replaced `ForkLab Owner` with `Chủ sở hữu nội bộ`, added safe `<MarkdownView />` renderer, compacted Overview & BI filters (`Bộ lọc nâng cao` popover + Active Filter Chips), and upgraded Split/Expanded `MarCom Copilot` (`global-copilot.tsx`) with truthful `not_configured` / `provider_error` reporting.
+- **Verification Summary (`V8-07`):**
+  - Python `pytest` (`test_v5_reporting.py`, `test_v6_business_intelligence.py`): **13/13 PASS**; `tsc --noEmit`: **0 errors**; Cloud Vitest (`6` files): **27/27 PASS**; `next build`: **clean**; live runtime (`http://localhost:3110` + `http://127.0.0.1:4173/healthz`) + `verify_v80_uat.py` Playwright Chromium Desktop & Tablet E2E: **0 console errors, 0 page errors, 0 HTTP 5xx**, screenshots visually inspected in `docs/evidence/V8-001/v8-01..07-*.png`.
+
+## 2026-12-09 · MARCOM-UX-UAT-02 · REVIEW
+
+- Chi tiêu, C1 (Reach) và C2 (Click) là cột cố định của bảng hiệu suất. Đã bổ sung C1 vào KPI, bảo toàn qua preset và Copilot, Việt hóa các nhãn chính và đưa bộ ba lên trước các cột tùy chọn.
+- Build `EJwyme-0WNtszgQ3-2k3W` đã chạy tại 3110/4173. Chromium fixture desktop/tablet, Python 13/13 và Vitest 19/19 đạt. Browser UAT có đăng nhập vẫn mở. [Bằng chứng kiểm thử](../evidence/MARCOM-UX-UAT-02.md)
+
+## 2026-12-09 · MARCOM-UX-UAT-01
+
+- Rebuild cục bộ đã nạp bản Reach và Trung tâm tối ưu. Build `N7DxLTsgWzKMwAYtIRpQ9` từ `npm.cmd run cloud:build` thành công (63/63 bước sinh trang). Portal và Data Engine đã khởi động lại trên 3110/4173. `/login`, `/healthz` và 12/12 tệp JS/CSS trả 200. Các trang bảo vệ trả 307 khi chưa đăng nhập. Python 13/13 và Vitest 12/12. Cùng volume `marcom-engine-pgdata`, 5.117 dòng Ads live, 38.322 contacts và 13.046 payments trước và sau. Không có migration chờ áp dụng. Browser UAT vẫn ở REVIEW.
+
+- Reach cộng theo ngày đã dùng chung cho các bảng hiệu suất, preset và xuất báo cáo. Trung tâm tối ưu mở đúng chiến dịch và không điền sẵn mức đổi ngân sách.
+- Tiếng Việt, preview media, đối soát Hook %, bố cục responsive và luồng Trung tâm tối ưu còn ở REVIEW. PostgreSQL và kiểm thử cục bộ đã được đối chiếu. Browser UAT cho bản sửa đang chờ phiên đăng nhập hợp lệ. [Bằng chứng kiểm tra](../evidence/MARCOM-UX-UAT-01.md)
+
 ## 2026-12-09 V7.0 AI-Native Marketing Workspace (`MARCOM AI WORKSPACE V7` · Vietnamese-First · Embedded Copilot · Sub-Second SQL Perf)
 
 - **Authoritative ADR & Scope Freeze:**

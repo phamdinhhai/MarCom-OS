@@ -5,8 +5,9 @@ import Link from 'next/link';
 import { formatMetricValue } from '@/lib/cloud/ads-metric-catalog';
 import { PlatformBadge, StatusBadge } from '@/components/v5/ads-ui-primitives';
 import { AskAiButton } from '@/components/v7/global-copilot';
+import { MarkdownView } from '@/components/v7/markdown-view';
 import { useGlobalAnalysis } from '@/lib/cloud/analysis-context';
-import { formatViVnd } from '@/lib/i18n/vi';
+import { formatViNumber, formatViVnd, useLocale } from '@/lib/i18n/vi';
 
 type OptTab = 'queue' | 'rules' | 'budget' | 'actions' | 'kpi';
 
@@ -47,7 +48,9 @@ export function OptimizationClient({
   initialTo: string;
 }) {
   const { updateState } = useGlobalAnalysis();
+  const { text: tx } = useLocale();
   const [tab, setTab] = useState<OptTab>('queue');
+  const [queueFilter, setQueueFilter] = useState<string>('all');
   const [data, setData] = useState<Record<string, unknown> | null>(initialData);
   const [diagnosis, setDiagnosis] = useState<Record<string, unknown> | null>(null);
   const [briefing, setBriefing] = useState<Record<string, unknown> | null>(null);
@@ -76,7 +79,7 @@ export function OptimizationClient({
   const [actLevel, setActLevel] = useState<'campaign' | 'adset' | 'ad'>('campaign');
   const [actEntityId, setActEntityId] = useState('');
   const [actType, setActType] = useState<'pause' | 'resume' | 'adjust_budget'>('pause');
-  const [actBudgetDelta, setActBudgetDelta] = useState<number>(15);
+  const [actBudgetDelta, setActBudgetDelta] = useState<number | null>(null);
   const [actPreviewRes, setActPreviewRes] = useState<Record<string, unknown> | null>(null);
   const [actionEvals, setActionEvals] = useState<Array<Record<string, unknown>>>([]);
 
@@ -327,6 +330,10 @@ export function OptimizationClient({
       setError('Vui lòng nhập Entity ID (Campaign / Ad Set / Ad) để xem trước.');
       return;
     }
+    if (actType === 'adjust_budget' && (!actBudgetDelta || Math.abs(actBudgetDelta) > 20)) {
+      setError('Nhập mức điều chỉnh ngân sách từ −20% đến +20%, khác 0%.');
+      return;
+    }
     setBusy(ownerConfirmed ? 'act_confirm' : 'act_preview');
     setError(null);
     setNotice(null);
@@ -464,14 +471,17 @@ export function OptimizationClient({
         </div>
       </div>
 
-      {/* Unified V7 Optimization Workflow Strip */}
-      <div className="v7-workflow-strip" aria-label="Quy trình tối ưu 8 bước">
-        {WORKFLOW_STEPS.map((st, idx) => (
-          <span key={st} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <span className="v7-workflow-step">{st}</span>
-            {idx < WORKFLOW_STEPS.length - 1 && <span aria-hidden="true">→</span>}
-          </span>
-        ))}
+      {/* Multi-Dimensional Readiness Strip (separate independent states — never one misleading green badge) */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: '0.76rem' }}>
+        <span style={{ padding: '4px 10px', borderRadius: 999, background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', fontWeight: 600 }}>
+          Ads &amp; Sheets: Dữ liệu thật
+        </span>
+        <span style={{ padding: '4px 10px', borderRadius: 999, background: (dataReadiness?.contactMappingRate ?? 0) >= 0.4 ? '#ecfdf5' : '#fffbeb', color: (dataReadiness?.contactMappingRate ?? 0) >= 0.4 ? '#047857' : '#b45309', border: `1px solid ${(dataReadiness?.contactMappingRate ?? 0) >= 0.4 ? '#a7f3d0' : '#fde68a'}`, fontWeight: 600 }}>
+          Attribution C3: {((dataReadiness?.contactMappingRate ?? 0) * 100).toFixed(1)}%
+        </span>
+        <span style={{ padding: '4px 10px', borderRadius: 999, background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', fontWeight: 600 }}>
+          Ghi nền tảng Ads: Chỉ đọc (Chờ cấp quyền)
+        </span>
       </div>
 
       {/* Tabs */}
@@ -526,9 +536,12 @@ export function OptimizationClient({
               </div>
             </div>
             {briefing ? (
-              <pre style={{ margin: 0, padding: 12, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: '0.82rem', lineHeight: 1.55 }}>
-                {String(briefing.summary_md ?? '')}
-              </pre>
+              <div style={{ padding: 12, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: '0.72rem', color: '#64748b', marginBottom: 6 }}>
+                  Chế độ tổng hợp: <strong>Tất định (Không dùng LLM)</strong> · Cập nhật theo dữ liệu thực
+                </div>
+                <MarkdownView content={String(briefing.summary_md ?? '')} compact />
+              </div>
             ) : (
               <div style={{ fontSize: '0.8rem', color: '#64748b' }}>
                 Chưa có bản tin hôm nay. Bấm &ldquo;Tạo bản tin ngay&rdquo; để tổng hợp nhanh các thay đổi quan trọng và đề xuất ưu tiên.
@@ -541,85 +554,124 @@ export function OptimizationClient({
             )}
           </section>
 
-          {/* Multi-Layer Prioritized Decision Queue */}
+          {/* Multi-Layer Actionable Decision Queue */}
           <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <div>
-                <h2 style={{ margin: 0, fontSize: '1rem' }}>Hàng đợi quyết định đa lớp ({decisionQueue.length})</h2>
-                <p style={{ margin: '2px 0 0', fontSize: '0.76rem', color: '#64748b' }}>
-                  Tách biệt rõ tín hiệu hiệu suất và độ tin cậy dữ liệu · Nhóm trùng lặp theo đối tượng và vấn đề.
-                </p>
+              <h2 style={{ margin: 0, fontSize: '1rem' }}>Hàng đợi quyết định đa lớp ({decisionQueue.length})</h2>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {([
+                  ['all', 'Tất cả'],
+                  ['potential_waste', 'Lãng phí tiềm năng'],
+                  ['high_performing', 'Ứng viên nhân rộng'],
+                  ['contact_quality', 'Chất lượng Contact'],
+                  ['creative_fatigue', 'Vấn đề Creative'],
+                  ['conversion_deterioration', 'Suy giảm chuyển đổi'],
+                ] as const).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`btn btn-sm ${queueFilter === k ? 'btn-primary' : 'btn-ghost'}`}
+                    onClick={() => setQueueFilter(k)}
+                  >
+                    {lbl}
+                  </button>
+                ))}
               </div>
             </div>
-            {decisionQueue.length === 0 ? (
+            {decisionQueue.filter((it) => queueFilter === 'all' || String(it.queueType ?? '') === queueFilter).length === 0 ? (
               <div style={{ padding: 20, textAlign: 'center', color: '#64748b', fontSize: '0.84rem' }}>
-                Không phát hiện điểm bất thường ưu tiên trong khoảng thời gian đã chọn.
+                Không có mục quyết định nào trong nhóm đã chọn.
               </div>
             ) : (
-              decisionQueue.slice(0, 15).map((item) => {
-                const metrics = (item.observedMetrics as Record<string, number | null>) ?? {};
-                const ent = ((item.affectedEntities as Array<{ entityId?: string; name?: string }>) ?? [])[0];
-                return (
-                  <div
-                    key={String(item.dedupKey)}
-                    style={{
-                      padding: 12,
-                      borderRadius: 8,
-                      border: `1px solid ${item.severity === 'critical' ? '#fca5a5' : item.severity === 'opportunity' ? '#86efac' : '#e2e8f0'}`,
-                      background: '#fcfcfd',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 6,
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <PlatformBadge platform={String(item.platform ?? '')} />
-                        <StatusBadge status={item.severity === 'critical' ? 'ERROR' : item.severity === 'opportunity' ? 'ACTIVE' : 'PAUSED'} />
-                        <strong style={{ fontSize: '0.88rem' }}>{String(item.title)}</strong>
+              decisionQueue
+                .filter((it) => queueFilter === 'all' || String(it.queueType ?? '') === queueFilter)
+                .slice(0, 15)
+                .map((item) => {
+                  const metrics = (item.observedMetrics as Record<string, number | null>) ?? {};
+                  const ent = ((item.affectedEntities as Array<{ entityId?: string; name?: string }>) ?? [])[0];
+                  return (
+                    <div
+                      key={String(item.dedupKey)}
+                      style={{
+                        padding: 12,
+                        borderRadius: 8,
+                        border: `1px solid ${item.severity === 'critical' ? '#fca5a5' : item.severity === 'opportunity' ? '#86efac' : '#e2e8f0'}`,
+                        background: '#fcfcfd',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <PlatformBadge platform={String(item.platform ?? '')} />
+                          <strong style={{ fontSize: '0.88rem' }}>{String(item.title)}</strong>
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <AskAiButton
+                            size="xs"
+                            label="Hỏi Copilot"
+                            prompt={`Phân tích chi tiết và đề xuất hành động cho chiến dịch "${ent?.name ?? ''}" (ID: ${ent?.entityId ?? ''}, nền tảng ${String(item.platform ?? '')}): ${String(item.title)}.`}
+                          />
+                          {ent?.entityId && (item.proposedActionType === 'pause' || item.proposedActionType === 'adjust_budget') && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              onClick={() => {
+                                setActProvider(item.platform === 'meta' ? 'meta' : 'tiktok');
+                                setActLevel('campaign');
+                                setActEntityId(ent.entityId ?? '');
+                                setActType(item.proposedActionType === 'adjust_budget' ? 'adjust_budget' : 'pause');
+                                setActBudgetDelta(null);
+                                setActPreviewRes(null);
+                                setTab('actions');
+                              }}
+                            >
+                              Xem trước hành động
+                            </button>
+                          )}
+                          {typeof item.deepLink === 'string' && ent?.entityId && (
+                            <Link
+                              href={item.deepLink}
+                              className="btn btn-sm btn-ghost"
+                              onClick={() => {
+                                const period = item.analysisPeriod as { from?: string; to?: string } | undefined;
+                                updateState({
+                                  platforms: [item.platform === 'meta' ? 'meta' : 'tiktok'],
+                                  entityLevel: 'campaign',
+                                  ...(period?.from && period.to ? { dateRange: { from: period.from, to: period.to } } : {}),
+                                });
+                              }}
+                            >
+                              Mở chiến dịch →
+                            </Link>
+                          )}
+                        </div>
                       </div>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        <AskAiButton
-                          size="xs"
-                          label="Phân tích sâu"
-                          prompt={`Giải thích chi tiết và đề xuất hành động cho chiến dịch "${ent?.name ?? ''}" (ID: ${ent?.entityId ?? ''}, nền tảng ${String(item.platform ?? '')}): ${String(item.title)}.`}
-                        />
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost"
-                          onClick={() => {
-                            setActProvider(item.platform === 'meta' ? 'meta' : 'tiktok');
-                            setActLevel('campaign');
-                            setActEntityId(String(ent?.entityId ?? ''));
-                            setActType(item.proposedActionType === 'adjust_budget' ? 'adjust_budget' : 'pause');
-                            setTab('actions');
-                          }}
-                        >
-                          Xem trước hành động
-                        </button>
-                        {typeof item.deepLink === 'string' && (
-                          <Link href={item.deepLink} className="btn btn-sm btn-ghost">Mở Quảng cáo →</Link>
-                        )}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: '0.76rem', color: '#334155' }}>
+                        <span>Chi tiêu <strong>{formatViVnd(metrics.spend)}</strong></span>
+                        <span>C1 (Reach) <strong>{formatViNumber(metrics.reach)}</strong></span>
+                        <span>C2 (Click) <strong>{formatViNumber(metrics.clicks)}</strong></span>
+                        <span>C3: <strong>{metrics.c3 ?? 0}</strong></span>
+                        <span>Giá C3: <strong>{formatViVnd(metrics.cost_per_c3)}</strong></span>
+                        <span>Thực thu: <strong>{formatViVnd(metrics.collected_revenue)}</strong></span>
+                        <span>{tx('ROAS thực thu', 'Business ROAS')} <strong>{metrics.business_roas != null ? `${metrics.business_roas.toFixed(2)}x` : '—'}</strong></span>
+                        <span style={{ color: '#92400e' }}>Độ tin cậy: <strong>{String(item.dataConfidence ?? '')}</strong></span>
                       </div>
+                      <div style={{ fontSize: '0.78rem', color: '#0f172a' }}>
+                        <strong>Bước tiếp theo:</strong> {String(item.recommendedAction ?? '')}
+                      </div>
+                      <details style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                        <summary style={{ cursor: 'pointer', fontWeight: 600, color: '#475569' }}>Xem phân tích &amp; rủi ro</summary>
+                        <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <div><strong>Tín hiệu:</strong> {String(item.performanceSignal ?? '')}</div>
+                          <div><strong>Giả thuyết lợi ích:</strong> {String(item.expectedBenefitHypothesis ?? '')}</div>
+                          <div><strong>Rủi ro:</strong> {((item.risks as string[]) ?? []).join(' ')}</div>
+                        </div>
+                      </details>
                     </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: '0.76rem', color: '#334155' }}>
-                      <span>Chi tiêu: <strong>{formatViVnd(metrics.spend)}</strong></span>
-                      <span>C3: <strong>{metrics.c3 ?? 0}</strong></span>
-                      <span>Giá C3: <strong>{formatViVnd(metrics.cost_per_c3)}</strong></span>
-                      <span>Thực thu: <strong>{formatViVnd(metrics.collected_revenue)}</strong></span>
-                      <span>Business ROAS: <strong>{metrics.business_roas != null ? `${metrics.business_roas.toFixed(2)}x` : '—'}</strong></span>
-                      <span style={{ color: '#0369a1' }}>Tín hiệu: <strong>{String(item.performanceSignal ?? '')}</strong></span>
-                      <span style={{ color: '#92400e' }}>Độ tin cậy: <strong>{String(item.dataConfidence ?? '')}</strong></span>
-                    </div>
-                    <div style={{ fontSize: '0.78rem', color: '#0f172a' }}>
-                      <strong>Khuyến nghị:</strong> {String(item.recommendedAction ?? '')}
-                    </div>
-                    <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
-                      <strong>Giả thuyết lợi ích:</strong> {String(item.expectedBenefitHypothesis ?? '')} · <strong>Rủi ro:</strong> {((item.risks as string[]) ?? []).join(' ')}
-                    </div>
-                  </div>
-                );
-              })
+                  );
+                })
             )}
           </section>
 
@@ -669,7 +721,7 @@ export function OptimizationClient({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <h2 style={{ margin: 0, fontSize: '1rem' }}>Thiết lập Quy tắc tự động (AND/OR · Ngưỡng KPI) &amp; Backtest lịch sử</h2>
+              <h2 style={{ margin: 0, fontSize: '1rem' }}>Quy tắc tự động và kiểm thử trên dữ liệu lịch sử</h2>
               <AskAiButton
                 label="Soạn quy tắc bằng Tiếng Việt qua Copilot"
                 prompt="Hãy giúp tôi soạn 1 quy tắc tự động bằng tiếng Việt: cảnh báo và đề xuất tạm dừng chiến dịch khi Giá C3 vượt 1.3 lần KPI và chi tiêu tối thiểu 500.000 VND trong 7 ngày."
@@ -693,7 +745,7 @@ export function OptimizationClient({
                   <option value="cost_per_c3">Giá C3 (VND · Kinh doanh)</option>
                   <option value="l2_per_c3">Tỷ lệ L2/C3 (Kinh doanh)</option>
                   <option value="pl_pct">PL % (Chi phí / Thực thu)</option>
-                  <option value="business_roas">Business ROAS (x)</option>
+                  <option value="business_roas">{tx("ROAS thực thu (lần)", "Business ROAS (x)")}</option>
                   <option value="cpa">CPA nền tảng (VND)</option>
                   <option value="cpc">CPC (VND)</option>
                   <option value="ctr">CTR (tỷ lệ)</option>
@@ -809,12 +861,14 @@ export function OptimizationClient({
               </div>
             )}
             <table className="v5-table">
-              <thead><tr><th>Nền tảng</th><th className="is-num">Chi tiêu thực tế</th><th className="is-num">Tỷ trọng</th><th className="is-num">Ngân sách gợi ý</th><th className="is-num">C3</th><th className="is-num">Thực thu</th><th className="is-num">ROAS quan sát</th></tr></thead>
+              <thead><tr><th>Nền tảng</th><th className="is-num">Chi tiêu thực tế</th><th className="is-num">C1 (Reach)</th><th className="is-num">C2 (Click)</th><th className="is-num">Tỷ trọng</th><th className="is-num">Ngân sách gợi ý</th><th className="is-num">C3</th><th className="is-num">Thực thu</th><th className="is-num">ROAS quan sát</th></tr></thead>
               <tbody>
                 {((budgetData?.platformAllocations as Array<Record<string, unknown>>) ?? []).map((p) => (
                   <tr key={String(p.platform)}>
                     <td><PlatformBadge platform={String(p.platform)} /></td>
                     <td className="is-num">{formatViVnd(p.actualSpend as number)}</td>
+                    <td className="is-num">{formatViNumber(p.reach as number | null)}</td>
+                    <td className="is-num">{formatViNumber(p.clicks as number | null)}</td>
                     <td className="is-num">{p.actualShare != null ? `${(Number(p.actualShare) * 100).toFixed(1)}%` : '—'}</td>
                     <td className="is-num"><strong>{formatViVnd(p.suggestedBudget as number)}</strong></td>
                     <td className="is-num">{Number(p.c3 ?? 0).toLocaleString('vi-VN')}</td>
@@ -828,15 +882,18 @@ export function OptimizationClient({
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 14 }}>
             <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 14 }}>
-              <h3 style={{ margin: '0 0 8px', fontSize: '0.94rem', color: '#047857' }}>Ứng viên tăng ngân sách (Scaling)</h3>
+              <h3 style={{ margin: '0 0 8px', fontSize: '0.94rem', color: '#047857' }}>{tx("Ứng viên tăng ngân sách", "Ứng viên tăng ngân sách (Scaling)")}</h3>
               <table className="v5-table">
-                <thead><tr><th>Chiến dịch</th><th className="is-num">C3</th><th className="is-num">ROAS</th><th className="is-num">Gợi ý</th></tr></thead>
+                <thead><tr><th>Chiến dịch</th><th className="is-num">Chi tiêu</th><th className="is-num">C1 (Reach)</th><th className="is-num">C2 (Click)</th><th className="is-num">C3</th><th className="is-num">ROAS</th><th className="is-num">Gợi ý</th></tr></thead>
                 <tbody>
                   {((budgetData?.scalingCandidates as Array<Record<string, unknown>>) ?? []).length === 0 ? (
-                    <tr><td colSpan={4} style={{ textAlign: 'center', color: '#64748b', padding: 14 }}>Chưa đủ dữ liệu ROAS thực tế đạt ngưỡng scaling.</td></tr>
+                    <tr><td colSpan={7} style={{ textAlign: 'center', color: '#64748b', padding: 14 }}>Chưa có chiến dịch đủ điều kiện tăng ngân sách.</td></tr>
                   ) : ((budgetData?.scalingCandidates as Array<Record<string, unknown>>) ?? []).map((c) => (
                     <tr key={String(c.entityId)}>
                       <td style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis' }}><strong>{String(c.name)}</strong></td>
+                      <td className="is-num">{formatViVnd(c.currentWindowSpend as number)}</td>
+                      <td className="is-num">{formatViNumber(c.reach as number | null)}</td>
+                      <td className="is-num">{formatViNumber(c.clicks as number | null)}</td>
                       <td className="is-num">{Number(c.c3 ?? 0)}</td>
                       <td className="is-num">{c.business_roas != null ? `${Number(c.business_roas).toFixed(2)}x` : '—'}</td>
                       <td className="is-num" style={{ color: '#047857', fontWeight: 700 }}>+{String(c.suggestedDeltaPct)}%</td>
@@ -846,16 +903,18 @@ export function OptimizationClient({
               </table>
             </section>
             <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 14 }}>
-              <h3 style={{ margin: '0 0 8px', fontSize: '0.94rem', color: '#b91c1c' }}>Ứng viên cắt giảm / kiểm tra (Reduction)</h3>
+              <h3 style={{ margin: '0 0 8px', fontSize: '0.94rem', color: '#b91c1c' }}>{tx("Ứng viên cắt giảm hoặc rà soát", "Ứng viên cắt giảm / kiểm tra (Reduction)")}</h3>
               <table className="v5-table">
-                <thead><tr><th>Chiến dịch</th><th className="is-num">Chi tiêu</th><th className="is-num">C3</th><th className="is-num">Gợi ý</th></tr></thead>
+                <thead><tr><th>Chiến dịch</th><th className="is-num">Chi tiêu</th><th className="is-num">C1 (Reach)</th><th className="is-num">C2 (Click)</th><th className="is-num">C3</th><th className="is-num">Gợi ý</th></tr></thead>
                 <tbody>
                   {((budgetData?.reductionCandidates as Array<Record<string, unknown>>) ?? []).length === 0 ? (
-                    <tr><td colSpan={4} style={{ textAlign: 'center', color: '#64748b', padding: 14 }}>Không có ứng viên cắt giảm nổi bật.</td></tr>
+                    <tr><td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: 14 }}>Không có ứng viên cắt giảm nổi bật.</td></tr>
                   ) : ((budgetData?.reductionCandidates as Array<Record<string, unknown>>) ?? []).map((c) => (
                     <tr key={String(c.entityId)}>
                       <td style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis' }}><strong>{String(c.name)}</strong></td>
                       <td className="is-num">{formatViVnd(c.currentWindowSpend as number)}</td>
+                      <td className="is-num">{formatViNumber(c.reach as number | null)}</td>
+                      <td className="is-num">{formatViNumber(c.clicks as number | null)}</td>
                       <td className="is-num">{Number(c.c3 ?? 0)}</td>
                       <td className="is-num" style={{ color: '#b91c1c', fontWeight: 700 }}>{String(c.suggestedDeltaPct)}%</td>
                     </tr>
@@ -873,7 +932,7 @@ export function OptimizationClient({
           <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <h2 style={{ margin: 0, fontSize: '1rem' }}>Xem trước hành động bán tự động &amp; Rào chắn an toàn</h2>
             <p style={{ margin: 0, fontSize: '0.78rem', color: '#64748b' }}>
-              Kiểm soát nghiêm cấp thực thể (chỉ chỉnh ngân sách ở cấp Campaign/Ad Set, tối đa ±20%) và giữ ranh giới Read-Only cho đến khi Chủ sở hữu cấp quyền write chính thức.
+              Mức điều chỉnh ngân sách tối đa là ±20% ở cấp chiến dịch hoặc nhóm quảng cáo. Hệ thống hiện ở chế độ chỉ đọc.
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
               <select value={actProvider} onChange={(e) => setActProvider(e.target.value as 'meta' | 'tiktok')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
@@ -881,21 +940,21 @@ export function OptimizationClient({
                 <option value="tiktok">TikTok Ads</option>
               </select>
               <select value={actLevel} onChange={(e) => setActLevel(e.target.value as 'campaign' | 'adset' | 'ad')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
-                <option value="campaign">Chiến dịch (Campaign)</option>
-                <option value="adset">Nhóm QC (Ad Set / Ad Group)</option>
-                <option value="ad">Quảng cáo (Ad · Không chỉnh ngân sách)</option>
+                <option value="campaign">{tx("Chiến dịch", "Chiến dịch (Campaign)")}</option>
+                <option value="adset">{tx("Nhóm quảng cáo", "Nhóm QC (Ad Set / Ad Group)")}</option>
+                <option value="ad">{tx("Quảng cáo (không chỉnh ngân sách)", "Quảng cáo (Ad · Không chỉnh ngân sách)")}</option>
               </select>
               <input value={actEntityId} onChange={(e) => setActEntityId(e.target.value)} placeholder="Nhập Entity ID (VD: 1879733006743697)" style={{ minWidth: 230, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
               <select value={actType} onChange={(e) => setActType(e.target.value as 'pause' | 'resume' | 'adjust_budget')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
-                <option value="pause">Tạm dừng (Pause)</option>
-                <option value="resume">Bật lại (Resume)</option>
+                <option value="pause">{tx("Tạm dừng", "Tạm dừng (Pause)")}</option>
+                <option value="resume">{tx("Bật lại", "Bật lại (Resume)")}</option>
                 <option value="adjust_budget">Điều chỉnh ngân sách (±20%)</option>
               </select>
               {actType === 'adjust_budget' && (
-                <input type="number" value={actBudgetDelta} onChange={(e) => setActBudgetDelta(Number(e.target.value))} style={{ width: 90, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
+                <input type="number" aria-label="Mức điều chỉnh ngân sách (%)" min={-20} max={20} placeholder="± %" value={actBudgetDelta ?? ''} onChange={(e) => setActBudgetDelta(e.target.value === '' ? null : e.target.valueAsNumber)} style={{ width: 90, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
               )}
               <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null} onClick={() => void runActionPreview(false)}>Xem trước</button>
-              <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void runActionPreview(true)}>Xác nhận (Cổng Read-Only)</button>
+              <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void runActionPreview(true)}>{tx("Xác nhận xem trước", "Xác nhận (Cổng Read-Only)")}</button>
             </div>
             {actPreviewRes && (
               <div style={{ padding: 10, background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: '0.78rem' }}>
@@ -958,7 +1017,7 @@ export function OptimizationClient({
               <option value="l2_per_c3">Tỷ lệ L2/C3 (%)</option>
               <option value="l4_per_c3">Tỷ lệ L4/C3 (%)</option>
               <option value="l8_per_c3">Tỷ lệ L8/C3 (%)</option>
-              <option value="business_roas">Business ROAS (x)</option>
+              <option value="business_roas">{tx("ROAS thực thu (lần)", "Business ROAS (x)")}</option>
               <option value="pl_pct">PL % (Chi phí / Thực thu)</option>
             </select>
             <input value={kpiLabel} onChange={(e) => setKpiLabel(e.target.value)} placeholder="Tên mục tiêu KPI" style={{ minWidth: 220, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />

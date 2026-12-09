@@ -4,17 +4,20 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   DATE_PRESETS,
   METRIC_MAP,
+  REQUIRED_ADS_METRICS,
   formatMetricValue,
   resolveDatePreset,
   type AdsPlatform,
   type DatePresetKey,
 } from '@/lib/cloud/ads-metric-catalog';
+import { useLocale } from '@/lib/i18n/vi';
+import { adsMetricLabel } from '@/lib/i18n/ads';
 import type { V5AdsRow, V5QueryResponse } from '@/lib/marcom-v5';
 import { PlatformBadge, StatusBadge } from '@/components/v5/ads-ui-primitives';
 import { AskAiButton } from '@/components/v7/global-copilot';
 
 const COMPARE_METRICS = [
-  'spend', 'impressions', 'clicks', 'ctr', 'cpc', 'cpm',
+  ...REQUIRED_ADS_METRICS, 'impressions', 'ctr', 'cpc', 'cpm',
   'conversions', 'cpa', 'roas', 'video_views', 'thruplay',
   'hook_rate', 'hold_rate', 'likes', 'comments', 'shares',
 ] as const;
@@ -29,6 +32,7 @@ export function CreativesClient({
   initialTo: string;
 }) {
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
+  const { locale, t, text: tx } = useLocale();
   const [platform, setPlatform] = useState<'all' | AdsPlatform>('all');
   const [accountId, setAccountId] = useState('');
   const [formatFilter, setFormatFilter] = useState('');
@@ -69,7 +73,7 @@ export function CreativesClient({
       if (!res.ok) throw new Error(body.error ?? `Failed to load creatives (${res.status})`);
       setData(body);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load creatives.');
+      setError(err instanceof Error ? err.message : tx("Không tải được mẫu quảng cáo.", "Failed to load creatives."));
     } finally {
       setLoading(false);
     }
@@ -98,15 +102,15 @@ export function CreativesClient({
     <div className="v5-page">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Phân tích Nội dung Quảng cáo (Creative Analytics)</h1>
+          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>{t('nav.creatives')}</h1>
           <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
-            Đánh giá hiệu quả mẫu quảng cáo trên Meta &amp; TikTok, tỷ lệ giữ chân video Hook/Hold và so sánh song song tối đa 4 Creative
+            {tx("So sánh hiệu quả của tối đa 4 mẫu quảng cáo trên Meta và TikTok.", "Compare up to 4 Meta and TikTok creatives.")}
           </p>
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           <AskAiButton
-            label="Hỏi AI về Creative"
-            prompt={`Phân tích hiệu quả các mẫu nội dung (Creative) hàng đầu và nhận diện dấu hiệu mệt mỏi creative (CTR/Hook giảm) trong khoảng ${dateFrom} đến ${dateTo}.`}
+            label={tx('Hỏi AI về mẫu quảng cáo', 'Ask AI about creatives')}
+            prompt={`Phân tích hiệu quả của các mẫu quảng cáo hàng đầu và nhận diện dấu hiệu giảm CTR hoặc tỷ lệ xem đoạn mở đầu trong khoảng ${dateFrom} đến ${dateTo}.`}
           />
           <button type="button" className={`btn btn-sm ${viewMode === 'grid' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setViewMode('grid')}>
             Dạng lưới
@@ -121,7 +125,7 @@ export function CreativesClient({
       <div className="v5-toolbar">
         <div className="v5-toolbar-group">
           <select
-            aria-label="Creative platform"
+            aria-label={tx("Nền tảng của mẫu quảng cáo", "Creative platform")}
             value={platform}
             onChange={(e) => {
               setPlatform(e.target.value as 'all' | AdsPlatform);
@@ -129,18 +133,18 @@ export function CreativesClient({
             }}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
-            <option value="all">All Platforms</option>
+            <option value="all">{tx("Tất cả nền tảng", "All Platforms")}</option>
             <option value="meta">Meta Ads</option>
             <option value="tiktok">TikTok Ads</option>
           </select>
 
           <select
-            aria-label="Creative account"
+            aria-label={tx("Tài khoản của mẫu quảng cáo", "Creative account")}
             value={accountId}
             onChange={(e) => setAccountId(e.target.value)}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff', maxWidth: 210 }}
           >
-            <option value="">All Accounts</option>
+            <option value="">{tx("Tất cả tài khoản", "All Accounts")}</option>
             {accounts
               .filter((a) => platform === 'all' || a.provider === platform)
               .map((a) => (
@@ -151,19 +155,19 @@ export function CreativesClient({
           </select>
 
           <select
-            aria-label="Creative format"
+            aria-label={tx("Định dạng mẫu quảng cáo", "Creative format")}
             value={formatFilter}
             onChange={(e) => setFormatFilter(e.target.value)}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
-            <option value="">All Formats</option>
+            <option value="">{tx("Tất cả định dạng", "All Formats")}</option>
             <option value="VIDEO">Video</option>
-            <option value="IMAGE">Image</option>
-            <option value="CAROUSEL">Carousel</option>
+            <option value="IMAGE">{tx("Hình ảnh", "Image")}</option>
+            <option value="CAROUSEL">{tx("Ảnh xoay vòng", "Carousel")}</option>
           </select>
 
           <select
-            aria-label="Creative date preset"
+            aria-label={tx("Khoảng ngày của mẫu quảng cáo", "Creative date preset")}
             value={datePreset}
             onChange={(e) => {
               const p = e.target.value as DatePresetKey;
@@ -177,7 +181,7 @@ export function CreativesClient({
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
             {DATE_PRESETS.map((dp) => (
-              <option key={dp.key} value={dp.key}>{dp.label}</option>
+              <option key={dp.key} value={dp.key}>{t('date.' + dp.key, dp.label)}</option>
             ))}
           </select>
 
@@ -185,7 +189,7 @@ export function CreativesClient({
             <>
               <input
                 type="date"
-                aria-label="Creative date from"
+                aria-label={tx("Ngày bắt đầu", "Creative date from")}
                 value={dateFrom}
                 onChange={(e) => {
                   setDatePreset('custom');
@@ -196,7 +200,7 @@ export function CreativesClient({
               <span style={{ fontSize: '0.78rem', color: '#64748b' }}>→</span>
               <input
                 type="date"
-                aria-label="Creative date to"
+                aria-label={tx("Ngày kết thúc", "Creative date to")}
                 value={dateTo}
                 onChange={(e) => {
                   setDatePreset('custom');
@@ -208,23 +212,23 @@ export function CreativesClient({
           )}
 
           <select
-            aria-label="Sort creatives"
+            aria-label={tx("Sắp xếp mẫu quảng cáo", "Sort creatives")}
             value={sortField}
             onChange={(e) => setSortField(e.target.value)}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
-            <option value="spend">Sort: Highest Spend</option>
-            <option value="impressions">Sort: Impressions</option>
-            <option value="ctr">Sort: Highest CTR</option>
-            <option value="conversions">Sort: Conversions</option>
-            <option value="roas">Sort: Platform ROAS</option>
-            <option value="hook_rate">Sort: Hook Rate</option>
+            <option value="spend">{tx("Chi tiêu cao nhất", "Sort: Highest Spend")}</option>
+            <option value="impressions">{tx("Lượt hiển thị cao nhất", "Sort: Impressions")}</option>
+            <option value="ctr">{tx("CTR cao nhất", "Sort: Highest CTR")}</option>
+            <option value="conversions">{tx("Chuyển đổi cao nhất", "Sort: Conversions")}</option>
+            <option value="roas">{tx("ROAS nền tảng cao nhất", "Sort: Platform ROAS")}</option>
+            <option value="hook_rate">{tx("Tỷ lệ xem mở đầu cao nhất", "Sort: Hook Rate")}</option>
           </select>
         </div>
 
         <input
           type="search"
-          placeholder="Search creative title, copy, ID..."
+          placeholder={tx("Tìm tên, nội dung hoặc mã mẫu quảng cáo…", "Search creative title, copy, ID...")}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           style={{ marginLeft: 'auto', minWidth: 210, padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
@@ -241,16 +245,16 @@ export function CreativesClient({
       {comparedRows.length >= 2 && (
         <section style={{ background: '#fff', border: '1px solid #93c5fd', borderRadius: 10, padding: 14 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <strong style={{ fontSize: '0.92rem' }}>Side-by-Side Creative Comparison ({comparedRows.length} selected)</strong>
+            <strong style={{ fontSize: '0.92rem' }}>{tx('So sánh mẫu quảng cáo', 'Creative comparison')} ({comparedRows.length}/4)</strong>
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => setCompareIds([])}>
-              Clear comparison
+              {tx("Bỏ chọn tất cả", "Clear comparison")}
             </button>
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table className="v5-table" style={{ fontSize: '0.8rem' }}>
               <thead>
                 <tr>
-                  <th>Metric</th>
+                  <th>{tx("Chỉ số", "Metric")}</th>
                   {comparedRows.map((r) => (
                     <th key={`${r.provider}:${r.entity_id}`} className="is-num">
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
@@ -264,10 +268,10 @@ export function CreativesClient({
               <tbody>
                 {COMPARE_METRICS.map((mk) => (
                   <tr key={mk}>
-                    <td><strong>{METRIC_MAP[mk]?.label ?? mk}</strong></td>
+                    <td><strong>{adsMetricLabel(mk, locale)}</strong></td>
                     {comparedRows.map((r) => (
                       <td key={`${r.provider}:${r.entity_id}:${mk}`} className="is-num">
-                        {formatMetricValue(mk, r[mk] as number | null | undefined, r.currency)}
+                        {formatMetricValue(mk, r[mk] as number | null | undefined, r.currency, locale)}
                       </td>
                     ))}
                   </tr>
@@ -282,8 +286,8 @@ export function CreativesClient({
       {rows.length === 0 ? (
         <div style={{ padding: 36, textAlign: 'center', background: '#fff', border: '1px dashed #cbd5e1', borderRadius: 10, color: '#64748b' }}>
           {loading
-            ? 'Loading creatives from PostgreSQL...'
-            : 'No creative rows persisted yet for this date range. Open Data Sync and run a sync to populate ad & creative performance.'}
+            ? tx("Đang tải mẫu quảng cáo…", "Loading creatives from PostgreSQL...")
+            : tx("Chưa có mẫu quảng cáo trong khoảng ngày đã chọn.", "No creative rows persisted yet for this date range. Open Data Sync and run a sync to populate ad & creative performance.")}
         </div>
       ) : viewMode === 'grid' ? (
         <div className="v5-creative-grid">
@@ -297,8 +301,8 @@ export function CreativesClient({
                     <img src={cr.thumbnail_url} alt={cr.name} />
                   ) : (
                     <div style={{ padding: 14, textAlign: 'center', fontSize: '0.78rem', color: '#94a3b8' }}>
-                      <div style={{ fontWeight: 700, color: '#e2e8f0', marginBottom: 4 }}>{cr.ad_format ?? 'AD CREATIVE'}</div>
-                      Preview media not returned by provider API
+                      <div style={{ fontWeight: 700, color: '#e2e8f0', marginBottom: 4 }}>{cr.ad_format ?? tx('Mẫu quảng cáo', 'Ad creative')}</div>
+                      {tx("Chưa có ảnh xem trước từ nền tảng", "Preview media not returned by provider API")}
                     </div>
                   )}
                 </div>
@@ -316,43 +320,45 @@ export function CreativesClient({
                     </p>
                   )}
                   <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                    {cr.account_name} · {cr.associated_ads_count ?? 1} ad(s)
+                    {cr.account_name} · {cr.associated_ads_count ?? 1} {tx('quảng cáo', 'ads')}
                     {cr.creative_cta ? ` · CTA: ${cr.creative_cta}` : ''}
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginTop: 4, paddingTop: 8, borderTop: '1px solid #f1f5f9', fontSize: '0.76rem' }}>
-                    <div>
-                      <div style={{ color: '#64748b', fontSize: '0.68rem' }}>Spend</div>
-                      <strong>{formatMetricValue('spend', cr.spend as number | null, cr.currency)}</strong>
-                    </div>
+                    {REQUIRED_ADS_METRICS.map((key) => (
+                      <div key={key} title={METRIC_MAP[key]?.description}>
+                        <div style={{ color: '#64748b', fontSize: '0.68rem' }}>{adsMetricLabel(key, locale)}</div>
+                        <strong>{formatMetricValue(key, cr[key] as number | null, cr.currency, locale)}</strong>
+                      </div>
+                    ))}
                     <div>
                       <div style={{ color: '#64748b', fontSize: '0.68rem' }}>CTR</div>
-                      <strong>{formatMetricValue('ctr', cr.ctr as number | null, cr.currency)}</strong>
+                      <strong>{formatMetricValue('ctr', cr.ctr as number | null, cr.currency, locale)}</strong>
                     </div>
                     <div>
-                      <div style={{ color: '#64748b', fontSize: '0.68rem' }}>Conv.</div>
-                      <strong>{formatMetricValue('conversions', cr.conversions as number | null, cr.currency)}</strong>
+                      <div style={{ color: '#64748b', fontSize: '0.68rem' }}>{tx("Chuyển đổi", "Conv.")}</div>
+                      <strong>{formatMetricValue('conversions', cr.conversions as number | null, cr.currency, locale)}</strong>
                     </div>
                     <div>
                       <div style={{ color: '#64748b', fontSize: '0.68rem' }}>CPA</div>
-                      <strong>{formatMetricValue('cpa', cr.cpa as number | null, cr.currency)}</strong>
+                      <strong>{formatMetricValue('cpa', cr.cpa as number | null, cr.currency, locale)}</strong>
                     </div>
                     <div>
                       <div style={{ color: '#64748b', fontSize: '0.68rem' }}>Hook %</div>
-                      <strong>{formatMetricValue('hook_rate', cr.hook_rate as number | null, cr.currency)}</strong>
+                      <strong>{formatMetricValue('hook_rate', cr.hook_rate as number | null, cr.currency, locale)}</strong>
                     </div>
                     <div>
                       <div style={{ color: '#64748b', fontSize: '0.68rem' }}>ROAS</div>
-                      <strong>{formatMetricValue('roas', cr.roas as number | null, cr.currency)}</strong>
+                      <strong>{formatMetricValue('roas', cr.roas as number | null, cr.currency, locale)}</strong>
                     </div>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.76rem', cursor: 'pointer', color: isCompared ? '#1d4ed8' : '#475569', fontWeight: isCompared ? 600 : 400 }}>
                       <input type="checkbox" checked={isCompared} onChange={() => toggleCompare(key)} />
-                      Compare ({compareIds.length}/4)
+                      {tx('So sánh', 'Compare')} ({compareIds.length}/4)
                     </label>
                     {cr.landing_page_url && (
                       <a href={cr.landing_page_url} target="_blank" rel="noreferrer" style={{ fontSize: '0.75rem', color: '#2563eb' }}>
-                        Destination ↗
+                        {tx("Trang đích ↗", "Destination ↗")}
                       </a>
                     )}
                   </div>
@@ -366,15 +372,17 @@ export function CreativesClient({
           <table className="v5-table">
             <thead>
               <tr>
-                <th>Compare</th>
-                <th>Creative</th>
-                <th>Platform</th>
-                <th>Format</th>
-                <th className="is-num">Ads</th>
-                <th className="is-num">Spend</th>
-                <th className="is-num">Impr.</th>
+                <th>{tx("So sánh", "Compare")}</th>
+                <th>{tx("Mẫu quảng cáo", "Creative")}</th>
+                <th>{tx("Nền tảng", "Platform")}</th>
+                <th>{tx("Định dạng", "Format")}</th>
+                <th className="is-num">{tx("Quảng cáo", "Ads")}</th>
+                {REQUIRED_ADS_METRICS.map((key) => (
+                  <th key={key} className="is-num" title={METRIC_MAP[key]?.description}>{adsMetricLabel(key, locale)}</th>
+                ))}
+                <th className="is-num">Hiển thị</th>
                 <th className="is-num">CTR</th>
-                <th className="is-num">Conv.</th>
+                <th className="is-num">{tx("Chuyển đổi", "Conv.")}</th>
                 <th className="is-num">CPA</th>
                 <th className="is-num">Hook %</th>
                 <th className="is-num">ROAS</th>
@@ -388,7 +396,7 @@ export function CreativesClient({
                     <td>
                       <input
                         type="checkbox"
-                        aria-label={`Compare ${cr.name}`}
+                        aria-label={tx('So sánh', 'Compare') + ' ' + cr.name}
                         checked={compareIds.includes(key)}
                         onChange={() => toggleCompare(key)}
                       />
@@ -400,13 +408,15 @@ export function CreativesClient({
                     <td><PlatformBadge platform={cr.provider} /></td>
                     <td>{cr.ad_format ?? '—'}</td>
                     <td className="is-num">{cr.associated_ads_count ?? 1}</td>
-                    <td className="is-num">{formatMetricValue('spend', cr.spend as number | null, cr.currency)}</td>
-                    <td className="is-num">{formatMetricValue('impressions', cr.impressions as number | null, cr.currency)}</td>
-                    <td className="is-num">{formatMetricValue('ctr', cr.ctr as number | null, cr.currency)}</td>
-                    <td className="is-num">{formatMetricValue('conversions', cr.conversions as number | null, cr.currency)}</td>
-                    <td className="is-num">{formatMetricValue('cpa', cr.cpa as number | null, cr.currency)}</td>
-                    <td className="is-num">{formatMetricValue('hook_rate', cr.hook_rate as number | null, cr.currency)}</td>
-                    <td className="is-num">{formatMetricValue('roas', cr.roas as number | null, cr.currency)}</td>
+                    {REQUIRED_ADS_METRICS.map((key) => (
+                      <td key={key} className="is-num">{formatMetricValue(key, cr[key] as number | null, cr.currency, locale)}</td>
+                    ))}
+                    <td className="is-num">{formatMetricValue('impressions', cr.impressions as number | null, cr.currency, locale)}</td>
+                    <td className="is-num">{formatMetricValue('ctr', cr.ctr as number | null, cr.currency, locale)}</td>
+                    <td className="is-num">{formatMetricValue('conversions', cr.conversions as number | null, cr.currency, locale)}</td>
+                    <td className="is-num">{formatMetricValue('cpa', cr.cpa as number | null, cr.currency, locale)}</td>
+                    <td className="is-num">{formatMetricValue('hook_rate', cr.hook_rate as number | null, cr.currency, locale)}</td>
+                    <td className="is-num">{formatMetricValue('roas', cr.roas as number | null, cr.currency, locale)}</td>
                   </tr>
                 );
               })}

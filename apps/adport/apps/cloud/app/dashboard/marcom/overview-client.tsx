@@ -12,6 +12,8 @@ import {
   type ComparisonMode,
   type DatePresetKey,
 } from '@/lib/cloud/ads-metric-catalog';
+import { useLocale } from '@/lib/i18n/vi';
+import { adsMetricLabel } from '@/lib/i18n/ads';
 import type { V5QueryResponse } from '@/lib/marcom-v5';
 import {
   ComparisonBarChart,
@@ -23,7 +25,7 @@ import {
 import { AskAiButton } from '@/components/v7/global-copilot';
 import { useGlobalAnalysis } from '@/lib/cloud/analysis-context';
 
-const TREND_METRICS = ['spend', 'impressions', 'clicks', 'ctr', 'cpc', 'cpm', 'conversions', 'cpa', 'roas'] as const;
+const TREND_METRICS = ['spend', 'reach', 'clicks', 'impressions', 'ctr', 'cpc', 'cpm', 'conversions', 'cpa', 'roas'] as const;
 
 export function OverviewClient({
   initialAccountData,
@@ -48,6 +50,7 @@ export function OverviewClient({
   const [dateTo, setDateTo] = useState(initialTo);
   const [compareMode, setCompareMode] = useState<ComparisonMode>('prev_period');
   const [trendMetric, setTrendMetric] = useState<string>('spend');
+  const { locale, t, text: tx } = useLocale();
 
   // Sync reversible Copilot UI filter updates live onto Overview
   useEffect(() => {
@@ -64,8 +67,30 @@ export function OverviewClient({
   const [campaignData, setCampaignData] = useState<V5QueryResponse | null>(initialCampaignData);
   const [adData, setAdData] = useState<V5QueryResponse | null>(initialAdData);
   const [platformData, setPlatformData] = useState<V5QueryResponse | null>(initialPlatformData);
+  const [biSummary, setBiSummary] = useState<Record<string, number | null> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/marcom/v6/bi', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'overview',
+        dateRange: { from: dateFrom, to: dateTo },
+        platform,
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { summary?: Record<string, number | null> } | null) => {
+        if (alive && d?.summary) setBiSummary(d.summary);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [dateFrom, dateTo, platform]);
 
   const compareRange = useMemo(
     () => resolveComparisonRange(dateFrom, dateTo, compareMode),
@@ -221,38 +246,40 @@ export function OverviewClient({
           </select>
 
           <select
-            aria-label="Overview date preset"
+            aria-label={tx("Khoảng ngày", "Overview date preset")}
             value={datePreset}
             onChange={(e) => handlePreset(e.target.value as DatePresetKey)}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
             {DATE_PRESETS.map((p) => (
-              <option key={p.key} value={p.key}>{p.label}</option>
+              <option key={p.key} value={p.key}>{t('date.' + p.key, p.label)}</option>
             ))}
           </select>
 
-          <input
-            type="date"
-            value={dateFrom}
-            onChange={(e) => {
-              setDatePreset('custom');
-              setDateFrom(e.target.value);
-            }}
-            style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-          />
-          <span style={{ fontSize: '0.78rem', color: '#64748b' }}>→</span>
-          <input
-            type="date"
-            value={dateTo}
-            onChange={(e) => {
-              setDatePreset('custom');
-              setDateTo(e.target.value);
-            }}
-            style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-          />
+          <div className="v5-date-pair">
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(e) => {
+                setDatePreset('custom');
+                setDateFrom(e.target.value);
+              }}
+              style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+            />
+            <span style={{ fontSize: '0.78rem', color: '#64748b' }}>→</span>
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => {
+                setDatePreset('custom');
+                setDateTo(e.target.value);
+              }}
+              style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+            />
+          </div>
 
           <select
-            aria-label="Overview comparison mode"
+            aria-label={tx("Kỳ so sánh", "Overview comparison mode")}
             value={compareMode}
             onChange={(e) => setCompareMode(e.target.value as ComparisonMode)}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
@@ -271,26 +298,63 @@ export function OverviewClient({
         </div>
       )}
 
-      {/* KPI Strip */}
+      {/* KPI Strip — Compact Ads + Real EDURA Business Outcomes (no duplicate AI button clutter) */}
+      {accountData?.comparisonCoverage && !accountData.comparisonCoverage.complete && (
+        <div style={{ fontSize: '0.76rem', color: '#64748b', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '6px 10px' }}>
+          {accountData.comparisonCoverage.note}
+        </div>
+      )}
       <div className="v5-kpi-strip">
-        {(['spend', 'impressions', 'clicks', 'ctr', 'conversions', 'cpa', 'roas'] as const).map((mk) => {
+        {([
+          ['spend', 'Chi tiêu'],
+          ['reach', 'C1 (Reach)'],
+          ['clicks', 'C2 (Click)'],
+          ['impressions', 'Hiển thị'],
+          ['ctr', 'CTR'],
+          ['conversions', 'Chuyển đổi nền tảng'],
+          ['cpa', 'CPA nền tảng'],
+        ] as const).map(([mk, viLabel]) => {
           const def = METRIC_MAP[mk];
+          const showDelta = compareRange && accountData?.comparisonCoverage?.complete !== false;
           return (
             <div key={mk} className="v5-kpi">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
-                <div className="v5-kpi-label">{def?.label ?? mk}</div>
-                <AskAiButton
-                  size="xs"
-                  label="AI"
-                  prompt={`Giải thích biến động chỉ số ${def?.label ?? mk} trong khoảng ${dateFrom} đến ${dateTo} và chỉ ra các chiến dịch tác động chính.`}
-                />
-              </div>
-              <div className="v5-kpi-value">{formatMetricValue(mk, totals[mk] as number | null | undefined, currency)}</div>
-              {compareRange && <DeltaBadge deltaPct={deltas[mk]?.deltaPct} higherIsBetter={def?.higherIsBetter ?? true} />}
+              <div className="v5-kpi-label">{viLabel}</div>
+              <div className="v5-kpi-value">{formatMetricValue(mk, totals[mk] as number | null | undefined, currency, locale)}</div>
+              {mk === 'reach' && <div style={{ fontSize: '0.68rem', color: '#64748b' }}>Chưa loại trùng người xem</div>}
+              {showDelta && <DeltaBadge deltaPct={deltas[mk]?.deltaPct} higherIsBetter={def?.higherIsBetter ?? true} />}
             </div>
           );
         })}
       </div>
+
+      {biSummary && (
+        <section style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '10px 14px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155' }}>
+              Kết quả kinh doanh thực tế EDURA (Google Sheets MKT &amp; Sale)
+            </span>
+            <Link href="/dashboard/marcom/bi" style={{ fontSize: '0.76rem', color: '#2563eb', fontWeight: 600 }}>
+              Xem chi tiết phễu &amp; doanh thu →
+            </Link>
+          </div>
+          <div className="v5-kpi-strip">
+            {([
+              ['c3', 'C3 (Contact MKT)', biSummary.c3],
+              ['cost_per_c3', 'Giá C3', biSummary.cost_per_c3],
+              ['l4', 'L4 (Lên lịch test)', biSummary.l4],
+              ['l8', 'L8 (Đóng đủ HP)', biSummary.l8],
+              ['collected_revenue', 'Học phí thực thu', biSummary.collected_revenue],
+              ['pl_pct', 'Tỷ lệ PL', biSummary.pl_pct],
+              ['business_roas', 'Business ROAS', biSummary.business_roas],
+            ] as const).map(([mk, lbl, val]) => (
+              <div key={mk} className="v5-kpi" style={{ background: '#fff' }}>
+                <div className="v5-kpi-label">{lbl}</div>
+                <div className="v5-kpi-value">{formatMetricValue(mk, val, 'VND', locale)}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Main Trend Chart */}
       <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
@@ -310,7 +374,7 @@ export function OverviewClient({
                 className={`btn btn-sm ${trendMetric === mk ? 'btn-primary' : 'btn-ghost'}`}
                 onClick={() => setTrendMetric(mk)}
               >
-                {METRIC_MAP[mk]?.shortLabel ?? mk}
+                {adsMetricLabel(mk, locale, true)}
               </button>
             ))}
           </div>
@@ -351,11 +415,12 @@ export function OverviewClient({
               <table className="v5-table" style={{ fontSize: '0.78rem' }}>
                 <thead>
                   <tr>
-                    <th>Platform</th>
-                    <th className="is-num">Spend</th>
-                    <th className="is-num">Clicks</th>
+                    <th>Nền tảng</th>
+                    <th className="is-num">Chi tiêu</th>
+                    <th className="is-num" title="Tổng Reach từng ngày, chưa loại trùng người xem">C1 (Reach)</th>
+                    <th className="is-num">C2 (Click)</th>
                     <th className="is-num">CTR</th>
-                    <th className="is-num">Conv.</th>
+                    <th className="is-num">Chuyển đổi</th>
                     <th className="is-num">CPA</th>
                   </tr>
                 </thead>
@@ -367,11 +432,12 @@ export function OverviewClient({
                           <PlatformBadge platform={r.provider} />
                         </Link>
                       </td>
-                      <td className="is-num">{formatMetricValue('spend', r.spend as number | null, r.currency)}</td>
-                      <td className="is-num">{formatMetricValue('clicks', r.clicks as number | null, r.currency)}</td>
-                      <td className="is-num">{formatMetricValue('ctr', r.ctr as number | null, r.currency)}</td>
-                      <td className="is-num">{formatMetricValue('conversions', r.conversions as number | null, r.currency)}</td>
-                      <td className="is-num">{formatMetricValue('cpa', r.cpa as number | null, r.currency)}</td>
+                      <td className="is-num">{formatMetricValue('spend', r.spend as number | null, r.currency, locale)}</td>
+                      <td className="is-num">{formatMetricValue('reach', r.reach as number | null, r.currency, locale)}</td>
+                      <td className="is-num">{formatMetricValue('clicks', r.clicks as number | null, r.currency, locale)}</td>
+                      <td className="is-num">{formatMetricValue('ctr', r.ctr as number | null, r.currency, locale)}</td>
+                      <td className="is-num">{formatMetricValue('conversions', r.conversions as number | null, r.currency, locale)}</td>
+                      <td className="is-num">{formatMetricValue('cpa', r.cpa as number | null, r.currency, locale)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -382,9 +448,9 @@ export function OverviewClient({
 
         <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <h2 style={{ margin: 0, fontSize: '1rem' }}>Account Performance</h2>
+            <h2 style={{ margin: 0, fontSize: '1rem' }}>Hiệu quả theo tài khoản</h2>
             <Link href={explorerLink({ level: 'account' })} style={{ fontSize: '0.78rem', color: '#2563eb' }}>
-              Explore accounts →
+              Xem tất cả tài khoản →
             </Link>
           </div>
           <ComparisonBarChart
@@ -406,28 +472,30 @@ export function OverviewClient({
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 16 }}>
         <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <h2 style={{ margin: 0, fontSize: '1rem' }}>Top Campaigns by Spend</h2>
+            <h2 style={{ margin: 0, fontSize: '1rem' }}>Chiến dịch chi tiêu cao nhất</h2>
             <Link href={explorerLink({ level: 'campaign' })} style={{ fontSize: '0.78rem', color: '#2563eb' }}>
-              All campaigns →
+              Tất cả chiến dịch →
             </Link>
           </div>
           <div className="v5-table-wrap" style={{ maxHeight: 360 }}>
             <table className="v5-table">
               <thead>
                 <tr>
-                  <th>Campaign</th>
-                  <th>Platform</th>
-                  <th className="is-num">Spend</th>
+                  <th>Chiến dịch</th>
+                  <th>Nền tảng</th>
+                  <th className="is-num">Chi tiêu</th>
+                    <th className="is-num" title="Tổng Reach từng ngày, chưa loại trùng người xem">C1 (Reach)</th>
+                  <th className="is-num">C2 (Click)</th>
                   <th className="is-num">CTR</th>
-                  <th className="is-num">Conv.</th>
+                  <th className="is-num">Chuyển đổi</th>
                   <th className="is-num">CPA</th>
                 </tr>
               </thead>
               <tbody>
                 {topCampaigns.length === 0 ? (
                   <tr>
-                    <td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: 20 }}>
-                      No campaign rows in this range.
+                    <td colSpan={8} style={{ textAlign: 'center', color: '#64748b', padding: 20 }}>
+                      Không có dữ liệu chiến dịch trong khoảng thời gian này.
                     </td>
                   </tr>
                 ) : (
@@ -448,10 +516,12 @@ export function OverviewClient({
                         <div style={{ fontSize: '0.7rem', color: '#64748b' }}>{c.account_name}</div>
                       </td>
                       <td><PlatformBadge platform={c.provider} /></td>
-                      <td className="is-num">{formatMetricValue('spend', c.spend as number | null, c.currency)}</td>
-                      <td className="is-num">{formatMetricValue('ctr', c.ctr as number | null, c.currency)}</td>
-                      <td className="is-num">{formatMetricValue('conversions', c.conversions as number | null, c.currency)}</td>
-                      <td className="is-num">{formatMetricValue('cpa', c.cpa as number | null, c.currency)}</td>
+                      <td className="is-num">{formatMetricValue('spend', c.spend as number | null, c.currency, locale)}</td>
+                      <td className="is-num">{formatMetricValue('reach', c.reach as number | null, c.currency, locale)}</td>
+                      <td className="is-num">{formatMetricValue('clicks', c.clicks as number | null, c.currency, locale)}</td>
+                      <td className="is-num">{formatMetricValue('ctr', c.ctr as number | null, c.currency, locale)}</td>
+                      <td className="is-num">{formatMetricValue('conversions', c.conversions as number | null, c.currency, locale)}</td>
+                      <td className="is-num">{formatMetricValue('cpa', c.cpa as number | null, c.currency, locale)}</td>
                     </tr>
                   ))
                 )}
@@ -462,27 +532,28 @@ export function OverviewClient({
 
         <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <h2 style={{ margin: 0, fontSize: '1rem' }}>Top Ads &amp; Creatives</h2>
+            <h2 style={{ margin: 0, fontSize: '1rem' }}>Quảng cáo nổi bật</h2>
             <Link href="/dashboard/marcom/creatives" style={{ fontSize: '0.78rem', color: '#2563eb' }}>
-              Creative Analytics →
+              Nội dung quảng cáo →
             </Link>
           </div>
           <div className="v5-table-wrap" style={{ maxHeight: 360 }}>
             <table className="v5-table">
               <thead>
                 <tr>
-                  <th>Ad</th>
-                  <th>Status</th>
-                  <th className="is-num">Spend</th>
-                  <th className="is-num">Clicks</th>
-                  <th className="is-num">Conv.</th>
+                  <th>Quảng cáo</th>
+                  <th>Trạng thái</th>
+                  <th className="is-num">Chi tiêu</th>
+                    <th className="is-num" title="Tổng Reach từng ngày, chưa loại trùng người xem">C1 (Reach)</th>
+                  <th className="is-num">C2 (Click)</th>
+                  <th className="is-num">Chuyển đổi</th>
                 </tr>
               </thead>
               <tbody>
                 {topAds.length === 0 ? (
                   <tr>
-                    <td colSpan={5} style={{ textAlign: 'center', color: '#64748b', padding: 20 }}>
-                      Run Data Sync to populate ad-level daily facts.
+                    <td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: 20 }}>
+                      Chưa có dữ liệu cấp quảng cáo trong khoảng ngày này.
                     </td>
                   </tr>
                 ) : (
@@ -504,9 +575,10 @@ export function OverviewClient({
                         </div>
                       </td>
                       <td><StatusBadge status={ad.effective_status ?? ad.status} /></td>
-                      <td className="is-num">{formatMetricValue('spend', ad.spend as number | null, ad.currency)}</td>
-                      <td className="is-num">{formatMetricValue('clicks', ad.clicks as number | null, ad.currency)}</td>
-                      <td className="is-num">{formatMetricValue('conversions', ad.conversions as number | null, ad.currency)}</td>
+                      <td className="is-num">{formatMetricValue('spend', ad.spend as number | null, ad.currency, locale)}</td>
+                      <td className="is-num">{formatMetricValue('reach', ad.reach as number | null, ad.currency, locale)}</td>
+                      <td className="is-num">{formatMetricValue('clicks', ad.clicks as number | null, ad.currency, locale)}</td>
+                      <td className="is-num">{formatMetricValue('conversions', ad.conversions as number | null, ad.currency, locale)}</td>
                     </tr>
                   ))
                 )}

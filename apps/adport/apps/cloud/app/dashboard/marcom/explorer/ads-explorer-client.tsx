@@ -5,6 +5,8 @@ import {
   BREAKDOWN_CATALOG,
   DATE_PRESETS,
   DEFAULT_COLUMN_PRESETS,
+  normalizeMetricColumns,
+  REQUIRED_ADS_METRICS,
   METRIC_MAP,
   formatDeltaPercent,
   formatMetricValue,
@@ -17,6 +19,8 @@ import {
   type DatePresetKey,
   type FilterCondition,
 } from '@/lib/cloud/ads-metric-catalog';
+import { useLocale } from '@/lib/i18n/vi';
+import { adsMetricLabel, adsBreakdownLabel } from '@/lib/i18n/ads';
 import type { V5AdsRow, V5QueryResponse, V5SavedReport } from '@/lib/marcom-v5';
 import {
   ColumnSelectorModal,
@@ -29,13 +33,7 @@ import {
 import { AskAiButton } from '@/components/v7/global-copilot';
 import { useGlobalAnalysis } from '@/lib/cloud/analysis-context';
 
-const ENTITY_TABS: Array<{ key: AdsEntityLevel; label: string }> = [
-  { key: 'account', label: 'Tài khoản' },
-  { key: 'campaign', label: 'Chiến dịch (Campaign)' },
-  { key: 'adset', label: 'Nhóm QC (Ad Set / Ad Group)' },
-  { key: 'ad', label: 'Quảng cáo (Ad)' },
-  { key: 'creative', label: 'Nội dung (Creative)' },
-];
+const ENTITY_TABS = ['account', 'campaign', 'adset', 'ad', 'creative'] as const;
 
 interface BreadcrumbState {
   accountId?: string;
@@ -67,6 +65,7 @@ export function AdsExplorerClient({
   initialTo: string;
 }) {
   const { state: globalState, updateState: updateGlobalState } = useGlobalAnalysis();
+  const { locale, t, text: tx } = useLocale();
   const [entityLevel, setEntityLevel] = useState<AdsEntityLevel>(initialLevel);
   const [platform, setPlatform] = useState<'all' | AdsPlatform>(initialPlatform);
   const [accountId, setAccountId] = useState<string>(initialAccountId);
@@ -91,9 +90,8 @@ export function AdsExplorerClient({
       setDateFrom(globalState.dateRange.from);
       setDateTo(globalState.dateRange.to);
     }
-    if (globalState.selectedColumns.length > 0 && globalState.selectedColumns.join(',') !== columns.join(',')) {
-      setColumns(globalState.selectedColumns);
-    }
+    const nextColumns = normalizeMetricColumns(globalState.selectedColumns);
+    if (nextColumns.join(',') !== columns.join(',')) setColumns(nextColumns);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [globalState.platforms, globalState.entityLevel, globalState.dateRange.from, globalState.dateRange.to, globalState.selectedColumns]);
   const [savedPresets, setSavedPresets] = useState<V5SavedReport[]>(initialSavedPresets);
@@ -430,7 +428,7 @@ export function AdsExplorerClient({
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Quản lý &amp; Phân tích Quảng cáo (Ads Explorer)</h1>
+          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>{t('nav.ads')}</h1>
           <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
             Phân tích đầy đủ 5 cấp Meta Ads &amp; TikTok Ads ghép phễu kinh doanh C3 → L4 → L8 → Học phí thực thu
           </p>
@@ -453,13 +451,13 @@ export function AdsExplorerClient({
             Bộ lọc {filterConditions.length > 0 ? `(${filterConditions.length})` : ''}
           </button>
           <button type="button" className="btn btn-sm btn-ghost" disabled={exporting !== null} onClick={() => void handleExport('csv')}>
-            {exporting === 'csv' ? 'Exporting...' : 'Export CSV'}
+            {exporting === 'csv' ? 'Đang xuất...' : 'Xuất CSV'}
           </button>
           <button type="button" className="btn btn-sm btn-ghost" disabled={exporting !== null} onClick={() => void handleExport('xlsx')}>
-            {exporting === 'xlsx' ? 'Exporting...' : 'Export XLSX'}
+            {exporting === 'xlsx' ? 'Đang xuất...' : 'Xuất Excel'}
           </button>
           <button type="button" className="btn btn-sm btn-primary" disabled={loading} onClick={() => void runQuery()}>
-            {loading ? 'Loading...' : 'Refresh'}
+            {loading ? 'Đang tải...' : 'Làm mới'}
           </button>
         </div>
       </div>
@@ -468,7 +466,7 @@ export function AdsExplorerClient({
       <div className="v5-toolbar">
         <div className="v5-toolbar-group">
           <select
-            aria-label="Platform filter"
+            aria-label={tx("Nền tảng", "Platform filter")}
             value={platform}
             onChange={(e) => {
               setPlatform(e.target.value as 'all' | AdsPlatform);
@@ -478,13 +476,13 @@ export function AdsExplorerClient({
             }}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
-            <option value="all">All Platforms (Meta + TikTok)</option>
+            <option value="all">Tất cả nền tảng (Meta + TikTok)</option>
             <option value="meta">Meta Ads</option>
             <option value="tiktok">TikTok Ads</option>
           </select>
 
           <select
-            aria-label="Account filter"
+            aria-label={tx("Tài khoản quảng cáo", "Account filter")}
             value={accountId}
             onChange={(e) => {
               setAccountId(e.target.value);
@@ -492,7 +490,7 @@ export function AdsExplorerClient({
             }}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff', maxWidth: 220 }}
           >
-            <option value="">All Accounts ({accounts.length})</option>
+            <option value="">Tất cả tài khoản ({accounts.length})</option>
             {accounts
               .filter((a) => platform === 'all' || a.provider === platform)
               .map((a) => (
@@ -503,57 +501,59 @@ export function AdsExplorerClient({
           </select>
 
           <select
-            aria-label="Date range preset"
+            aria-label={tx("Khoảng ngày", "Date range preset")}
             value={datePreset}
             onChange={(e) => handlePresetChange(e.target.value as DatePresetKey)}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
             {DATE_PRESETS.map((dp) => (
-              <option key={dp.key} value={dp.key}>{dp.label}</option>
+              <option key={dp.key} value={dp.key}>{t('date.' + dp.key, dp.label)}</option>
             ))}
           </select>
 
-          <input
-            type="date"
-            aria-label="Date from"
-            value={dateFrom}
-            onChange={(e) => {
-              setDatePreset('custom');
-              setDateFrom(e.target.value);
-              setPage(1);
-            }}
-            style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-          />
-          <span style={{ fontSize: '0.78rem', color: '#64748b' }}>→</span>
-          <input
-            type="date"
-            aria-label="Date to"
-            value={dateTo}
-            onChange={(e) => {
-              setDatePreset('custom');
-              setDateTo(e.target.value);
-              setPage(1);
-            }}
-            style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-          />
+          <div className="v5-date-pair">
+            <input
+              type="date"
+              aria-label={tx("Từ ngày", "Date from")}
+              value={dateFrom}
+              onChange={(e) => {
+                setDatePreset('custom');
+                setDateFrom(e.target.value);
+                setPage(1);
+              }}
+              style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+            />
+            <span style={{ fontSize: '0.78rem', color: '#64748b' }}>→</span>
+            <input
+              type="date"
+              aria-label={tx("Đến ngày", "Date to")}
+              value={dateTo}
+              onChange={(e) => {
+                setDatePreset('custom');
+                setDateTo(e.target.value);
+                setPage(1);
+              }}
+              style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+            />
+          </div>
 
           <select
-            aria-label="Comparison period"
+            aria-label={tx("Kỳ so sánh", "Comparison period")}
             value={compareMode}
             onChange={(e) => setCompareMode(e.target.value as ComparisonMode)}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
-            <option value="none">Compare: Off</option>
-            <option value="prev_period">vs Previous period</option>
-            <option value="prev_week">vs Previous week</option>
-            <option value="prev_month">vs Previous month</option>
-            <option value="prev_year">vs Previous year</option>
+            <option value="none">{tx("Tắt so sánh", "Compare: Off")}</option>
+            <option value="prev_period">{tx("So với kỳ trước", "vs Previous period")}</option>
+            <option value="prev_week">{tx("So với tuần trước", "vs Previous week")}</option>
+            <option value="prev_month">{tx("So với tháng trước", "vs Previous month")}</option>
+            <option value="prev_year">{tx("So với năm trước", "vs Previous year")}</option>
           </select>
         </div>
 
         <div className="v5-toolbar-group" style={{ marginLeft: 'auto' }}>
           <select
-            aria-label="Breakdown"
+            aria-label={tx("Phân nhóm", "Breakdown")}
             value={breakdown}
             onChange={(e) => {
               setBreakdown(e.target.value as BreakdownKey);
@@ -562,13 +562,13 @@ export function AdsExplorerClient({
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
             {BREAKDOWN_CATALOG.map((b) => (
-              <option key={b.key} value={b.key}>{b.label}</option>
+              <option key={b.key} value={b.key}>{adsBreakdownLabel(b.key, locale)}</option>
             ))}
           </select>
 
           <input
             type="search"
-            placeholder="Search name, ID, campaign..."
+            placeholder={tx("Tìm tên, mã hoặc chiến dịch…", "Search name, ID, campaign...")}
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -596,13 +596,13 @@ export function AdsExplorerClient({
       {/* Active Filter Chips */}
       {filterConditions.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-          <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#475569' }}>Active ({filterLogic}):</span>
+          <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#475569' }}>{tx('Bộ lọc đang áp dụng', 'Active filters')} ({filterLogic})</span>
           {filterConditions.map((c) => (
             <span key={c.id} className="v5-chip">
               <span>{c.field} {c.operator} {Array.isArray(c.value) ? c.value.join('..') : String(c.value ?? '')}</span>
               <button
                 type="button"
-                aria-label="Remove filter"
+                aria-label={tx("Bỏ điều kiện lọc", "Remove filter")}
                 onClick={() => setFilterConditions((prev) => prev.filter((item) => item.id !== c.id))}
               >
                 ×
@@ -614,21 +614,21 @@ export function AdsExplorerClient({
             className="btn btn-sm btn-ghost"
             onClick={() => setFilterConditions([])}
           >
-            Clear all
+            {tx("Xóa tất cả", "Clear all")}
           </button>
         </div>
       )}
 
       {/* KPI Strip */}
-      <div className="v5-kpi-strip">
-        {(['spend', 'impressions', 'clicks', 'ctr', 'conversions', 'cpa', 'roas'] as const).map((k) => {
+      <div className="v5-kpi-strip v5-kpi-strip-ads">
+        {([...REQUIRED_ADS_METRICS, 'impressions', 'ctr', 'conversions', 'cpa', 'roas'] as const).map((k) => {
           const def = METRIC_MAP[k];
           const val = totals[k] as number | null | undefined;
           const d = deltas[k];
           return (
             <div key={k} className="v5-kpi">
-              <div className="v5-kpi-label">{def?.label ?? k}</div>
-              <div className="v5-kpi-value">{formatMetricValue(k, val, totalCurrency)}</div>
+              <div className="v5-kpi-label">{adsMetricLabel(k, locale)}</div>
+              <div className="v5-kpi-value">{formatMetricValue(k, val, totalCurrency, locale)}</div>
               {compareRange && <DeltaBadge deltaPct={d?.deltaPct} higherIsBetter={def?.higherIsBetter ?? true} />}
             </div>
           );
@@ -637,27 +637,27 @@ export function AdsExplorerClient({
 
       {totalCurrency === 'MIXED' && (
         <div className="v5-note" style={{ padding: '8px 12px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, fontSize: '0.8rem', color: '#92400e' }}>
-          Multiple currencies detected across selected accounts. Filter by account or currency for exact monetary rollups.
+          {tx("Các tài khoản đang dùng nhiều loại tiền. Lọc theo tài khoản hoặc tiền tệ để xem tổng chính xác.", "Multiple currencies detected across selected accounts. Filter by account or currency for exact monetary rollups.")}
         </div>
       )}
 
       {/* Entity Tabs + Breadcrumbs */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div className="v5-tabs" role="tablist" aria-label="Advertising entity levels">
-          {ENTITY_TABS.map((t) => (
+        <div className="v5-tabs" role="tablist" aria-label={tx("Cấp quảng cáo", "Advertising entity levels")}>
+          {ENTITY_TABS.map((level) => (
             <button
-              key={t.key}
+              key={level}
               type="button"
               role="tab"
-              aria-selected={entityLevel === t.key}
-              className={`v5-tab ${entityLevel === t.key ? 'is-active' : ''}`}
+              aria-selected={entityLevel === level}
+              className={`v5-tab ${entityLevel === level ? 'is-active' : ''}`}
               onClick={() => {
-                setEntityLevel(t.key);
+                setEntityLevel(level);
                 setPage(1);
                 setSelectedIds([]);
               }}
             >
-              {t.label}
+              {t('level.' + level)}
             </button>
           ))}
         </div>
@@ -672,7 +672,7 @@ export function AdsExplorerClient({
                 setPage(1);
               }}
             >
-              All Accounts
+              Tất cả tài khoản
             </button>
             {breadcrumbs.accountId && (
               <>
@@ -726,7 +726,7 @@ export function AdsExplorerClient({
               style={{ marginLeft: 'auto' }}
               onClick={() => setBreadcrumbs({})}
             >
-              Reset drill-down
+              {tx("Về cấp ban đầu", "Reset drill-down")}
             </button>
           </div>
         )}
@@ -740,13 +740,13 @@ export function AdsExplorerClient({
 
       {/* Main Sticky Data Table */}
       <div className="v5-table-wrap">
-        <table className="v5-table">
+        <table className="v5-table v5-ads-table">
           <thead>
             <tr>
               <th style={{ width: 34 }}>
                 <input
                   type="checkbox"
-                  aria-label="Select all visible rows"
+                  aria-label={tx("Chọn tất cả hàng đang hiển thị", "Select all visible rows")}
                   checked={rows.length > 0 && rows.every((r) => selectedIds.includes(`${r.provider}:${r.entity_id}`))}
                   onChange={(e) => {
                     if (e.target.checked) {
@@ -759,7 +759,7 @@ export function AdsExplorerClient({
               </th>
               <th
                 aria-sort={sortField === 'name' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
-                style={{ minWidth: 260 }}
+                className="v5-ads-entity"
               >
                 <button
                   type="button"
@@ -778,56 +778,12 @@ export function AdsExplorerClient({
                 >
                   <span>
                     {breakdown !== 'none'
-                      ? BREAKDOWN_CATALOG.find((b) => b.key === breakdown)?.label ?? 'Breakdown'
-                      : ENTITY_TABS.find((t) => t.key === entityLevel)?.label ?? 'Entity'}
+                      ? adsBreakdownLabel(breakdown, locale)
+                      : t('level.' + entityLevel)}
                   </span>
                   {sortField === 'name' && <span aria-hidden="true">{sortDir === 'desc' ? '↓' : '↑'}</span>}
                 </button>
               </th>
-              {breakdown === 'none' && (
-                <>
-                  <th aria-sort={sortField === 'provider' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                    <button
-                      type="button"
-                      onClick={() => handleSort('provider')}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        padding: 0,
-                        font: 'inherit',
-                        color: 'inherit',
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 4,
-                      }}
-                    >
-                      <span>Platform</span>
-                      {sortField === 'provider' && <span aria-hidden="true">{sortDir === 'desc' ? '↓' : '↑'}</span>}
-                    </button>
-                  </th>
-                  <th aria-sort={sortField === 'status' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                    <button
-                      type="button"
-                      onClick={() => handleSort('status')}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        padding: 0,
-                        font: 'inherit',
-                        color: 'inherit',
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 4,
-                      }}
-                    >
-                      <span>Status</span>
-                      {sortField === 'status' && <span aria-hidden="true">{sortDir === 'desc' ? '↓' : '↑'}</span>}
-                    </button>
-                  </th>
-                </>
-              )}
               {columns.map((colKey) => {
                 const def = METRIC_MAP[colKey];
                 return (
@@ -854,13 +810,57 @@ export function AdsExplorerClient({
                         width: '100%',
                       }}
                     >
-                      <span>{def?.shortLabel ?? colKey}</span>
+                      <span>{adsMetricLabel(colKey, locale, true)}</span>
                       {sortField === colKey && <span aria-hidden="true">{sortDir === 'desc' ? '↓' : '↑'}</span>}
                     </button>
                   </th>
                 );
               })}
-              <th className="is-num">Inspect</th>
+              {breakdown === 'none' && (
+                <>
+                  <th aria-sort={sortField === 'provider' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('provider')}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        font: 'inherit',
+                        color: 'inherit',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <span>Nền tảng</span>
+                      {sortField === 'provider' && <span aria-hidden="true">{sortDir === 'desc' ? '↓' : '↑'}</span>}
+                    </button>
+                  </th>
+                  <th aria-sort={sortField === 'status' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('status')}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        font: 'inherit',
+                        color: 'inherit',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <span>Trạng thái</span>
+                      {sortField === 'status' && <span aria-hidden="true">{sortDir === 'desc' ? '↓' : '↑'}</span>}
+                    </button>
+                  </th>
+                </>
+              )}
+              <th className="is-num">{tx("Chi tiết", "Inspect")}</th>
             </tr>
           </thead>
           <tbody>
@@ -868,8 +868,8 @@ export function AdsExplorerClient({
               <tr>
                 <td colSpan={columns.length + (breakdown === 'none' ? 5 : 3)} style={{ textAlign: 'center', padding: 28, color: '#64748b' }}>
                   {loading
-                    ? 'Querying PostgreSQL Data Engine...'
-                    : 'No verified live rows match the current platform, date range, and filter criteria. Try expanding the date range or running Data Sync.'}
+                    ? t('common.loading')
+                    : tx('Không có dữ liệu phù hợp. Hãy đổi khoảng ngày hoặc bộ lọc.', 'No verified live rows match these filters. Try changing the date range or filters.')}
                 </td>
               </tr>
             ) : (
@@ -881,15 +881,16 @@ export function AdsExplorerClient({
                     <td>
                       <input
                         type="checkbox"
-                        aria-label={`Select ${row.name}`}
+                        aria-label={tx('Chọn', 'Select') + ' ' + row.name}
                         checked={selectedIds.includes(rowKey)}
                         onChange={() => toggleRowSelect(rowKey)}
                       />
                     </td>
-                    <td>
+                    <td className="v5-ads-entity">
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                         <button
                           type="button"
+                          title={row.name}
                           onClick={() => handleDrillDown(row)}
                           style={{
                             background: 'none',
@@ -911,18 +912,12 @@ export function AdsExplorerClient({
                         </span>
                       </div>
                     </td>
-                    {breakdown === 'none' && (
-                      <>
-                        <td><PlatformBadge platform={row.provider} /></td>
-                        <td><StatusBadge status={row.effective_status ?? row.status} /></td>
-                      </>
-                    )}
                     {columns.map((colKey) => {
                       const val = row[colKey] as number | string | null | undefined;
                       const cmp = row.comparison?.[colKey];
                       return (
                         <td key={colKey} className="is-num">
-                          <div>{formatMetricValue(colKey, val, row.currency || totalCurrency)}</div>
+                          <div>{formatMetricValue(colKey, val, row.currency || totalCurrency, locale)}</div>
                           {cmp && cmp.deltaPct !== null && (
                             <div style={{ fontSize: '0.68rem', color: cmp.deltaPct >= 0 ? '#047857' : '#b91c1c' }}>
                               {formatDeltaPercent(cmp.deltaPct)}
@@ -931,9 +926,15 @@ export function AdsExplorerClient({
                         </td>
                       );
                     })}
+                    {breakdown === 'none' && (
+                      <>
+                        <td><PlatformBadge platform={row.provider} /></td>
+                        <td><StatusBadge status={row.effective_status ?? row.status} /></td>
+                      </>
+                    )}
                     <td className="is-num">
                       <button type="button" className="btn btn-sm btn-ghost" onClick={() => setDrawerRow(row)}>
-                        Details
+                        {tx("Chi tiết", "Details")}
                       </button>
                     </td>
                   </tr>
@@ -946,19 +947,19 @@ export function AdsExplorerClient({
               <tr>
                 <td />
                 <td>
-                  <strong>Total ({pagination.totalRows.toLocaleString()} matching)</strong>
+                  <strong>{tx('Tổng', 'Total')} ({pagination.totalRows.toLocaleString(locale)} {tx('kết quả', 'matching')})</strong>
                 </td>
+                {columns.map((colKey) => (
+                  <td key={colKey} className="is-num">
+                    {formatMetricValue(colKey, totals[colKey] as number | null | undefined, totalCurrency, locale)}
+                  </td>
+                ))}
                 {breakdown === 'none' && (
                   <>
                     <td />
                     <td />
                   </>
                 )}
-                {columns.map((colKey) => (
-                  <td key={colKey} className="is-num">
-                    {formatMetricValue(colKey, totals[colKey] as number | null | undefined, totalCurrency)}
-                  </td>
-                ))}
                 <td />
               </tr>
             </tfoot>
@@ -969,12 +970,12 @@ export function AdsExplorerClient({
       {/* Pagination Footer */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, fontSize: '0.82rem', color: '#475569' }}>
         <div>
-          Showing <strong>{startRow}–{endRow}</strong> of <strong>{pagination.totalRows.toLocaleString()}</strong> rows
-          {selectedIds.length > 0 ? ` · ${selectedIds.length} selected` : ''}
+          {tx('Hiển thị', 'Showing')} <strong>{startRow}–{endRow}</strong> {tx('trên', 'of')} <strong>{pagination.totalRows.toLocaleString(locale)}</strong> {tx('hàng', 'rows')}
+          {selectedIds.length > 0 ? ` · ${selectedIds.length} ${tx('đã chọn', 'selected')}` : ''}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            Rows/page:
+            {tx('Hàng mỗi trang', 'Rows per page')}
             <select
               value={pageSize}
               onChange={(e) => {
@@ -994,10 +995,10 @@ export function AdsExplorerClient({
             disabled={pagination.page <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
           >
-            Previous
+            {tx("Trang trước", "Previous")}
           </button>
           <span>
-            Page {pagination.page} / {pagination.totalPages}
+            {tx('Trang', 'Page')} {pagination.page} / {pagination.totalPages}
           </span>
           <button
             type="button"
@@ -1005,7 +1006,7 @@ export function AdsExplorerClient({
             disabled={pagination.page >= pagination.totalPages}
             onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
           >
-            Next
+            {tx("Trang sau", "Next")}
           </button>
         </div>
       </div>
@@ -1015,7 +1016,7 @@ export function AdsExplorerClient({
         open={showColumnModal}
         onClose={() => setShowColumnModal(false)}
         selectedColumns={columns}
-        onChangeColumns={setColumns}
+        onChangeColumns={(next) => setColumns(normalizeMetricColumns(next))}
         savedPresets={savedPresets}
         onSavePreset={handleSavePreset}
       />
@@ -1047,25 +1048,25 @@ export function AdsExplorerClient({
                 </div>
               </div>
               <button ref={drawerCloseRef} type="button" className="btn btn-sm btn-ghost" onClick={() => setDrawerRow(null)}>
-                Close
+                {tx("Đóng", "Close")}
               </button>
             </div>
 
             {/* Hierarchy & Configuration Metadata */}
             <div style={{ padding: 12, background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0', fontSize: '0.8rem', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <div><strong>Account:</strong> {drawerRow.account_name ?? drawerRow.account_id ?? '—'}</div>
-              <div><strong>Timezone:</strong> {drawerRow.source_timezone ?? '—'}</div>
+              <div><strong>{tx("Tài khoản", "Account:")}</strong> {drawerRow.account_name ?? drawerRow.account_id ?? '—'}</div>
+              <div><strong>{tx("Múi giờ", "Timezone:")}</strong> {drawerRow.source_timezone ?? '—'}</div>
               {drawerRow.parent_campaign_name && (
-                <div><strong>Campaign:</strong> {drawerRow.parent_campaign_name}</div>
+                <div><strong>{tx("Chiến dịch", "Campaign:")}</strong> {drawerRow.parent_campaign_name}</div>
               )}
               {drawerRow.parent_adset_name && (
-                <div><strong>Ad Set / Group:</strong> {drawerRow.parent_adset_name}</div>
+                <div><strong>{tx("Nhóm quảng cáo", "Ad Set / Group:")}</strong> {drawerRow.parent_adset_name}</div>
               )}
-              {drawerRow.objective && <div><strong>Objective:</strong> {drawerRow.objective}</div>}
-              {drawerRow.optimization_goal && <div><strong>Optimization:</strong> {drawerRow.optimization_goal}</div>}
-              {drawerRow.ad_format && <div><strong>Format:</strong> {drawerRow.ad_format}</div>}
+              {drawerRow.objective && <div><strong>{tx("Mục tiêu", "Objective:")}</strong> {drawerRow.objective}</div>}
+              {drawerRow.optimization_goal && <div><strong>{tx("Tối ưu hóa", "Optimization:")}</strong> {drawerRow.optimization_goal}</div>}
+              {drawerRow.ad_format && <div><strong>{tx("Định dạng", "Format:")}</strong> {drawerRow.ad_format}</div>}
               {drawerRow.daily_budget != null && (
-                <div><strong>Daily Budget:</strong> {formatMetricValue('spend', drawerRow.daily_budget, drawerRow.currency)}</div>
+                <div><strong>{tx("Ngân sách ngày", "Daily Budget:")}</strong> {formatMetricValue('spend', drawerRow.daily_budget, drawerRow.currency, locale)}</div>
               )}
             </div>
 
@@ -1073,7 +1074,7 @@ export function AdsExplorerClient({
             {(drawerRow.thumbnail_url || drawerRow.creative_title || drawerRow.creative_body || drawerRow.creative_cta || entityLevel === 'creative' || entityLevel === 'ad') && (
               <div style={{ padding: 12, border: '1px solid #e2e8f0', borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', color: '#475569' }}>
-                  Creative Preview
+                  {tx("Xem trước mẫu quảng cáo", "Creative Preview")}
                 </div>
                 {drawerRow.thumbnail_url ? (
                   <img
@@ -1083,7 +1084,7 @@ export function AdsExplorerClient({
                   />
                 ) : (
                   <div style={{ padding: 16, borderRadius: 8, background: '#f1f5f9', color: '#64748b', fontSize: '0.78rem', textAlign: 'center' }}>
-                    Creative media preview URL not returned by upstream MCP for this entity.
+                    {tx("Nền tảng chưa cung cấp ảnh xem trước cho mẫu quảng cáo này.", "Creative media preview URL not returned by upstream MCP for this entity.")}
                   </div>
                 )}
                 {drawerRow.creative_title && <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>{drawerRow.creative_title}</div>}
@@ -1092,7 +1093,7 @@ export function AdsExplorerClient({
                   {drawerRow.creative_cta && <span>CTA: <strong>{drawerRow.creative_cta}</strong></span>}
                   {drawerRow.landing_page_url && (
                     <a href={drawerRow.landing_page_url} target="_blank" rel="noreferrer" style={{ color: '#2563eb' }}>
-                      Landing Page ↗
+                      {tx("Trang đích ↗", "Landing Page ↗")}
                     </a>
                   )}
                 </div>
@@ -1102,11 +1103,11 @@ export function AdsExplorerClient({
             {/* Mini Daily Spend Trend */}
             <div style={{ padding: 12, border: '1px solid #e2e8f0', borderRadius: 10 }}>
               <div style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', color: '#475569', marginBottom: 6 }}>
-                Daily Spend Trend ({dateFrom} → {dateTo})
+                {tx('Chi tiêu theo ngày', 'Daily Spend Trend')} ({dateFrom} → {dateTo})
               </div>
               {drawerLoading ? (
                 <div role="status" style={{ padding: '24px 12px', textAlign: 'center', color: '#64748b', fontSize: '0.82rem' }}>
-                  Loading daily trend...
+                  {tx("Đang tải xu hướng theo ngày…", "Loading daily trend...")}
                 </div>
               ) : drawerError ? (
                 <div role="alert" style={{ padding: '10px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: '0.8rem' }}>
@@ -1120,13 +1121,13 @@ export function AdsExplorerClient({
             {/* Key Metrics Grid */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
               {[
-                'spend', 'impressions', 'reach', 'frequency', 'cpm', 'clicks',
+                ...REQUIRED_ADS_METRICS, 'impressions', 'frequency', 'cpm',
                 'link_clicks', 'ctr', 'cpc', 'conversions', 'cpa', 'cvr',
                 'conversion_value', 'roas', 'leads', 'video_views', 'thruplay', 'engagements',
               ].map((mk) => (
                 <div key={mk} style={{ padding: '8px 10px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                   <div style={{ fontSize: '0.68rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>
-                    {METRIC_MAP[mk]?.shortLabel ?? mk}
+                    {adsMetricLabel(mk, locale, true)}
                   </div>
                   <div style={{ fontSize: '0.92rem', fontWeight: 700, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
                     {formatMetricValue(mk, drawerRow[mk] as number | null | undefined, drawerRow.currency || totalCurrency)}

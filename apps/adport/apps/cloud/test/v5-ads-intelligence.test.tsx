@@ -114,8 +114,8 @@ describe('V5.0 Meta & TikTok Ads Intelligence catalog & UI', () => {
     );
     expect(explorerHtml).toContain('Ads Explorer');
     expect(explorerHtml).toContain('EDA90 Lead Gen');
-    expect(explorerHtml).toContain('Export CSV');
-    expect(explorerHtml).toContain('Export XLSX');
+    expect(explorerHtml).toContain('Xuất CSV');
+    expect(explorerHtml).toContain('Xuất Excel');
 
     const overviewHtml = renderToStaticMarkup(
       <OverviewClient
@@ -139,8 +139,8 @@ describe('V5.0 Meta & TikTok Ads Intelligence catalog & UI', () => {
         initialTo="2026-12-07"
       />,
     );
-    expect(reportsHtml).toContain('Custom Reports &amp; Saved Views');
-    expect(reportsHtml).toContain('Export XLSX');
+    expect(reportsHtml).toContain('Báo cáo tùy chỉnh &amp; Chế độ xem đã lưu');
+    expect(reportsHtml).toContain('Xuất Excel');
 
     const creativesHtml = renderToStaticMarkup(
       <CreativesClient
@@ -149,7 +149,7 @@ describe('V5.0 Meta & TikTok Ads Intelligence catalog & UI', () => {
         initialTo="2026-12-07"
       />,
     );
-    expect(creativesHtml).toContain('Creative Analytics');
+    expect(creativesHtml).toContain('Nội dung quảng cáo');
 
     const syncHtml = renderToStaticMarkup(
       <DataSyncClient initialCoverage={null} initialConnections={[]} />,
@@ -163,7 +163,7 @@ describe('V5.0 Meta & TikTok Ads Intelligence catalog & UI', () => {
         initialDb={null}
       />,
     );
-    expect(sourcesHtml).toContain('Google Service Account JSON');
+    expect(sourcesHtml).toContain('Tài khoản dịch vụ Google');
     expect(sourcesHtml).toContain('EDURA_MARKETING_V1');
     expect(sourcesHtml).toContain('EDURA_SALE_V1');
 

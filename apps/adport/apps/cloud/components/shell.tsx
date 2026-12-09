@@ -25,6 +25,9 @@ export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, singleUserMo
   tenant: ShellTenant; pendingApprovals?: number; analyticsUrl?: string | null; singleUserMode?: boolean; children: React.ReactNode;
 }) {
   const canManageOrganization = ['owner', 'admin'].includes(tenant.organizationRole);
+  const displayUserName = singleUserMode && /forklab|adport/i.test(tenant.userName)
+    ? 'Chủ sở hữu nội bộ'
+    : tenant.userName;
   return (
     <LocaleProvider><GlobalAnalysisProvider><DashboardNavigation><div className="app-shell">
       <a className="skip-link" href="#content">{singleUserMode ? 'Bỏ qua tới nội dung chính' : 'Skip to content'}</a>
@@ -70,10 +73,10 @@ export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, singleUserMo
         </div>
         <div className="sidebar-foot">
           <DashboardLink className="user sidebar-account" href="/dashboard/preferences" aria-label={singleUserMode ? 'Cài đặt tài khoản' : 'Account settings'}>
-            <ProfileAvatar name={tenant.userName} avatarUrl={tenant.avatarUrl} />
+            <ProfileAvatar name={displayUserName} avatarUrl={tenant.avatarUrl} />
             <span className="user-text">
-              <span className="user-name">{tenant.userName}</span>
-              <span className="user-sub">{singleUserMode ? 'Cài đặt tài khoản' : 'Account settings'}</span>
+              <span className="user-name">{displayUserName}</span>
+              <span className="user-sub">{singleUserMode ? 'Tài khoản quản trị' : 'Account settings'}</span>
             </span>
             <Chevron direction="right" />
           </DashboardLink>

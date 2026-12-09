@@ -1,5 +1,22 @@
 # Resume checkpoint — update each session
 
+Checkpoint: 2026-12-09 (**V8.0 — PRODUCTION DATA INTEGRITY, LIVE GOOGLE SHEETS `SERIAL_NUMBER`, OWNER-CONTROLLED AI HUB & VIETNAMESE UX** on `main`, [ADR-0014](../adr/0014-v8-production-real-data-and-owner-ai-hub.md)), running live on `localhost:3110` + `127.0.0.1:4173/healthz` + 60s headless scheduler (`marcom-engine-pgdata`).
+
+- **V8.0 Verified Outcomes (`V8-01..V8-07`):**
+  - Created `79.47 MB` recoverable `pg_dump` backup and removed confirmed V6.1 test rules/recs/actions + legacy fixture connections while preserving 100% of live Meta/TikTok & EDURA data.
+  - Switched live Google Sheets sync (`google-sheets-vault.ts`) to `SERIAL_NUMBER`, added canonical Sale (`36`) & Marketer (`13`) dictionaries (`bad=[]`), verified exact `0 VND` reconciliation (`56,705,500 VND` xuandt Kaiwa `L8new`, `107,777,210 VND` `L8_JLPT`), `future_pay=0`, and live `C2B` (`2,592` buckets / `8,673` msgs).
+  - Added partial prior-period comparison guard (`v5_reporting.py`), unexecuted-action D1/D3/D7 guard (`v7_workspace_engine.py`), and `C1 (Reach)` (`reach` / `reach_daily_sum`) across Overview, Ads Explorer, presets & exports ([ADR-0013](../adr/0013-reach-daily-sum.md)).
+  - Built Owner-controlled Multi-Provider AI Hub (`ai-provider-hub.ts`, zero auto-activated env keys, 3-step `Auth+Completion+ToolCalling` verify), 8-item Vietnamese nav (`Chủ sở hữu nội bộ`), `<MarkdownView />`, compact BI filters, and Split/Expanded `MarCom Copilot`.
+  - **Verification:** Python `13/13` PASS, `tsc --noEmit` `0` errors, Vitest `27/27` PASS, `next build` clean, `verify_v80_uat.py` Playwright Desktop & Tablet E2E (`console_errors=0, page_errors=0, http_5xx=0`, `docs/evidence/V8-001/v8-01..07-*.png`).
+- **Remaining Owner Gates:** Formal Owner UAT sign-off (`V8-07`), Owner AI provider activation in `/dashboard/marcom/settings`, and explicit Meta/TikTok ad write authorization (`V7-07` remains `BLOCKED_EXTERNAL` / read-only default).
+
+### Prior checkpoints (preserved)
+2026-12-09 · MARCOM-UX-UAT-02. Chi tiêu, C1 và C2 hiện cố định trong bảng hiệu suất. Portal/Data Engine 3110/4173 đang chạy build `EJwyme-0WNtszgQ3-2k3W`. Chờ browser UAT có đăng nhập. [Bằng chứng kiểm thử](../evidence/MARCOM-UX-UAT-02.md)
+
+2026-12-09 · Build `N7DxLTsgWzKMwAYtIRpQ9` đã chạy trên portal 3110 và Data Engine 4173. Kiểm thử tiếp với phiên UAT đã đăng nhập. [Bằng chứng kiểm tra](../evidence/MARCOM-UX-UAT-01.md)
+
+2026-12-09 · MARCOM-UX-UAT-01 · REVIEW. Đã kiểm tra dữ liệu live cục bộ, sửa Reach cộng theo ngày và lỗi điều hướng/xem trước tại Trung tâm tối ưu. Phiên tiếp theo kiểm thử browser với xác thực, xác minh quyền đọc media, đối soát Hook và hoàn thiện luồng VI/responsive. [Bằng chứng kiểm tra](../evidence/MARCOM-UX-UAT-01.md)
+
 Checkpoint: 2026-12-09 (**V7.0 — AI-NATIVE MARKETING WORKSPACE · VIETNAMESE-FIRST · EMBEDDED COPILOT · SUB-SECOND SQL PERF** on `main`), verified live on persistent `marcom-engine-pgdata` (`Data Engine` `127.0.0.1:4173` + `Cloud Portal` `localhost:3110` + headless 60s background scheduler).
 
 - **Verified Live V7.0 Migration, Data Preservation & Sub-Second SQL Benchmarks:**

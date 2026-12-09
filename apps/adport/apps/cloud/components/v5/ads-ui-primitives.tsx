@@ -1,9 +1,14 @@
 'use client';
 
+import { useLocale } from '@/lib/i18n/vi';
+import { adsMetricLabel } from '@/lib/i18n/ads';
+
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ProviderLogo } from '@/components/logos';
 import {
   DEFAULT_COLUMN_PRESETS,
+  normalizeMetricColumns,
+  isRequiredAdsMetric,
   FILTER_FIELDS,
   METRIC_CATALOG,
   METRIC_GROUPS,
@@ -20,7 +25,7 @@ import type { V5SavedReport } from '@/lib/marcom-v5';
 
 export function PlatformBadge({ platform }: { platform?: string | null }) {
   const normalized = platform === 'meta' ? 'meta' : platform === 'tiktok' ? 'tiktok' : null;
-  if (!normalized) return <span className="v5-platform-pill">All</span>;
+  if (!normalized) return <span className="v5-platform-pill">Tất cả</span>;
   return (
     <span className="v5-platform-pill">
       <span style={{ display: 'inline-flex', width: 14, height: 14, alignItems: 'center', justifyContent: 'center' }}>
@@ -31,12 +36,31 @@ export function PlatformBadge({ platform }: { platform?: string | null }) {
   );
 }
 
+const STATUS_LABELS_VI: Record<string, string> = {
+  ACTIVE: 'Đang chạy',
+  ENABLE: 'Đang chạy',
+  ENABLED: 'Đang chạy',
+  CONNECTED: 'Đã kết nối',
+  SUCCEEDED: 'Thành công',
+  OK: 'Ổn định',
+  PAUSED: 'Tạm dừng',
+  DISABLE: 'Tạm tắt',
+  DISABLED: 'Tạm tắt',
+  ARCHIVED: 'Lưu trữ',
+  DELETED: 'Đã xóa',
+  ERROR: 'Lỗi',
+  FAILED: 'Thất bại',
+  BLOCKED_READ_ONLY: 'Chặn · Chỉ đọc',
+  PENDING: 'Đang chờ',
+  UNKNOWN: 'Chưa rõ',
+};
+
 export function StatusBadge({ status }: { status?: string | null }) {
-  const s = String(status ?? 'UNKNOWN').toUpperCase();
+  const s = String(status ?? 'UNKNOWN').toUpperCase().replace(/^STATUS_/, '');
   const tone =
-    s.includes('ACTIVE') || s.includes('ENABLE') || s === 'OK' || s === 'SUCCEEDED'
+    s.includes('ACTIVE') || s.includes('ENABLE') || s === 'OK' || s === 'SUCCEEDED' || s === 'CONNECTED'
       ? 'active'
-      : s.includes('PAUSE') || s.includes('DISABLE')
+      : s.includes('PAUSE') || s.includes('DISABLE') || s.includes('BLOCKED')
         ? 'paused'
         : s.includes('ERROR') || s.includes('FAIL')
           ? 'error'
@@ -62,7 +86,7 @@ export function StatusBadge({ status }: { status?: string | null }) {
         whiteSpace: 'nowrap',
       }}
     >
-      {s.replace(/^STATUS_/, '')}
+      {STATUS_LABELS_VI[s] ?? s}
     </span>
   );
 }
@@ -99,6 +123,7 @@ export function TrendLineChart({
   currency?: string;
   height?: number;
 }) {
+  const { locale, text: tx } = useLocale();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const points = useMemo(
     () =>
@@ -135,7 +160,7 @@ export function TrendLineChart({
           borderRadius: 10,
         }}
       >
-        No daily data available for {METRIC_MAP[metricKey]?.label ?? metricKey} in this date range.
+        {tx('Chưa có dữ liệu theo ngày cho', 'No daily data available for')} {adsMetricLabel(metricKey, locale)}.
       </div>
     );
   }
@@ -259,7 +284,7 @@ export function TrendLineChart({
         >
           <div style={{ fontWeight: 700 }}>{activePoint.date}</div>
           <div>
-            {METRIC_MAP[metricKey]?.label ?? metricKey}:{' '}
+            {adsMetricLabel(metricKey, locale)}:{' '}
             <strong>{formatMetricValue(metricKey, activePoint.value, currency)}</strong>
           </div>
           {hoverIdx !== null && cmpPoints[hoverIdx] && (
@@ -359,7 +384,8 @@ export function ColumnSelectorModal({
   onSavePreset?: (name: string, columns: string[]) => Promise<void>;
 }) {
   const [search, setSearch] = useState('');
-  const [draft, setDraft] = useState<string[]>(selectedColumns);
+  const { locale, text: tx } = useLocale();
+  const [draft, setDraft] = useState<string[]>(() => normalizeMetricColumns(selectedColumns));
   const [presetName, setPresetName] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -373,7 +399,7 @@ export function ColumnSelectorModal({
 
   useEffect(() => {
     if (!open) return;
-    setDraft(selectedColumns);
+    setDraft(normalizeMetricColumns(selectedColumns));
     setSearch('');
     setSaveError(null);
   }, [open, selectedColumns]);
@@ -402,6 +428,7 @@ export function ColumnSelectorModal({
 
   const q = search.trim().toLowerCase();
   const toggleCol = (key: string) => {
+    if (isRequiredAdsMetric(key)) return;
     setDraft((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
   };
   const moveCol = (key: string, dir: -1 | 1) => {
@@ -409,7 +436,7 @@ export function ColumnSelectorModal({
       const idx = prev.indexOf(key);
       if (idx < 0) return prev;
       const target = idx + dir;
-      if (target < 0 || target >= prev.length) return prev;
+      if (target < 0 || target >= prev.length || isRequiredAdsMetric(key) || isRequiredAdsMetric(prev[target]!)) return prev;
       const next = [...prev];
       [next[idx], next[target]] = [next[target]!, next[idx]!];
       return next;
@@ -452,16 +479,16 @@ export function ColumnSelectorModal({
       >
         <div className="v5-modal-head" style={{ padding: '14px 18px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <h3 id={titleId} style={{ margin: 0, fontSize: '1rem' }}>Customize Columns</h3>
+            <h3 id={titleId} style={{ margin: 0, fontSize: '1rem' }}>{tx("Tùy chỉnh cột", "Customize Columns")}</h3>
             <p id={descId} style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748b' }}>
-              Choose metrics from the catalog, apply a preset, or reorder columns for table &amp; export.
+              {tx('Chi tiêu, C1 và C2 luôn hiển thị. Bạn có thể thêm hoặc sắp xếp các cột khác.', 'Spend, C1, and C2 are always shown. You can add or reorder other columns.')}
             </p>
           </div>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>{tx("Đóng", "Close")}</button>
         </div>
 
         <div style={{ padding: '10px 18px', borderBottom: '1px solid #f1f5f9', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-          <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#475569' }}>Presets:</span>
+          <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#475569' }}>{tx("Mẫu cột", "Presets:")}</span>
           {DEFAULT_COLUMN_PRESETS.map((p) => (
             <button
               key={p.id}
@@ -480,7 +507,7 @@ export function ColumnSelectorModal({
               className="btn btn-sm btn-ghost"
               onClick={() => {
                 const cols = Array.isArray(sp.config?.columns) ? (sp.config.columns as string[]) : [];
-                if (cols.length > 0) setDraft(cols);
+                if (cols.length > 0) setDraft(normalizeMetricColumns(cols));
               }}
             >
               ★ {sp.name}
@@ -494,8 +521,8 @@ export function ColumnSelectorModal({
             <input
               ref={searchInputRef}
               type="search"
-              aria-label="Search metrics"
-              placeholder="Search metrics (e.g., ROAS, ThruPlay, Leads, Hook Rate)..."
+              aria-label={tx("Tìm chỉ số", "Search metrics")}
+              placeholder={tx("Tìm theo tên chỉ số…", "Search metrics (e.g., ROAS, ThruPlay, Leads, Hook Rate)...")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               style={{ width: '100%', padding: '7px 10px', borderRadius: 7, border: '1px solid #cbd5e1', marginBottom: 12, fontSize: '0.84rem' }}
@@ -504,7 +531,7 @@ export function ColumnSelectorModal({
               const items = METRIC_CATALOG.filter(
                 (m) =>
                   m.group === grp.key &&
-                  (!q || m.label.toLowerCase().includes(q) || m.key.toLowerCase().includes(q) || m.description.toLowerCase().includes(q)),
+                  (!q || adsMetricLabel(m.key, locale).toLowerCase().includes(q) || m.label.toLowerCase().includes(q) || m.key.toLowerCase().includes(q) || m.description.toLowerCase().includes(q)),
               );
               if (items.length === 0) return null;
               return (
@@ -532,9 +559,10 @@ export function ColumnSelectorModal({
                         <input
                           type="checkbox"
                           checked={draft.includes(m.key)}
+                          disabled={isRequiredAdsMetric(m.key)}
                           onChange={() => toggleCol(m.key)}
                         />
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.label}</span>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{adsMetricLabel(m.key, locale)}</span>
                       </label>
                     ))}
                   </div>
@@ -546,11 +574,11 @@ export function ColumnSelectorModal({
           {/* Right: active order + save preset */}
           <div className="v5-modal-selected" style={{ padding: '12px 16px', overflowY: 'auto', background: '#f8fafc', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#334155' }}>
-              Selected columns ({draft.length})
+              {tx('Cột đã chọn', 'Selected columns')} ({draft.length})
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
               {draft.map((key, idx) => {
-                const label = METRIC_MAP[key]?.label ?? key;
+                const label = adsMetricLabel(key, locale);
                 return (
                   <div
                     key={key}
@@ -571,8 +599,8 @@ export function ColumnSelectorModal({
                       <button
                         type="button"
                         className="btn btn-sm btn-ghost"
-                        aria-label={`Move ${label} up`}
-                        disabled={idx === 0}
+                        aria-label={tx(`Đưa ${label} lên`, `Move ${label} up`)}
+                        disabled={idx === 0 || isRequiredAdsMetric(key) || isRequiredAdsMetric(draft[idx - 1]!)}
                         onClick={() => moveCol(key, -1)}
                       >
                         ↑
@@ -580,8 +608,8 @@ export function ColumnSelectorModal({
                       <button
                         type="button"
                         className="btn btn-sm btn-ghost"
-                        aria-label={`Move ${label} down`}
-                        disabled={idx === draft.length - 1}
+                        aria-label={tx(`Đưa ${label} xuống`, `Move ${label} down`)}
+                        disabled={idx === draft.length - 1 || isRequiredAdsMetric(key)}
                         onClick={() => moveCol(key, 1)}
                       >
                         ↓
@@ -589,7 +617,8 @@ export function ColumnSelectorModal({
                       <button
                         type="button"
                         className="btn btn-sm btn-ghost"
-                        aria-label={`Remove ${label}`}
+                        aria-label={tx(`Bỏ cột ${label}`, `Remove ${label}`)}
+                        disabled={isRequiredAdsMetric(key)}
                         onClick={() => toggleCol(key)}
                       >
                         ×
@@ -605,8 +634,8 @@ export function ColumnSelectorModal({
                 <div style={{ display: 'flex', gap: 6 }}>
                   <input
                     type="text"
-                    aria-label="Save as preset name"
-                    placeholder="Save as preset name..."
+                    aria-label={tx("Tên mẫu cột", "Save as preset name")}
+                    placeholder={tx("Đặt tên mẫu cột…", "Save as preset name...")}
                     value={presetName}
                     onChange={(e) => setPresetName(e.target.value)}
                     style={{ flex: 1, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
@@ -628,7 +657,7 @@ export function ColumnSelectorModal({
                       }
                     }}
                   >
-                    {saving ? '...' : 'Save'}
+                    {saving ? '…' : tx('Lưu', 'Save')}
                   </button>
                 </div>
                 {saveError && (
@@ -642,7 +671,7 @@ export function ColumnSelectorModal({
         </div>
 
         <div style={{ padding: '12px 18px', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>{tx("Hủy", "Cancel")}</button>
           <button
             type="button"
             className="btn btn-sm btn-primary"
@@ -652,7 +681,7 @@ export function ColumnSelectorModal({
               onClose();
             }}
           >
-            Apply {draft.length} columns
+            {tx('Áp dụng', 'Apply')} {draft.length} {tx('cột', 'columns')}
           </button>
         </div>
       </div>
@@ -671,6 +700,7 @@ export function FilterBuilderPanel({
   onChange: (next: { logic: 'AND' | 'OR'; conditions: FilterCondition[] }) => void;
   onClose: () => void;
 }) {
+  const { locale, text: tx } = useLocale();
   const addCondition = () => {
     onChange({
       logic,
@@ -710,26 +740,26 @@ export function FilterBuilderPanel({
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <strong style={{ fontSize: '0.84rem' }}>Filter Conditions</strong>
+          <strong style={{ fontSize: '0.84rem' }}>{tx("Điều kiện lọc", "Filter Conditions")}</strong>
           <select
             value={logic}
             onChange={(e) => onChange({ logic: e.target.value === 'OR' ? 'OR' : 'AND', conditions })}
             style={{ padding: '3px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.78rem' }}
           >
-            <option value="AND">Match ALL (AND)</option>
-            <option value="OR">Match ANY (OR)</option>
+            <option value="AND">{tx("Khớp tất cả", "Match ALL (AND)")}</option>
+            <option value="OR">{tx("Khớp ít nhất một điều kiện", "Match ANY (OR)")}</option>
           </select>
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={addCondition}>+ Add condition</button>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => onChange({ logic: 'AND', conditions: [] })}>Clear all</button>
-          <button type="button" className="btn btn-sm btn-primary" onClick={onClose}>Done</button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={addCondition}>{tx("+ Thêm điều kiện", "+ Add condition")}</button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => onChange({ logic: 'AND', conditions: [] })}>{tx("Xóa tất cả", "Clear all")}</button>
+          <button type="button" className="btn btn-sm btn-primary" onClick={onClose}>{tx("Xong", "Done")}</button>
         </div>
       </div>
 
       {conditions.length === 0 ? (
         <p style={{ margin: 0, fontSize: '0.8rem', color: '#64748b' }}>
-          No active conditions. Click &ldquo;+ Add condition&rdquo; to filter by Spend, CPA, ROAS, Status, Platform, or Name.
+          {tx('Thêm điều kiện để lọc theo chỉ số hoặc thông tin quảng cáo.', 'Add a condition to filter by metrics or ad attributes.')}
         </p>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -749,7 +779,7 @@ export function FilterBuilderPanel({
                   style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
                 >
                   {FILTER_FIELDS.map((f) => (
-                    <option key={f.key} value={f.key}>{f.label}</option>
+                    <option key={f.key} value={f.key}>{METRIC_MAP[f.key] ? adsMetricLabel(f.key, locale) : f.label}</option>
                   ))}
                 </select>
 
@@ -767,7 +797,7 @@ export function FilterBuilderPanel({
                   <>
                     <input
                       type="number"
-                      placeholder="Min"
+                      placeholder={tx("Tối thiểu", "Min")}
                       value={Array.isArray(cond.value) ? String(cond.value[0] ?? '') : ''}
                       onChange={(e) => {
                         const cur = Array.isArray(cond.value) ? cond.value : [0, 0];
@@ -775,10 +805,10 @@ export function FilterBuilderPanel({
                       }}
                       style={{ width: 96, padding: '5px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
                     />
-                    <span style={{ fontSize: '0.78rem', color: '#64748b' }}>to</span>
+                    <span style={{ fontSize: '0.78rem', color: '#64748b' }}>{tx("đến", "to")}</span>
                     <input
                       type="number"
-                      placeholder="Max"
+                      placeholder={tx("Tối đa", "Max")}
                       value={Array.isArray(cond.value) ? String(cond.value[1] ?? '') : ''}
                       onChange={(e) => {
                         const cur = Array.isArray(cond.value) ? cond.value : [0, 0];
@@ -802,7 +832,7 @@ export function FilterBuilderPanel({
                 ) : null}
 
                 <button type="button" className="btn btn-sm btn-ghost" onClick={() => removeCondition(cond.id)}>
-                  Remove
+                  {tx("Xóa", "Remove")}
                 </button>
               </div>
             );

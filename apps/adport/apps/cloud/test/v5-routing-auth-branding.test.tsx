@@ -232,17 +232,17 @@ describe('V5 routing, auth, metadata, loading, and branding parity', () => {
     expect(rootMetadata.title).toEqual({ default: 'MarCom OS', template: '%s · MarCom OS' });
     expect(JSON.stringify(rootMetadata)).not.toContain('Adport');
     expect(marcomOverviewMetadata.title).toBe('Overview');
-    expect(explorerMetadata.title).toBe('Ads Explorer');
-    expect(reportsMetadata.title).toBe('Reports');
-    expect(creativesMetadata.title).toBe('Creatives');
-    expect(syncMetadata.title).toBe('Data Sync');
-    expect(settingsMetadata.title).toBe('Settings');
+    expect(explorerMetadata.title).toBe('Quảng cáo');
+    expect(reportsMetadata.title).toBe('Báo cáo đã lưu');
+    expect(creativesMetadata.title).toBe('Nội dung quảng cáo');
+    expect(syncMetadata.title).toBe('Đồng bộ dữ liệu');
+    expect(settingsMetadata.title).toBe('Cài đặt');
 
-    expect(renderToStaticMarkup(<ExplorerLoading />)).toContain('Loading Ads Explorer…');
-    expect(renderToStaticMarkup(<ReportsLoading />)).toContain('Loading Reports…');
-    expect(renderToStaticMarkup(<CreativesLoading />)).toContain('Loading Creatives…');
-    expect(renderToStaticMarkup(<SyncLoading />)).toContain('Loading Data Sync…');
-    expect(renderToStaticMarkup(<SettingsLoading />)).toContain('Loading Settings…');
+    expect(renderToStaticMarkup(<ExplorerLoading />)).toContain('Đang tải dữ liệu...');
+    expect(renderToStaticMarkup(<ReportsLoading />)).toContain('Đang tải dữ liệu...');
+    expect(renderToStaticMarkup(<CreativesLoading />)).toContain('Đang tải dữ liệu...');
+    expect(renderToStaticMarkup(<SyncLoading />)).toContain('Đang tải dữ liệu...');
+    expect(renderToStaticMarkup(<SettingsLoading />)).toContain('Đang tải dữ liệu...');
   });
 
   it('removes Adport branding and external adport.dev links from AuthScreen', () => {

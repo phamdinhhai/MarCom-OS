@@ -5,7 +5,7 @@ import { resolveDatePreset, type AdsEntityLevel, type AdsPlatform } from '@/lib/
 import { listV5SavedReports, queryV5Ads, resolveV5EngineConfig } from '@/lib/marcom-v5';
 import { AdsExplorerClient } from './ads-explorer-client';
 
-export const metadata: Metadata = { title: 'Ads Explorer' };
+export const metadata: Metadata = { title: 'Quảng cáo' };
 export const dynamic = 'force-dynamic';
 
 export default async function AdsExplorerPage({

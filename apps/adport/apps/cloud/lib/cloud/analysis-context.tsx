@@ -3,6 +3,8 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import {
+  DEFAULT_COLUMN_PRESETS,
+  normalizeMetricColumns,
   resolveDatePreset,
   type AdsEntityLevel,
   type AdsPlatform,
@@ -88,7 +90,7 @@ const INITIAL_STATE: GlobalAnalysisState = {
   marketer: 'all',
   sale: 'all',
   timePerspective: 'contact_date',
-  selectedColumns: ['spend', 'impressions', 'clicks', 'ctr', 'c3', 'cost_per_c3', 'l2_per_c3', 'l4', 'l8', 'collected_revenue', 'business_roas', 'pl_pct'],
+  selectedColumns: DEFAULT_COLUMN_PRESETS.find((preset) => preset.id === 'business_funnel')!.columns,
   selectedEntities: [],
   activeFilters: [],
   dataReadinessLabel: null,
@@ -210,7 +212,11 @@ export function GlobalAnalysisProvider({ children }: { children: React.ReactNode
   }, []);
 
   const updateState = useCallback((patch: Partial<GlobalAnalysisState>) => {
-    setState((prev) => ({ ...prev, ...patch }));
+    setState((prev) => ({
+      ...prev,
+      ...patch,
+      selectedColumns: patch.selectedColumns ? normalizeMetricColumns(patch.selectedColumns) : prev.selectedColumns,
+    }));
   }, []);
 
   const applyUiPatch = useCallback((patch: UiPatchPayload, label?: string) => {
@@ -226,6 +232,7 @@ export function GlobalAnalysisProvider({ children }: { children: React.ReactNode
         ...prev,
         ...patch,
         dateRange: nextRange,
+        selectedColumns: patch.selectedColumns ? normalizeMetricColumns(patch.selectedColumns) : prev.selectedColumns,
       };
     });
     setLastPatchLabel(label ?? 'Thay đổi bộ lọc từ Copilot');
@@ -243,7 +250,11 @@ export function GlobalAnalysisProvider({ children }: { children: React.ReactNode
 
   const askCopilot = useCallback((prompt: string, contextPatch?: Partial<GlobalAnalysisState>) => {
     if (contextPatch) {
-      setState((prev) => ({ ...prev, ...contextPatch }));
+      setState((prev) => ({
+        ...prev,
+        ...contextPatch,
+        selectedColumns: contextPatch.selectedColumns ? normalizeMetricColumns(contextPatch.selectedColumns) : prev.selectedColumns,
+      }));
     }
     setPendingPrompt(prompt);
     setCopilotOpen(true);

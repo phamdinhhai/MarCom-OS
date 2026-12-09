@@ -1,6 +1,8 @@
 'use client';
 
+import { useLocale } from '@/lib/i18n/vi';
 import { useCallback, useState } from 'react';
+import Link from 'next/link';
 import type { BusinessTemplateCode, GoogleSheetsConfigSummary } from '@/lib/cloud/google-sheets-vault';
 import { PlatformBadge, StatusBadge } from '@/components/v5/ads-ui-primitives';
 import { AskAiButton } from '@/components/v7/global-copilot';
@@ -101,6 +103,7 @@ export function DataSourcesClient({
   initialVault: GoogleSheetsConfigSummary;
   initialDb: SourcesDbPayload | null;
 }) {
+  const { text: tx } = useLocale();
   const [tab, setTab] = useState<'sheets' | 'mapping' | 'quality'>('sheets');
   const [vault, setVault] = useState<GoogleSheetsConfigSummary>(initialVault);
   const [db, setDb] = useState<SourcesDbPayload | null>(initialDb);
@@ -206,16 +209,20 @@ export function DataSourcesClient({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10 }}>
         <div>
           <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>
-            Nguồn dữ liệu kinh doanh (Google Sheets · Mẫu EDURA)
+            Dữ liệu &amp; Kết nối (Google Sheets · Meta Ads · TikTok Ads)
           </h1>
           <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
-            Cấu hình Google Service Account JSON mã hóa AES-256-GCM trực tiếp trên giao diện, kết nối Sheet Marketing &amp; Sale (chỉ đọc) hoặc đồng bộ XLSX EDURA loại bỏ hoàn toàn PII
+            Quản trị nguồn Google Sheets EDURA, kết nối nền tảng quảng cáo, lịch đồng bộ và đối soát Tracking.
           </p>
         </div>
-        <AskAiButton
-          label="Hỏi AI kiểm tra dữ liệu"
-          prompt="Kiểm tra tỷ lệ Tracking Coverage theo nền tảng, sản phẩm, thị trường và giải thích lý do độ phủ phân bổ doanh thu hiện tại."
-        />
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <Link href="/dashboard/connections" className="btn btn-sm btn-ghost">Kết nối Meta &amp; TikTok</Link>
+          <Link href="/dashboard/marcom/sync" className="btn btn-sm btn-ghost">Lịch đồng bộ Ads</Link>
+          <AskAiButton
+            label="Hỏi AI kiểm tra dữ liệu"
+            prompt="Kiểm tra tỷ lệ Tracking Coverage theo nền tảng, sản phẩm, thị trường và giải thích lý do độ phủ phân bổ doanh thu hiện tại."
+          />
+        </div>
       </div>
 
       {/* Tabs */}
@@ -248,9 +255,9 @@ export function DataSourcesClient({
           <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
               <div>
-                <h2 style={{ margin: 0, fontSize: '1rem' }}>1. Google Service Account JSON (Encrypted AES-256-GCM Vault)</h2>
+                <h2 style={{ margin: 0, fontSize: '1rem' }}>{tx("Tài khoản dịch vụ Google (JSON được mã hóa)", "1. Google Service Account JSON (Encrypted AES-256-GCM Vault)")}</h2>
                 <p style={{ margin: '2px 0 0', fontSize: '0.8rem', color: '#64748b' }}>
-                  Paste or upload your Google Service Account key file once. Private keys are encrypted server-side and never returned to the browser.
+                  {tx("Dán hoặc tải lên tệp khóa tài khoản dịch vụ Google. Khóa được mã hóa và lưu ở máy chủ.", "Paste or upload your Google Service Account key file once. Private keys are encrypted server-side and never returned to the browser.")}
                 </p>
               </div>
               <StatusBadge status={vault.hasServiceAccount ? 'ACTIVE' : 'PAUSED'} />
@@ -281,7 +288,7 @@ export function DataSourcesClient({
                     disabled={busy !== null}
                     onClick={() => void callSourcesApi('clear_sa', { action: 'clear_service_account' }, 'Removed Service Account JSON from vault.')}
                   >
-                    Remove Key
+                    {tx("Gỡ khóa", "Remove Key")}
                   </button>
                 </div>
               </div>
@@ -376,10 +383,10 @@ export function DataSourcesClient({
                         onChange={(e) => setSyncInterval(Number(e.target.value))}
                         style={{ padding: '4px 6px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.78rem' }}
                       >
-                        <option value={1}>Every 1 min</option>
-                        <option value={3}>Every 3 min</option>
-                        <option value={5}>Every 5 min</option>
-                        <option value={15}>Every 15 min</option>
+                        <option value={1}>{tx("Mỗi phút", "Every 1 min")}</option>
+                        <option value={3}>{tx("Mỗi 3 phút", "Every 3 min")}</option>
+                        <option value={5}>{tx("Mỗi 5 phút", "Every 5 min")}</option>
+                        <option value={15}>{tx("Mỗi 15 phút", "Every 15 min")}</option>
                       </select>
                     </label>
                     <label style={{ fontSize: '0.76rem', color: '#475569', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -389,10 +396,10 @@ export function DataSourcesClient({
                         onChange={(e) => setImportCutoff(e.target.value)}
                         style={{ padding: '4px 6px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.78rem' }}
                       >
-                        <option value="all">Full History (All rows)</option>
-                        <option value="2026-09-01">Since 2026-09-01</option>
-                        <option value="180d">Last 180 days</option>
-                        <option value="90d">Last 90 days</option>
+                        <option value="all">{tx("Toàn bộ lịch sử", "Full History (All rows)")}</option>
+                        <option value="2026-09-01">{tx("Từ 01/09/2026", "Since 2026-09-01")}</option>
+                        <option value="180d">{tx("180 ngày qua", "Last 180 days")}</option>
+                        <option value="90d">{tx("90 ngày qua", "Last 90 days")}</option>
                       </select>
                     </label>
                     <button
@@ -468,7 +475,7 @@ export function DataSourcesClient({
             <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
                 <div>
-                  <h2 style={{ margin: 0, fontSize: '1rem' }}>Đối soát độ phủ Tracking &amp; Phân bổ Học phí (Tracking Coverage Reconciliation)</h2>
+                  <h2 style={{ margin: 0, fontSize: '1rem' }}>Độ phủ mã theo dõi và phân bổ học phí</h2>
                   <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748b' }}>{coverage.policy}</p>
                 </div>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -494,7 +501,7 @@ export function DataSourcesClient({
                   </div>
                 </div>
                 <div className="v5-kpi">
-                  <div className="v5-kpi-label">Contact MKT C3 đã map xác thực</div>
+                  <div className="v5-kpi-label">{tx("C3 tiếp thị đã đối chiếu mã", "Contact MKT C3 đã map xác thực")}</div>
                   <div className="v5-kpi-value">
                     {coverage.contacts.mappedVerified.toLocaleString('vi-VN')} / {coverage.contacts.totalMktContacts.toLocaleString('vi-VN')}
                   </div>
@@ -550,7 +557,7 @@ export function DataSourcesClient({
             </section>
           )}
           <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
-            <h2 style={{ margin: '0 0 8px', fontSize: '1rem' }}>7-Tier Ad Tracking &amp; Business Classification Map</h2>
+            <h2 style={{ margin: '0 0 8px', fontSize: '1rem' }}>{tx('Đối chiếu mã theo dõi và phân loại kinh doanh', 'Ad Tracking & Business Classification Map')}</h2>
           <p style={{ margin: '0 0 12px', fontSize: '0.8rem', color: '#64748b' }}>
             Tier 1/3 exact matches auto-verify. Tier 5/6 suggestions never allocate revenue until confirmed by Owner below.
           </p>
@@ -558,20 +565,20 @@ export function DataSourcesClient({
             <table className="v5-table">
               <thead>
                 <tr>
-                  <th>Tracking Key (Sheets)</th>
-                  <th>Platform</th>
-                  <th>Matched Ad / Campaign</th>
-                  <th>Tier</th>
-                  <th>Product / Market / Marketer</th>
-                  <th>Status</th>
-                  <th className="is-num">Action</th>
+                  <th>{tx("Mã theo dõi trong Sheets", "Tracking Key (Sheets)")}</th>
+                  <th>{tx("Nền tảng", "Platform")}</th>
+                  <th>{tx("Quảng cáo hoặc chiến dịch khớp", "Matched Ad / Campaign")}</th>
+                  <th>{tx("Mức khớp", "Tier")}</th>
+                  <th>{tx("Sản phẩm / Thị trường / Nhân viên tiếp thị", "Product / Market / Marketer")}</th>
+                  <th>{tx("Trạng thái", "Status")}</th>
+                  <th className="is-num">{tx("Thao tác", "Action")}</th>
                 </tr>
               </thead>
               <tbody>
                 {trackingRows.length === 0 ? (
                   <tr>
                     <td colSpan={7} style={{ textAlign: 'center', padding: 24, color: '#64748b' }}>
-                      Sync Marketing or Sale data first to populate tracking keys.
+                      {tx("Đồng bộ dữ liệu tiếp thị hoặc tư vấn để có mã theo dõi.", "Sync Marketing or Sale data first to populate tracking keys.")}
                     </td>
                   </tr>
                 ) : (
@@ -597,7 +604,7 @@ export function DataSourcesClient({
                             disabled={busy === `map:${row.tracking_key}`}
                             onClick={() => void verifyTrackingRow(row, 'verified')}
                           >
-                            Confirm
+                            {tx("Xác nhận", "Confirm")}
                           </button>
                         ) : (
                           <button
@@ -606,7 +613,7 @@ export function DataSourcesClient({
                             disabled={busy === `map:${row.tracking_key}`}
                             onClick={() => void verifyTrackingRow(row, 'rejected')}
                           >
-                            Unlink
+                            {tx("Gỡ liên kết", "Unlink")}
                           </button>
                         )}
                       </td>
@@ -622,23 +629,23 @@ export function DataSourcesClient({
 
       {tab === 'quality' && (
         <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
-          <h2 style={{ margin: '0 0 10px', fontSize: '1rem' }}>Data Quality &amp; Spreadsheet Reconciliation Checks</h2>
+          <h2 style={{ margin: '0 0 10px', fontSize: '1rem' }}>{tx('Kiểm tra chất lượng dữ liệu và đối soát bảng tính', 'Data Quality & Spreadsheet Reconciliation')}</h2>
           <div className="v5-table-wrap">
             <table className="v5-table">
               <thead>
                 <tr>
-                  <th>Severity</th>
-                  <th>Source</th>
-                  <th>Category</th>
-                  <th>Issue</th>
-                  <th className="is-num">Affected</th>
+                  <th>{tx("Mức độ", "Severity")}</th>
+                  <th>{tx("Nguồn", "Source")}</th>
+                  <th>{tx("Nhóm lỗi", "Category")}</th>
+                  <th>{tx("Vấn đề", "Issue")}</th>
+                  <th className="is-num">{tx("Số dòng ảnh hưởng", "Affected")}</th>
                 </tr>
               </thead>
               <tbody>
                 {qualityChecks.length === 0 ? (
                   <tr>
                     <td colSpan={5} style={{ textAlign: 'center', padding: 24, color: '#64748b' }}>
-                      No data quality issues logged yet.
+                      {tx("Chưa ghi nhận lỗi chất lượng dữ liệu.", "No data quality issues logged yet.")}
                     </td>
                   </tr>
                 ) : (

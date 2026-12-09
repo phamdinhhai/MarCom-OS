@@ -88,7 +88,7 @@ RATIO_FIELDS = (
     "video_completion_rate",
 )
 
-NON_ADDITIVE_FIELDS = ("reach", "frequency", "avg_watch_time")
+DELIVERY_FIELDS = ("reach", "reach_daily_sum", "frequency", "avg_watch_time")
 
 COLUMN_LABELS = {
     "provider": "Platform",
@@ -107,12 +107,12 @@ COLUMN_LABELS = {
     "currency": "Currency",
     "report_date": "Date",
     "breakdown_value": "Breakdown",
-    "spend": "Spend",
+    "spend": "Chi tiêu",
     "impressions": "Impressions",
-    "reach": "Reach",
+    "reach": "C1 (Reach)",
     "frequency": "Frequency",
     "cpm": "CPM",
-    "clicks": "Clicks",
+    "clicks": "C2 (Click)",
     "link_clicks": "Link Clicks",
     "outbound_clicks": "Outbound Clicks",
     "landing_page_views": "Landing Page Views",
@@ -224,13 +224,14 @@ def _new_bucket() -> dict:
         "dates": set(),
         "currencies": set(),
         "sums": {k: None for k in ALL_ADDITIVE_FIELDS},
-        "single_reach": None,
+        "reach_sum": None,
+        "reach_incomplete": False,
         "single_frequency": None,
         "single_avg_watch_time": None,
     }
 
 
-def _accumulate(bucket: dict, row: dict):
+def _accumulate(bucket: dict, row: dict, *, rolled_up: bool = False):
     bucket["row_count"] += 1
     d = row.get("report_date") or row.get("source_date")
     if d:
@@ -253,13 +254,22 @@ def _accumulate(bucket: dict, row: dict):
         if val is not None:
             bucket["sums"][field] = (bucket["sums"][field] or 0.0) + val
 
+    reach = _to_float(row.get("reach"))
+    impressions = _to_float(row.get("impressions"))
+    if reach is not None:
+        bucket["reach_sum"] = (bucket["reach_sum"] or 0.0) + reach
+    elif rolled_up:
+        bucket["reach_incomplete"] |= bool(row.get("_reach_incomplete"))
+    elif impressions is None or impressions > 0:
+        bucket["reach_incomplete"] = True
+
     if bucket["row_count"] == 1:
-        bucket["single_reach"] = _to_float(row.get("reach"))
-        bucket["single_frequency"] = _to_float(row.get("frequency"))
+        frequency = _to_float(row.get("frequency"))
+        if frequency is None and not rolled_up:
+            frequency = _safe_div(impressions, reach)
+        bucket["single_frequency"] = frequency
         bucket["single_avg_watch_time"] = _to_float(extra.get("avg_watch_time"))
     else:
-        # Non-additive across multiple rows/days/entities -> NEVER falsely sum!
-        bucket["single_reach"] = None
         bucket["single_frequency"] = None
         bucket["single_avg_watch_time"] = None
 
@@ -271,14 +281,10 @@ def finalize_metrics(bucket: dict) -> dict:
     for field in ALL_ADDITIVE_FIELDS:
         out[field] = s[field]
 
-    # Non-additive metrics preserved strictly only on single-row exact grain
-    out["reach"] = bucket["single_reach"]
-    if bucket["single_frequency"] is not None:
-        out["frequency"] = bucket["single_frequency"]
-    elif out["reach"] is not None and out["reach"] > 0 and out["impressions"] is not None:
-        out["frequency"] = out["impressions"] / out["reach"]
-    else:
-        out["frequency"] = None
+    out["reach"] = None if bucket["reach_incomplete"] else bucket["reach_sum"]
+    # Compatibility for callers and reports saved before the column was unified.
+    out["reach_daily_sum"] = out["reach"]
+    out["frequency"] = bucket["single_frequency"]
     out["avg_watch_time"] = bucket["single_avg_watch_time"]
 
     # Ratios recomputed strictly from summed numerators / denominators
@@ -329,7 +335,7 @@ def compute_deltas(current: dict, previous: dict | None) -> dict:
     if not previous:
         return {}
     deltas = {}
-    for k in ALL_ADDITIVE_FIELDS + RATIO_FIELDS + NON_ADDITIVE_FIELDS:
+    for k in ALL_ADDITIVE_FIELDS + RATIO_FIELDS + DELIVERY_FIELDS:
         c = _to_float(current.get(k))
         p = _to_float(previous.get(k))
         if c is None or p is None:
@@ -483,7 +489,7 @@ def _sort_rows(rows: list[dict], sort_field: str, direction: str) -> list[dict]:
         s = str(val).lower()
         return (0, 0.0, s)
 
-    if sort_field in ALL_ADDITIVE_FIELDS + RATIO_FIELDS + NON_ADDITIVE_FIELDS or sort_field in ("associated_ads_count", "daily_budget", "lifetime_budget", "video_duration_sec"):
+    if sort_field in ALL_ADDITIVE_FIELDS + RATIO_FIELDS + DELIVERY_FIELDS or sort_field in ("associated_ads_count", "daily_budget", "lifetime_budget", "video_duration_sec"):
         return sorted(rows, key=key_fn)
 
     non_null = [r for r in rows if r.get(sort_field) not in (None, "")]
@@ -796,6 +802,7 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None) -> dict:
             row_data = dict(meta_by_bucket[bkey])
             metrics = finalize_metrics(b)
             row_data.update(metrics)
+            row_data["_reach_incomplete"] = b["reach_incomplete"]
             row_data["_bucket_key"] = "|".join(str(x) for x in bkey)
             out_rows.append(row_data)
 
@@ -829,13 +836,14 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None) -> dict:
         for k in CORE_ADDITIVE_FIELDS:
             b_synth[k] = r.get(k)
         b_synth["reach"] = r.get("reach")
+        b_synth["_reach_incomplete"] = r["_reach_incomplete"]
         b_synth["frequency"] = r.get("frequency")
-        _accumulate(total_bucket, b_synth)
+        _accumulate(total_bucket, b_synth, rolled_up=True)
         ck = str(r.get("currency") or "VND").upper()
         if ck != "MIXED":
             if ck not in currency_totals_buckets:
                 currency_totals_buckets[ck] = _new_bucket()
-            _accumulate(currency_totals_buckets[ck], b_synth)
+            _accumulate(currency_totals_buckets[ck], b_synth, rolled_up=True)
 
     totals = finalize_metrics(total_bucket)
 
@@ -855,7 +863,10 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None) -> dict:
             }
             for k in CORE_ADDITIVE_FIELDS:
                 c_synth[k] = cr.get(k)
-            _accumulate(cmp_total_bucket, c_synth)
+            c_synth["reach"] = cr.get("reach")
+            c_synth["_reach_incomplete"] = cr["_reach_incomplete"]
+            c_synth["frequency"] = cr.get("frequency")
+            _accumulate(cmp_total_bucket, c_synth, rolled_up=True)
         cmp_totals = finalize_metrics(cmp_total_bucket)
 
     # Attach per-row comparison deltas
@@ -863,6 +874,7 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None) -> dict:
         if cmp_from and cmp_to and r["_bucket_key"] in cmp_by_key:
             r["comparison"] = compute_deltas(r, cmp_by_key[r["_bucket_key"]])
         r.pop("_bucket_key", None)
+        r.pop("_reach_incomplete", None)
 
     sorted_rows = _sort_rows(filtered_rows, sort_field, sort_dir)
     total_count = len(sorted_rows)
@@ -885,16 +897,36 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None) -> dict:
         for er in sorted(account_names.values(), key=lambda x: (x["provider"], x.get("name") or x["account_id"]))
     ]
 
+    # Validate prior-period day coverage before reporting percentage deltas (prevents misleading +3977% on partial history)
+    curr_days = len(time_series)
+    prior_days = len(cmp_series)
+    comparison_coverage = None
+    safe_deltas = {}
+    if cmp_from and cmp_to:
+        min_required_prior = max(2, int(curr_days * 0.5)) if curr_days >= 3 else 1
+        complete_cmp = prior_days >= min_required_prior and prior_days > 0
+        comparison_coverage = {
+            "currentDays": curr_days,
+            "priorDays": prior_days,
+            "complete": complete_cmp,
+            "note": None if complete_cmp else f"Kỳ trước mới có {prior_days}/{curr_days} ngày dữ liệu — ẩn % tăng trưởng để tránh sai lệch.",
+        }
+        safe_deltas = compute_deltas(totals, cmp_totals) if complete_cmp else {}
+        if not complete_cmp:
+            for r in filtered_rows:
+                r.pop("comparison", None)
+
     return {
         "entityLevel": entity_level,
         "groupBy": group_by,
         "platforms": platforms,
         "dateRange": {"from": date_from, "to": date_to},
         "compareRange": {"from": cmp_from, "to": cmp_to} if (cmp_from and cmp_to) else None,
+        "comparisonCoverage": comparison_coverage,
         "sourceType": source_type,
         "totals": totals,
         "comparisonTotals": cmp_totals,
-        "deltas": compute_deltas(totals, cmp_totals),
+        "deltas": safe_deltas,
         "currencyBreakdown": {k: finalize_metrics(v) for k, v in currency_totals_buckets.items()},
         "timeSeries": time_series,
         "comparisonTimeSeries": cmp_series,
@@ -912,7 +944,7 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None) -> dict:
 def export_v5_csv(report: dict, columns: list[str] | None = None) -> bytes:
     """Generates a UTF-8 BOM CSV file across all rows returned by query_v5_ads(exportAll=True)."""
     rows = report.get("rows") or []
-    cols = columns or _default_export_columns(report.get("entityLevel", "campaign"), report.get("groupBy", "entity"))
+    cols = _export_columns(report, columns)
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow([COLUMN_LABELS.get(c, c) for c in cols])
@@ -933,6 +965,11 @@ def export_v5_csv(report: dict, columns: list[str] | None = None) -> bytes:
     return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
 
+def _export_columns(report: dict, columns: list[str] | None) -> list[str]:
+    requested = columns or _default_export_columns(report.get("entityLevel", "campaign"), report.get("groupBy", "entity"))
+    return list(dict.fromkeys("reach" if column == "reach_daily_sum" else column for column in requested))
+
+
 def _default_export_columns(entity_level: str, group_by: str) -> list[str]:
     if group_by in ("date", "week", "month"):
         base = ["report_date"]
@@ -950,7 +987,7 @@ def _default_export_columns(entity_level: str, group_by: str) -> list[str]:
         base = ["provider", "account_name", "parent_campaign_name", "parent_adset_name", "entity_id", "name", "status", "currency"]
     else:
         base = ["provider", "account_name", "entity_id", "name", "ad_format", "associated_ads_count", "currency"]
-    return base + ["spend", "impressions", "reach", "frequency", "cpm", "clicks", "ctr", "cpc", "conversions", "cpa", "conversion_value", "roas"]
+    return base + ["spend", "reach", "clicks", "impressions", "frequency", "cpm", "ctr", "cpc", "conversions", "cpa", "conversion_value", "roas"]
 
 
 def _csv_cell(val) -> str:
@@ -1002,7 +1039,7 @@ def _build_sheet_xml(headers: list[str], data_rows: list[list]) -> str:
 def export_v5_xlsx(report: dict, columns: list[str] | None = None, report_title: str = "MarCom OS Ads Report") -> bytes:
     """Pure-stdlib OOXML .xlsx generator (zero external dependencies) with Report Data + Metadata sheets."""
     rows = report.get("rows") or []
-    cols = columns or _default_export_columns(report.get("entityLevel", "campaign"), report.get("groupBy", "entity"))
+    cols = _export_columns(report, columns)
     headers = [COLUMN_LABELS.get(c, c) for c in cols]
     data_rows = [[row.get(c) for c in cols] for row in rows]
 

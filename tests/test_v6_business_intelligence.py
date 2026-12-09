@@ -288,11 +288,14 @@ class V6BusinessIntelligenceTests(unittest.TestCase):
         self.assertFalse(dr_low["safeForAutoMutation"])
 
         facts = [
-            {"provider": "tiktok", "account_id": "a1", "entity_level": "campaign", "entity_id": "cmp_waste", "report_date": d_prev, "spend": 2500000, "impressions": 50000, "clicks": 200, "conversions": 0},
-            {"provider": "tiktok", "account_id": "a1", "entity_level": "campaign", "entity_id": "cmp_waste", "report_date": d_post, "spend": 1200000, "impressions": 30000, "clicks": 150, "conversions": 0},
+            {"provider": "tiktok", "account_id": "a1", "entity_level": "campaign", "entity_id": "cmp_waste", "report_date": d_prev, "spend": 2500000, "impressions": 50000, "reach": 42000, "clicks": 200, "conversions": 0},
+            {"provider": "tiktok", "account_id": "a1", "entity_level": "campaign", "entity_id": "cmp_waste", "report_date": d_post, "spend": 1200000, "impressions": 30000, "reach": 25000, "clicks": 150, "conversions": 0},
         ]
         ents = [{"provider": "tiktok", "account_id": "a1", "entity_level": "campaign", "entity_id": "cmp_waste", "name": "High Spend Zero C3", "currency": "VND"}]
-        actions = [{"id": "act-99", "provider": "tiktok", "entity_id": "cmp_waste", "action_type": "campaign:pause", "status": "blocked_read_only", "created_at": f"{(today - timedelta(days=4)).isoformat()}T08:00:00+00:00"}]
+        actions = [
+            {"id": "act-99", "provider": "tiktok", "entity_id": "cmp_waste", "action_type": "campaign:pause", "status": "executed", "created_at": f"{(today - timedelta(days=4)).isoformat()}T08:00:00+00:00"},
+            {"id": "act-100", "provider": "tiktok", "entity_id": "cmp_waste", "action_type": "campaign:pause", "status": "blocked_read_only", "created_at": f"{(today - timedelta(days=4)).isoformat()}T08:00:00+00:00"},
+        ]
 
         def mock_fetch(_tok, view, _sel, _ord=None, **_f):
             if view == "v_ad_fact_daily":
@@ -314,11 +317,19 @@ class V6BusinessIntelligenceTests(unittest.TestCase):
         diag = build_v7_optimization_diagnosis("tok", "t1", {"dateRange": {"from": d_prev, "to": today.isoformat()}}, fetcher=mock_fetch)
         self.assertGreaterEqual(diag["queueSummary"]["potentialWaste"], 1)
         self.assertIn("dataReadiness", diag)
+        self.assertEqual(diag["decisionQueue"][0]["observedMetrics"]["reach"], 67000.0)
+        waste = next(item for item in diag["decisionQueue"] if item["proposedActionType"] == "pause")
+        self.assertEqual(
+            waste["deepLink"],
+            f"/dashboard/marcom/explorer?level=campaign&platform=tiktok&accountId=a1&campaignId=cmp_waste&from={d_prev}&to={today.isoformat()}",
+        )
 
         bud = build_v7_budget_scenarios("tok", "t1", {"dateRange": {"from": d_prev, "to": today.isoformat()}, "totalTargetBudget": 100000000}, fetcher=mock_fetch)
         self.assertEqual(bud["planningBudget"], 100000000.0)
         self.assertEqual(bud["testingReserveBudget"], 15000000.0)
         self.assertGreaterEqual(len(bud["reductionCandidates"]), 1)
+        self.assertEqual(bud["reductionCandidates"][0]["reach"], 67000.0)
+        self.assertEqual(bud["platformAllocations"][0]["clicks"], 350.0)
 
         brief = generate_v7_proactive_briefing("tok", "t1", "daily", fetcher=mock_fetch, rpc_caller=mock_rpc)
         self.assertTrue(brief["ok"])
@@ -330,6 +341,27 @@ class V6BusinessIntelligenceTests(unittest.TestCase):
         self.assertTrue(ev["actions"][0]["evaluation_d1"]["mature"])
         self.assertTrue(ev["actions"][0]["evaluation_d3"]["mature"])
         self.assertFalse(ev["actions"][0]["evaluation_d7"]["mature"])
+        self.assertFalse(ev["actions"][1]["evaluation_d1"]["applicable"])
+
+    def test_v8_master_dictionaries_reject_ids_and_channel_tokens(self):
+        from v6_sheets_connector import _normalize_marketer, _normalize_sale
+
+        # Reject numeric customer IDs & header words in Sale filter
+        self.assertIsNone(_normalize_sale("420288655"))
+        self.assertIsNone(_normalize_sale("427894753"))
+        self.assertIsNone(_normalize_sale("Sale"))
+        self.assertIsNone(_normalize_sale("x"))
+        self.assertEqual(_normalize_sale("trangnl"), "trangnl")
+        self.assertEqual(_normalize_sale("khanhtk2"), "khanhkt2")
+
+        # Reject channel tokens & normalize aliases in Marketer filter
+        self.assertIsNone(_normalize_marketer("mess"))
+        self.assertIsNone(_normalize_marketer("FB"))
+        self.assertIsNone(_normalize_marketer("không"))
+        self.assertIsNone(_normalize_marketer("xx"))
+        self.assertEqual(_normalize_marketer("MKT xuandt"), "xuandt")
+        self.assertEqual(_normalize_marketer("tự tim"), "tự tìm")
+        self.assertEqual(_normalize_marketer("huynnn"), "huynn")
 
 
 if __name__ == "__main__":

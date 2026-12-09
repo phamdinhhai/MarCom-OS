@@ -5,7 +5,7 @@ import { listStoredMcpConnections } from '@/lib/cloud/mcp-connection-store';
 import { fetchV5Coverage, resolveV5EngineConfig } from '@/lib/marcom-v5';
 import { DataSyncClient } from './data-sync-client';
 
-export const metadata: Metadata = { title: 'Data Sync' };
+export const metadata: Metadata = { title: 'Đồng bộ dữ liệu' };
 export const dynamic = 'force-dynamic';
 
 export default async function DataSyncPage() {

@@ -70,3 +70,7 @@ For an approved CRM or n8n workflow, use an envelope with `schema_version`, `con
 | `payment` | Source payment reference, source order reference, currency and payment status. Amount and settled timestamp remain unknown without evidence. |
 
 Link evidence carries the referenced source, match method and observation time. An explicit source ID or approved mapping may link events. Ambiguous links stay unassigned. Conversation and lead references do not require message bodies, email or phone. Orders map to the single authorized revenue source, and platform conversion values stay in platform reporting. This defines the handoff for ATTR-01. No ingestion route is active for these event types.
+
+## Reach trong báo cáo quảng cáo V5
+
+`/reporting/v5/query` trả `reach` là tổng Reach theo ngày của các bản ghi trong phạm vi yêu cầu. Trường `reach_daily_sum` là bí danh tương thích. Tệp CSV/XLSX quy về một cột. Xem [ADR 0013](../adr/0013-reach-daily-sum.md).
