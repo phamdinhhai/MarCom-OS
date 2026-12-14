@@ -79,6 +79,7 @@ export function OptimizationClient({
   const [actProvider, setActProvider] = useState<'meta' | 'tiktok'>('tiktok');
   const [actLevel, setActLevel] = useState<'campaign' | 'adset' | 'ad'>('campaign');
   const [actEntityId, setActEntityId] = useState('');
+  const [actEntityName, setActEntityName] = useState('');
   const [actType, setActType] = useState<'pause' | 'resume' | 'adjust_budget'>('pause');
   const [actBudgetDelta, setActBudgetDelta] = useState<number | null>(null);
   const [actPreviewRes, setActPreviewRes] = useState<Record<string, unknown> | null>(null);
@@ -333,7 +334,7 @@ export function OptimizationClient({
 
   const runActionPreview = async (ownerConfirmed: boolean) => {
     if (!actEntityId.trim()) {
-      setError('Vui lòng nhập Entity ID (Campaign / Ad Set / Ad) để xem trước.');
+      setError('Vui lòng chọn một chiến dịch từ danh sách Việc cần xử lý để xem trước hành động.');
       return;
     }
     if (actType === 'adjust_budget' && (!actBudgetDelta || Math.abs(actBudgetDelta) > 20)) {
@@ -626,6 +627,7 @@ export function OptimizationClient({
                                 setActProvider(item.platform === 'meta' ? 'meta' : 'tiktok');
                                 setActLevel('campaign');
                                 setActEntityId(ent.entityId ?? '');
+                                setActEntityName(ent.name ?? ent.entityId ?? '');
                                 setActType(item.proposedActionType === 'adjust_budget' ? 'adjust_budget' : 'pause');
                                 setActBudgetDelta(null);
                                 setActPreviewRes(null);
@@ -956,33 +958,90 @@ export function OptimizationClient({
       {/* TAB 4: SEMI-AUTO ACTION PREVIEW & POST-ACTION EVALUATION (D1/D3/D7) */}
       {tab === 'actions' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <h2 style={{ margin: 0, fontSize: '1rem' }}>Xem trước hành động bán tự động &amp; Rào chắn an toàn</h2>
-            <p style={{ margin: 0, fontSize: '0.78rem', color: '#64748b' }}>
-              Mức điều chỉnh ngân sách tối đa là ±20% ở cấp chiến dịch hoặc nhóm quảng cáo. Hệ thống hiện ở chế độ chỉ đọc.
-            </p>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-              <select value={actProvider} onChange={(e) => setActProvider(e.target.value as 'meta' | 'tiktok')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
-                <option value="meta">Meta Ads</option>
-                <option value="tiktok">TikTok Ads</option>
-              </select>
-              <select value={actLevel} onChange={(e) => setActLevel(e.target.value as 'campaign' | 'adset' | 'ad')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
-                <option value="campaign">{tx("Chiến dịch", "Chiến dịch (Campaign)")}</option>
-                <option value="adset">{tx("Nhóm quảng cáo", "Nhóm QC (Ad Set / Ad Group)")}</option>
-                <option value="ad">{tx("Quảng cáo (không chỉnh ngân sách)", "Quảng cáo (Ad · Không chỉnh ngân sách)")}</option>
-              </select>
-              <input value={actEntityId} onChange={(e) => setActEntityId(e.target.value)} placeholder="Nhập Entity ID (VD: 1879733006743697)" style={{ minWidth: 230, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
-              <select value={actType} onChange={(e) => setActType(e.target.value as 'pause' | 'resume' | 'adjust_budget')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
-                <option value="pause">{tx("Tạm dừng", "Tạm dừng (Pause)")}</option>
-                <option value="resume">{tx("Bật lại", "Bật lại (Resume)")}</option>
-                <option value="adjust_budget">Điều chỉnh ngân sách (±20%)</option>
-              </select>
-              {actType === 'adjust_budget' && (
-                <input type="number" aria-label="Mức điều chỉnh ngân sách (%)" min={-20} max={20} placeholder="± %" value={actBudgetDelta ?? ''} onChange={(e) => setActBudgetDelta(e.target.value === '' ? null : e.target.valueAsNumber)} style={{ width: 90, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
-              )}
-              <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null} onClick={() => void runActionPreview(false)}>Xem trước</button>
-              <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void runActionPreview(true)}>{tx("Xác nhận xem trước", "Xác nhận (Cổng Read-Only)")}</button>
+          <section style={{ background: '#fff', border: '1px solid #d6dbe3', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1rem' }}>Xem trước hành động bán tự động &amp; Rào chắn an toàn</h2>
+                <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748b' }}>
+                  Chọn trực tiếp thực thể từ hàng đợi quyết định (không cần nhập mã Entity ID thủ công). Ngân sách tối đa ±20% ở cấp chiến dịch/nhóm QC; chế độ chỉ đọc mặc định.
+                </p>
+              </div>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setTab('queue')}>
+                ← Chọn từ Việc cần xử lý
+              </button>
             </div>
+            {(() => {
+              const selectableEntities = decisionQueue
+                .map((q: Record<string, unknown>) => {
+                  const ent = q.entity as { entityId?: string; name?: string } | undefined;
+                  if (!ent?.entityId) return null;
+                  return {
+                    entityId: ent.entityId,
+                    name: ent.name || String(q.title || ent.entityId),
+                    platform: q.platform === 'meta' ? ('meta' as const) : ('tiktok' as const),
+                    title: String(q.title ?? ''),
+                  };
+                })
+                .filter((x): x is { entityId: string; name: string; platform: 'meta' | 'tiktok'; title: string } => Boolean(x));
+
+              return (
+                <>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                    <select
+                      aria-label="Chọn đối tượng quảng cáo từ hàng đợi quyết định"
+                      value={actEntityId}
+                      onChange={(e) => {
+                        const chosen = selectableEntities.find((x) => x.entityId === e.target.value);
+                        setActEntityId(e.target.value);
+                        if (chosen) {
+                          setActProvider(chosen.platform);
+                          setActEntityName(chosen.name);
+                          setActLevel('campaign');
+                        }
+                      }}
+                      style={{ minWidth: 280, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
+                    >
+                      <option value="">
+                        {selectableEntities.length > 0
+                          ? '-- Chọn chiến dịch từ Việc cần xử lý --'
+                          : '-- Chưa có chiến dịch nào trong hàng đợi --'}
+                      </option>
+                      {actEntityId && !selectableEntities.some((x) => x.entityId === actEntityId) ? (
+                        <option value={actEntityId}>
+                          [{actProvider === 'meta' ? 'Meta' : 'TikTok'}] {actEntityName || actEntityId}
+                        </option>
+                      ) : null}
+                      {selectableEntities.map((ent) => (
+                        <option key={`${ent.platform}-${ent.entityId}`} value={ent.entityId}>
+                          [{ent.platform === 'meta' ? 'Meta' : 'TikTok'}] {ent.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select value={actLevel} onChange={(e) => setActLevel(e.target.value as 'campaign' | 'adset' | 'ad')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
+                      <option value="campaign">Chiến dịch</option>
+                      <option value="adset">Nhóm quảng cáo</option>
+                      <option value="ad">Quảng cáo (không chỉnh ngân sách)</option>
+                    </select>
+                    <select value={actType} onChange={(e) => setActType(e.target.value as 'pause' | 'resume' | 'adjust_budget')} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
+                      <option value="pause">Tạm dừng</option>
+                      <option value="resume">Bật lại</option>
+                      <option value="adjust_budget">Điều chỉnh ngân sách (±20%)</option>
+                    </select>
+                    {actType === 'adjust_budget' && (
+                      <input type="number" aria-label="Mức điều chỉnh ngân sách (%)" min={-20} max={20} placeholder="± %" value={actBudgetDelta ?? ''} onChange={(e) => setActBudgetDelta(e.target.value === '' ? null : e.target.valueAsNumber)} style={{ width: 90, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
+                    )}
+                    <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null || !actEntityId} onClick={() => void runActionPreview(false)}>Xem trước</button>
+                    <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null || !actEntityId} onClick={() => void runActionPreview(true)}>Xác nhận xem trước</button>
+                  </div>
+                  {actEntityId ? (
+                    <div style={{ fontSize: '0.78rem', color: '#475569' }}>
+                      Thực thể gắn tự động: <strong>{actEntityName || actEntityId}</strong> · Nền tảng:{' '}
+                      <strong>{actProvider === 'meta' ? 'Meta Ads' : 'TikTok Ads'}</strong> · Mã nền tảng: <code>{actEntityId}</code>
+                    </div>
+                  ) : null}
+                </>
+              );
+            })()}
             {actPreviewRes && (
               <div style={{ padding: 10, background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: '0.78rem' }}>
                 <div>Trạng thái: <strong>{String(actPreviewRes.status)}</strong> · Khóa Idempotency: <code>{String(actPreviewRes.idempotencyKey)}</code></div>

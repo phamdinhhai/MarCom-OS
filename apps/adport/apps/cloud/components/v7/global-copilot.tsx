@@ -290,14 +290,7 @@ export function GlobalCopilotBar() {
           </div>
         )}
       </div>
-      <div className="v7-locale-switch" role="group" aria-label="Ngôn ngữ hiển thị">
-        <button type="button" className={locale === 'vi' ? 'is-active' : ''} onClick={() => setLocale('vi')}>
-          VI
-        </button>
-        <button type="button" className={locale === 'en' ? 'is-active' : ''} onClick={() => setLocale('en')}>
-          EN
-        </button>
-      </div>
+      {/* Owner Decision 4 (V9.0): Hide incomplete EN toggle; keep LocaleProvider/lib/i18n architecture intact for future English parity. */}
       <button
         type="button"
         className="v7-copilot-trigger"

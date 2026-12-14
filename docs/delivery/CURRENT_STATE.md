@@ -1,5 +1,23 @@
 # Current state — handoff snapshot
 
+## 2026-12-14 · V9.0 Gate C Production Rollout (`V9-03..V9-07` IMPLEMENTED & VERIFIED · Gate B `V9-02` PASS · `V9-08` REVIEW chờ UAT live trên Docker)
+
+- Chủ sở hữu đã chính thức phê duyệt **Gate B (`V9-02` → `PASS`)**, chốt 4 quyết định chính sách sản phẩm và xác nhận giữ **định dạng bảng 2 tầng kiểu Excel** cho chế độ **`Song song hai chiều`** (`Theo ngày SX C3` xanh lam | `Theo ngày đạt Level` xanh lá, các trường con ở dưới).
+- Đã hoàn tất triển khai trọn bộ **5 lát cắt dọc Gate C lên các route sản xuất** (bảo toàn 100% dữ liệu PostgreSQL, `.marcom-vault/`, quyền chỉ đọc `V7-07` và trạng thái tắt Docker Desktop để giữ dung lượng ổ C):
+  1. **Slice 1 (`V9-07` — Shell 6 khu vực, ẩn `EN` & Dữ liệu & Kết nối 100% tiếng Việt):**
+     - Chuẩn hóa điều hướng 6 khu vực trong `components/nav.tsx` & `lib/i18n/vi.ts` (`Tổng quan` · `Báo cáo` [`Hiệu quả Marketing`, `Hiệu quả Sale`, `Doanh thu`, `Báo cáo của tôi`] · `Quảng cáo` [`Quản lý quảng cáo`, `Nội dung quảng cáo`] · `Hành động & Hệ thống` [`Trung tâm tối ưu`, `Dữ liệu & Kết nối`, `Cài đặt`]) — không có mục Cohort rời ở sidebar.
+     - Tạm ẩn nút đổi `EN` bán phần trong `components/v7/global-copilot.tsx` nhưng giữ nguyên kiến trúc `LocaleProvider`/`lib/i18n/` cho tương lai.
+     - Hợp nhất quản trị Meta Ads & TikTok Ads (đọc theo đúng `tenant.organizationId` qua `listStoredMcpConnections`, kèm ma trận tài khoản & trạng thái `Chưa đủ dữ liệu` cho các TK bị chặn MCP) ngay trong `/dashboard/marcom/sources` (`page.tsx` + `data-sources-client.tsx`).
+  2. **Slice 2 (`V9-03` — Tổng quan ưu tiên hành động & 4 khối Ads thu gọn):**
+     - Nâng cấp `app/dashboard/marcom/overview-client.tsx` bổ sung dải **`Ưu tiên xử lý hôm nay`** (tách *Vấn đề quảng cáo* có nút 1 chạm `Điều tra ngay →` sang Marketing lọc sẵn `Vượt ngưỡng`, vs *Cảnh báo dữ liệu* trỏ thẳng `Dữ liệu & Kết nối`), và đưa cả 4 khối Ads bảo lưu (`So sánh Meta Ads & TikTok Ads`, `Hiệu quả theo tài khoản`, `Chiến dịch chi tiêu cao nhất`, `Quảng cáo nổi bật`) vào nhóm `<details>` thu gọn gọn gàng tuân thủ đúng bộ lọc hiện tại khi mở rộng.
+  3. **Slice 3 (`V9-03` & `V9-04` — Marketing `Ngày tạo C3` + Excel 2 tầng, Sale + Cohort nhúng, Doanh thu 2 trục, Thư viện Báo cáo của tôi):**
+     - `components/v5/business-workspace.tsx`: Marketing mặc định **`Ngày tạo C3`**, 1 chạm chuyển **`Ngày đạt Level`** (tách biệt `Ngày thanh toán`) hoặc **`Song song hai chiều`** giữ nguyên **bảng 2 tầng kiểu Excel (`v5-th-group-row`)**; nhúng tab **`Chuyển đổi theo thời gian (D1–D30)`** vào **CẢ** `Hiệu quả Marketing` và `Hiệu quả Sale`; nâng cấp `RevenuePanel` thành **2 trục độc lập** (`Ngày thanh toán / Ngày tạo C3` × `Tất cả / Đã gán Ads xác thực / Chưa liên kết Ads`, `Δ = 0 đ`); cập nhật chú giải 4 nhãn KPI chuẩn (`Đạt KPI · Theo dõi · Vượt ngưỡng · Chưa đủ dữ liệu`).
+     - `/dashboard/marcom/reports/saved` (`saved-library-client.tsx` + `page.tsx`): thay trình khám phá trùng lặp bằng **Thư viện Báo cáo của tôi** gọn nhẹ — bấm **`Mở báo cáo`** mở thẳng không gian Marketing/Sale/Explorer kèm `?bao-cao=...` đã khôi phục.
+  4. **Slice 4 (`V9-05` — Trung tâm tối ưu bỏ nhập Entity ID thủ công):**
+     - `app/dashboard/marcom/optimization/optimization-client.tsx`: gỡ bỏ hoàn toàn ô gõ tay `Nhập Entity ID (...)`, thay bằng bộ chọn thực thể tự động gắn trực tiếp với `decisionQueue`, hiển thị thực thể gắn sẵn và giữ rào chắn chỉ đọc `V7-07`.
+- **Kiểm thử Gate C:** `tsc --noEmit` **0 lỗi**, Cloud Vitest **8 files / 55/55 PASS** (gồm `test/v9-gate-c-production.test.tsx`), Python `pytest tests/` **85/85 PASS**, `npm.cmd run build` **PASS (63/63 routes)**.
+- **Bước cuối Gate D (`V9-08`):** Khi bạn sẵn sàng bật lại Docker Desktop, chạy `python scripts/start_product.py` và kiểm tra trực tiếp ứng dụng sản xuất tại `http://localhost:3110/dashboard/marcom` để chốt nghiệm thu UAT live `V9-08`.
+
 ## 2026-12-14 · V9.0 Gate B Review Package, P0 16-Account Coverage Audit & Symmetric KPI Guards · REVIEW (Chờ Owner phê duyệt Gate B)
 
 - Nền `9c89b25`. Thực hiện trọn bộ chỉ dẫn **Gate B Review & Pre-Rollout Correction Directive** (chưa mở Gate C, giữ nguyên V8.4 sản xuất và trạng thái tắt Docker Desktop để bảo toàn ổ C):

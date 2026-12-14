@@ -5,13 +5,15 @@ import { createContext, createElement, useContext, useEffect, useState } from 'r
 export type Locale = 'vi' | 'en';
 
 export const VI_DICT: Record<string, string> = {
-  // Navigation Groups (V8.3 Canonical IA)
+  // Navigation Groups (V9.0 Canonical 6-Area IA)
   'nav.group.executive': 'Điều hành',
-  'nav.group.analytics': 'Phân tích',
+  'nav.group.reports': 'Báo cáo',
+  'nav.group.ads': 'Quảng cáo',
+  'nav.group.analytics': 'Báo cáo',
   'nav.group.workspace': 'Không gian làm việc',
-  'nav.group.optimization': 'Tối ưu',
-  'nav.group.system': 'Hệ thống',
-  'nav.group.data': 'Hệ thống',
+  'nav.group.optimization': 'Hành động & Hệ thống',
+  'nav.group.system': 'Hành động & Hệ thống',
+  'nav.group.data': 'Hành động & Hệ thống',
 
   // Navigation Items
   'nav.overview': 'Tổng quan',

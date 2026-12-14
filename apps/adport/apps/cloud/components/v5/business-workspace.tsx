@@ -297,9 +297,10 @@ export function BusinessCoverage({ report }: { report?: BusinessReport }) {
       {report?.summary.currency && typeof report.summary.currency === 'string' ? <span className="business-meta-pill">{report.summary.currency}</span> : null}
       {report?.asOfDate && <span className="business-meta-pill">Chốt cohort {viDate(report.asOfDate)}</span>}
       <span className="business-kpi-legend" title="PL <28% / 28–30% / >30% · Giá C2B <70k / 70–90k / >90k · Giá C3 <180k / 180–200k / >200k">
-        <i className="is-good">●</i> Đạt
+        <i className="is-good">●</i> Đạt KPI
         <i className="is-warn">●</i> Theo dõi
         <i className="is-bad">●</i> Vượt ngưỡng
+        <span style={{ color: '#64748b', marginLeft: 4 }}>· Chưa đủ dữ liệu</span>
       </span>
       {notes.length > 0 && (
         <details>
@@ -522,7 +523,8 @@ function RevenuePanel({
   filters: FilterValues;
   onUnsupported?: (items: { field: string; label: string; reason: string }[]) => void;
 }) {
-  const [revMode, setRevMode] = useState<'all' | 'payment_date' | 'cohort' | 'mapped_ads'>('all');
+  const [timeAxis, setTimeAxis] = useState<'payment_date' | 'cohort'>('payment_date');
+  const [attrScope, setAttrScope] = useState<'all_collected' | 'attributed_verified' | 'unmapped'>('all_collected');
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -579,53 +581,62 @@ function RevenuePanel({
     <section className={loading ? 'business-panel is-fetching' : 'business-panel'}>
       <div className="business-section-head">
         <div>
-          <h2>Doanh thu 3 góc nhìn &amp; Đối soát phân bổ</h2>
+          <h2>Doanh thu &amp; Đối soát phân bổ (2 trục độc lập)</h2>
           <p className="business-section-hint">
-            Tách biệt Thực thu theo ngày thanh toán, Doanh thu theo cohort tạo C3 và Doanh thu gắn Ads xác thực (không cộng gộp 2 góc nhìn thời gian khác nhau).
+            Chọn độc lập Góc nhìn thời gian (Ngày thanh toán vs Ngày tạo C3) và Phạm vi doanh thu (Tất cả / Đã gán Ads xác thực / Chưa liên kết) — không cộng gộp dòng tiền theo ngày thu với doanh thu cohort.
           </p>
         </div>
-        <div className="business-segmented" role="tablist" aria-label="Góc nhìn doanh thu">
-          {([
-            ['all', 'Đối soát 3 góc nhìn'],
-            ['payment_date', '1. Theo ngày thu'],
-            ['cohort', '2. Theo cohort C3'],
-            ['mapped_ads', '3. Theo quảng cáo'],
-          ] as const).map(([key, label]) => (
-            <button key={key} type="button" role="tab" aria-selected={revMode === key} className={revMode === key ? 'is-active' : undefined} onClick={() => setRevMode(key)}>
-              {label}
+        <div className="business-inline" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div className="business-segmented" role="tablist" aria-label="Trục 1: Góc nhìn thời gian doanh thu">
+            <button type="button" role="tab" aria-selected={timeAxis === 'payment_date'} className={timeAxis === 'payment_date' ? 'is-active' : undefined} onClick={() => setTimeAxis('payment_date')}>
+              Ngày thanh toán (Dòng tiền)
             </button>
-          ))}
+            <button type="button" role="tab" aria-selected={timeAxis === 'cohort'} className={timeAxis === 'cohort' ? 'is-active' : undefined} onClick={() => setTimeAxis('cohort')}>
+              Ngày tạo C3 (Cohort)
+            </button>
+          </div>
+          <div className="business-segmented" role="tablist" aria-label="Trục 2: Phạm vi phân bổ doanh thu">
+            <button type="button" role="tab" aria-selected={attrScope === 'all_collected'} className={attrScope === 'all_collected' ? 'is-active' : undefined} onClick={() => setAttrScope('all_collected')}>
+              Tất cả thực thu
+            </button>
+            <button type="button" role="tab" aria-selected={attrScope === 'attributed_verified'} className={attrScope === 'attributed_verified' ? 'is-active' : undefined} onClick={() => setAttrScope('attributed_verified')}>
+              Đã gán Ads xác thực
+            </button>
+            <button type="button" role="tab" aria-selected={attrScope === 'unmapped'} className={attrScope === 'unmapped' ? 'is-active' : undefined} onClick={() => setAttrScope('unmapped')}>
+              Chưa liên kết Ads
+            </button>
+          </div>
         </div>
       </div>
 
       <div className="business-summary">
         <div className="business-summary-group is-primary">
           <h3>
-            Tổng hợp 3 góc nhìn
+            Phương trình đối soát ({timeAxis === 'payment_date' ? 'Theo ngày thanh toán' : 'Theo ngày tạo C3'})
             {recon?.balanced && <span className="business-meta-pill" style={{ marginLeft: 8, color: '#15803d', background: '#ecfdf3' }}>✓ Đối soát cân bằng (Δ = 0 đ)</span>}
           </h3>
           <dl>
             <div>
-              <dt>1. Thực thu theo ngày ({typeof data?.paymentTransactions === 'number' ? `${data.paymentTransactions} GD` : '—'})</dt>
+              <dt>1. Thực thu theo ngày thanh toán ({typeof data?.paymentTransactions === 'number' ? `${data.paymentTransactions} GD` : '—'})</dt>
               <dd>{formatMetricValue('spend', paymentDateTotal, 'VND', 'vi')}</dd>
             </div>
             <div>
-              <dt>2. Theo Cohort Contact C3</dt>
+              <dt>2. Doanh thu theo ngày tạo C3 (Cohort)</dt>
               <dd>{formatMetricValue('spend', cohortTotal, 'VND', 'vi')}</dd>
             </div>
             <div>
-              <dt>3. Đã gán Ads xác thực</dt>
+              <dt>Đã gán Ads xác thực</dt>
               <dd>{formatMetricValue('spend', mappedAdsTotal, 'VND', 'vi')}</dd>
             </div>
             <div>
-              <dt>Chưa gán Ads (giữ riêng)</dt>
+              <dt>Chưa liên kết Ads (giữ riêng)</dt>
               <dd>{formatMetricValue('spend', unmappedPaymentTotal, 'VND', 'vi')}</dd>
             </div>
           </dl>
         </div>
       </div>
 
-      {(revMode === 'all' || revMode === 'payment_date') && byPaymentDate.length > 0 && (
+      {timeAxis === 'payment_date' && attrScope !== 'attributed_verified' && byPaymentDate.length > 0 && (
         <div style={{ marginTop: 14 }}>
           <h3 className="business-sub-title">Thực thu theo ngày thanh toán · Sản phẩm</h3>
           <div className="v5-table-wrap business-table">
@@ -653,7 +664,7 @@ function RevenuePanel({
         </div>
       )}
 
-      {revMode === 'payment_date' && (byMarketer.length > 0 || bySale.length > 0) && (
+      {timeAxis === 'payment_date' && attrScope === 'all_collected' && (byMarketer.length > 0 || bySale.length > 0) && (
         <div className="v5-two-col" style={{ marginTop: 14 }}>
           {byMarketer.length > 0 && (
             <div>
@@ -696,9 +707,9 @@ function RevenuePanel({
         </div>
       )}
 
-      {(revMode === 'all' || revMode === 'cohort') && byContactCohort.length > 0 && (
+      {timeAxis === 'cohort' && attrScope !== 'attributed_verified' && byContactCohort.length > 0 && (
         <div style={{ marginTop: 14 }}>
-          <h3 className="business-sub-title">Doanh thu theo Cohort Contact C3 · Sản phẩm</h3>
+          <h3 className="business-sub-title">Doanh thu theo Ngày tạo C3 (Cohort) · Sản phẩm</h3>
           <div className="v5-table-wrap business-table">
             <table className="v5-table">
               <thead>
@@ -726,7 +737,13 @@ function RevenuePanel({
         </div>
       )}
 
-      {(revMode === 'all' || revMode === 'mapped_ads') && byMappedAds.length > 0 && (
+      {attrScope === 'unmapped' && (
+        <div style={{ marginTop: 14, padding: '12px 14px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, color: '#92400e', fontSize: '0.84rem' }}>
+          <strong>Doanh thu chưa liên kết Ads ({formatMetricValue('spend', unmappedPaymentTotal, 'VND', 'vi')}):</strong> Phần học phí này chưa gắn mã tracking Ads xác thực nên được giữ tách biệt hoàn toàn, không tự gán ép vào chiến dịch.
+        </div>
+      )}
+
+      {(attrScope === 'all_collected' || attrScope === 'attributed_verified') && byMappedAds.length > 0 && (
         <div style={{ marginTop: 14 }}>
           <h3 className="business-sub-title">Top Ads có doanh thu gán xác thực</h3>
           <div className="v5-table-wrap business-table">
@@ -774,15 +791,17 @@ export function BusinessWorkspace({
     initialTab === 'cohort' || mode === 'cohort' ? 'cohort' : 'performance',
   );
   const isMarketingHub = mode === 'marketing' || mode === 'cohort';
+  const isSaleHub = mode === 'sale';
+  const hasEmbeddedCohort = isMarketingHub || isSaleHub;
   const effectiveMode: ReportWorkspaceMode =
     initialTab === 'revenue' || mode === 'revenue'
       ? 'revenue'
-      : mode === 'sale'
-        ? 'sale'
-        : mktSubTab === 'cohort'
-          ? 'cohort'
+      : mktSubTab === 'cohort' && hasEmbeddedCohort
+        ? 'cohort'
+        : isSaleHub
+          ? 'sale'
           : 'marketing';
-  const isSale = effectiveMode === 'sale';
+  const isSale = isSaleHub;
   const isTabular = effectiveMode === 'marketing' || effectiveMode === 'sale';
   const { state: global, updateState: updateGlobal, askCopilot } = useGlobalAnalysis();
 
@@ -793,8 +812,10 @@ export function BusinessWorkspace({
     filters: {},
     groupBy: isSale ? ['sale'] : ['marketer'],
   });
+  // Owner Decision 2 (V9.0): Default Marketing analysis to Ngày tạo C3 (MKT_COHORT_ONLY_METRICS);
+  // keep Song song hai chiều (Excel 2-tier grouped header) & Ngày đạt Level as 1-click modes.
   const [metrics, setMetrics] = useState(
-    isSale ? SALE_DEFAULT_METRICS : MKT_DUAL_METRICS,
+    isSale ? SALE_DEFAULT_METRICS : MKT_COHORT_ONLY_METRICS,
   );
   const [trend, setTrend] = useState(DEFAULT_TREND);
   const [sort, setSort] = useState(isSale ? saleDefaultSort : defaultSort);
@@ -1061,10 +1082,10 @@ export function BusinessWorkspace({
               hint: 'Tính trên lứa contact C3 sinh trong kỳ lọc',
             },
             {
-              label: 'Theo ngày lên level (Phát sinh trong kỳ)',
+              label: 'Theo ngày đạt Level (Chuyển đổi trong kỳ)',
               colSpan: MKT_EVENT_METRICS.length,
               tone: 'event',
-              hint: 'Tính theo ngày phát sinh L4 / ngày thu học phí L8 thực tế trong kỳ lọc',
+              hint: 'Đánh giá kết quả chuyển đổi phát sinh trong kỳ (tách biệt với Ngày thanh toán)',
             },
           ]
         : mktTimeMode === 'cohort'
@@ -1075,7 +1096,7 @@ export function BusinessWorkspace({
           : mktTimeMode === 'event'
             ? [
                 { label: 'Chi phí & C3', colSpan: MKT_BASE_METRICS.length, tone: 'neutral' },
-                { label: 'Theo ngày lên level (Phát sinh trong kỳ)', colSpan: MKT_EVENT_METRICS.length, tone: 'event' },
+                { label: 'Theo ngày đạt Level (Chuyển đổi trong kỳ)', colSpan: MKT_EVENT_METRICS.length, tone: 'event' },
               ]
             : undefined;
 
@@ -1086,11 +1107,13 @@ export function BusinessWorkspace({
       {/* Clean Page Header */}
       <div className="business-section-head">
         <div>
-          <h1>{isMarketingHub ? 'Hiệu quả Marketing' : meta.title}</h1>
+          <h1>{isMarketingHub ? 'Hiệu quả Marketing' : isSaleHub ? 'Hiệu quả Sale & Chất lượng Contact' : meta.title}</h1>
           <p className="business-section-hint">
             {isMarketingHub
-              ? 'Đối chiếu song song Ngày SX C3 (Cohort) và Ngày lên level (Dòng tiền) · Tích hợp phân tích độ chín Cohort D1–D30'
-              : meta.subtitle}
+              ? 'Mặc định theo Ngày tạo C3 (chất lượng Marketing) · Hỗ trợ Ngày đạt Level, Song song hai chiều (bảng 2 tầng kiểu Excel) và Chuyển đổi theo thời gian D1–D30'
+              : isSaleHub
+                ? 'Theo dõi L1–L8 theo từng nhân sự Sale & nguồn contact (không phân bổ chi tiêu Ads) · Tích hợp Chuyển đổi theo thời gian D1–D30'
+                : meta.subtitle}
           </p>
         </div>
         <div className="business-inline" style={{ flexWrap: 'wrap' }}>
@@ -1159,9 +1182,9 @@ export function BusinessWorkspace({
         </div>
       </div>
 
-      {/* Marketing Sub-Tabs: Hiệu suất Marketing | Độ chín Cohort (D1–D30) */}
-      {isMarketingHub && (
-        <div className="v5-tabs" role="tablist" aria-label="Phân mục Hiệu quả Marketing">
+      {/* Shared Embedded Cohort Sub-Tabs in BOTH Marketing and Sale (V9.0 J04) */}
+      {hasEmbeddedCohort && (
+        <div className="v5-tabs" role="tablist" aria-label={isSaleHub ? 'Phân mục Hiệu quả Sale' : 'Phân mục Hiệu quả Marketing'}>
           <button
             type="button"
             role="tab"
@@ -1169,7 +1192,7 @@ export function BusinessWorkspace({
             className={`v5-tab ${mktSubTab === 'performance' ? 'is-active' : ''}`}
             onClick={() => setMktSubTab('performance')}
           >
-            Hiệu suất Marketing (Ngày SX C3 &amp; Ngày lên level)
+            {isSaleHub ? 'Hiệu quả Sale' : 'Hiệu quả Marketing'}
           </button>
           <button
             type="button"
@@ -1178,7 +1201,7 @@ export function BusinessWorkspace({
             className={`v5-tab ${mktSubTab === 'cohort' ? 'is-active' : ''}`}
             onClick={() => setMktSubTab('cohort')}
           >
-            Độ chín Cohort (D1 / D3 / D7 / D14 / D30)
+            Chuyển đổi theo thời gian (D1–D30)
           </button>
         </div>
       )}
@@ -1267,9 +1290,9 @@ export function BusinessWorkspace({
                 {effectiveMode === 'marketing' && (
                   <div className="business-segmented" role="group" aria-label="Chiều thời gian báo cáo Marketing">
                     {([
-                      ['dual', 'Song song 2 chiều', MKT_DUAL_METRICS],
-                      ['cohort', 'Ngày SX C3', MKT_COHORT_ONLY_METRICS],
-                      ['event', 'Ngày lên level', MKT_EVENT_ONLY_METRICS],
+                      ['cohort', 'Ngày tạo C3', MKT_COHORT_ONLY_METRICS],
+                      ['event', 'Ngày đạt Level', MKT_EVENT_ONLY_METRICS],
+                      ['dual', 'Song song hai chiều', MKT_DUAL_METRICS],
                     ] as const).map(([id, lbl, presetMetrics]) => (
                       <button
                         key={id}
@@ -1297,7 +1320,7 @@ export function BusinessWorkspace({
                 )}
               </div>
               <div className="business-inline">
-                <BusinessMetricPicker label="Cột hiển thị" value={metrics} change={setMetrics} defaults={isSale ? SALE_DEFAULT_METRICS : MKT_DUAL_METRICS} />
+                <BusinessMetricPicker label="Cột hiển thị" value={metrics} change={setMetrics} defaults={isSale ? SALE_DEFAULT_METRICS : MKT_COHORT_ONLY_METRICS} />
                 {effectiveMode === 'marketing' && (
                   <button
                     type="button"

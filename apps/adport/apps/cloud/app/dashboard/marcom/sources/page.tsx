@@ -1,18 +1,75 @@
 import { headers } from 'next/headers';
-import { sessionPrincipal } from '@/lib/cloud/auth';
+import { requireDashboardTenant } from '@/lib/cloud/dashboard';
 import { getGoogleSheetsConfigSummary } from '@/lib/cloud/google-sheets-vault';
+import { listStoredMcpConnections } from '@/lib/cloud/mcp-connection-store';
 import { resolveV5EngineConfig } from '@/lib/marcom-v5';
 import { fetchV6Sources } from '@/lib/marcom-v6';
-import { DataSourcesClient } from './data-sources-client';
+import { DataSourcesClient, type AdsConnectionCardSummary } from './data-sources-client';
 
 export const dynamic = 'force-dynamic';
 
 export default async function DataSourcesPage() {
-  const principal = await sessionPrincipal();
+  const tenant = await requireDashboardTenant();
   const h = await headers();
-  const config = resolveV5EngineConfig(principal.organizationId, h.get('host'));
+  const config = resolveV5EngineConfig(tenant.organizationId, h.get('host'));
   const vault = getGoogleSheetsConfigSummary();
-  const db = config ? await fetchV6Sources(config).catch(() => null) : null;
 
-  return <DataSourcesClient initialVault={vault} initialDb={db as never} />;
+  // Strictly tenant-scoped MCP lookup (never reads foreign organizations).
+  const [db, rawMcpConns] = await Promise.all([
+    config ? fetchV6Sources(config).catch(() => null) : Promise.resolve(null),
+    listStoredMcpConnections(tenant.organizationId).catch(() => []),
+  ]);
+
+  let workspaceScopeHint: string | null = null;
+  if (rawMcpConns.length === 0 && tenant.projects.length > 1) {
+    for (const proj of tenant.projects) {
+      if (proj.id === tenant.organizationId) continue;
+      const other = await listStoredMcpConnections(proj.id).catch(() => []);
+      if (other.length > 0) {
+        workspaceScopeHint = `Workspace hiện tại (${tenant.organizationName}) chưa gắn kết nối MCP Ads; kết nối đang thuộc project "${proj.name}" của chính tài khoản bạn.`;
+        break;
+      }
+    }
+  }
+
+  const adsConnections: AdsConnectionCardSummary[] = rawMcpConns
+    .filter((c) => c.platform === 'meta_ads' || c.platform === 'tiktok_ads')
+    .map((c) => {
+      const accounts = Array.isArray(c.discoveredAccounts) ? c.discoveredAccounts : [];
+      const activeList = accounts.filter(
+        (a) => !a.status || ['ACTIVE', 'STATUS_ENABLE'].includes(a.status.toUpperCase()),
+      );
+      const blockedList = activeList.filter((a) => a.mcpEnabled === false || a.queryable === false);
+      return {
+        id: c.id,
+        platform: c.platform as 'meta_ads' | 'tiktok_ads',
+        label: c.platform === 'meta_ads' ? 'Meta Ads (Official MCP)' : 'TikTok Ads (Official MCP)',
+        status: c.status,
+        lastSyncAt: c.syncState?.lastSyncAt ?? null,
+        lastSyncStatus: c.syncState?.lastSyncStatus ?? 'never',
+        totalAccounts: c.discoveredAccountCount ?? accounts.length,
+        activeAccounts: activeList.length,
+        queriedAccounts: c.syncState?.accountsSynced ?? Math.max(0, activeList.length - blockedList.length),
+        blockedAccounts: blockedList.length,
+        campaignsSynced: c.syncState?.campaignRowsPersisted ?? 0,
+        accounts: accounts.map((a) => ({
+          id: a.id,
+          name: a.name || a.id,
+          status: a.status ?? 'ACTIVE',
+          mcpEnabled: a.mcpEnabled !== false,
+          queryable: a.queryable !== false,
+          unavailableReason: a.unavailableReason ?? null,
+          spend: typeof a.spend === 'number' ? a.spend : null,
+        })),
+      };
+    });
+
+  return (
+    <DataSourcesClient
+      initialVault={vault}
+      initialDb={db as never}
+      initialAdsConnections={adsConnections}
+      workspaceScopeHint={workspaceScopeHint}
+    />
+  );
 }

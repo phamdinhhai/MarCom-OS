@@ -46,7 +46,7 @@ const SINGLE_USER_NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    groupKey: 'nav.group.analytics',
+    groupKey: 'nav.group.reports',
     items: [
       {
         label: 'Hiệu quả Marketing',
@@ -77,6 +77,11 @@ const SINGLE_USER_NAV_GROUPS: NavGroup[] = [
         exact: true,
         paths: ['/dashboard/marcom/reports/saved', '/dashboard/marcom/reports'],
       },
+    ],
+  },
+  {
+    groupKey: 'nav.group.ads',
+    items: [
       {
         label: 'Quản lý quảng cáo',
         i18nKey: 'nav.ads',
@@ -94,14 +99,9 @@ const SINGLE_USER_NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    groupKey: 'nav.group.optimization',
-    items: [
-      { label: 'Trung tâm tối ưu', i18nKey: 'nav.optimization', href: '/dashboard/marcom/optimization', icon: icon.findings, paths: ['/dashboard/marcom/optimization'] },
-    ],
-  },
-  {
     groupKey: 'nav.group.system',
     items: [
+      { label: 'Trung tâm tối ưu', i18nKey: 'nav.optimization', href: '/dashboard/marcom/optimization', icon: icon.findings, paths: ['/dashboard/marcom/optimization'] },
       {
         label: 'Dữ liệu & Kết nối',
         i18nKey: 'nav.sources',

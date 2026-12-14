@@ -95,12 +95,39 @@ interface SourcesDbPayload {
   localWorkbooksAvailable: Record<string, boolean>;
 }
 
+export interface AdsConnectionCardSummary {
+  id: string;
+  platform: 'meta_ads' | 'tiktok_ads';
+  label: string;
+  status: string;
+  lastSyncAt: string | null;
+  lastSyncStatus: string;
+  totalAccounts: number;
+  activeAccounts: number;
+  queriedAccounts: number;
+  blockedAccounts: number;
+  campaignsSynced: number;
+  accounts: Array<{
+    id: string;
+    name: string;
+    status: string;
+    mcpEnabled: boolean;
+    queryable: boolean;
+    unavailableReason: string | null;
+    spend: number | null;
+  }>;
+}
+
 export function DataSourcesClient({
   initialVault,
   initialDb,
+  initialAdsConnections = [],
+  workspaceScopeHint = null,
 }: {
   initialVault: GoogleSheetsConfigSummary;
   initialDb: SourcesDbPayload | null;
+  initialAdsConnections?: AdsConnectionCardSummary[];
+  workspaceScopeHint?: string | null;
 }) {
   const { text: tx } = useLocale();
   const [tab, setTab] = useState<'sheets' | 'mapping' | 'quality'>('sheets');
@@ -247,6 +274,116 @@ export function DataSourcesClient({
 
       {tab === 'sheets' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {/* V9.0 Unified Vietnamese Meta & TikTok Ads Connections + Account Coverage Matrix */}
+          <section style={{ background: '#fff', border: '1px solid #d6dbe3', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1rem' }}>Nền tảng quảng cáo (Meta Ads &amp; TikTok Ads)</h2>
+                <p style={{ margin: '2px 0 0', fontSize: '0.8rem', color: '#64748b' }}>
+                  Trạng thái kết nối thực tế và độ phủ tài khoản quảng cáo trong phạm vi workspace hiện tại.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <Link href="/dashboard/marcom/sync" className="btn btn-sm btn-ghost">Lịch sử đồng bộ</Link>
+                <Link href="/dashboard/connections" className="btn btn-sm btn-ghost">Quản lý OAuth / Kết nối mới</Link>
+              </div>
+            </div>
+
+            {workspaceScopeHint ? (
+              <div style={{ padding: '9px 12px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 8, color: '#1e3a8a', fontSize: '0.82rem' }}>
+                {workspaceScopeHint}
+              </div>
+            ) : null}
+
+            {initialAdsConnections.length === 0 ? (
+              <div style={{ fontSize: '0.83rem', color: '#64748b' }}>
+                Chưa phát hiện kết nối Meta Ads hoặc TikTok Ads gắn với workspace hiện tại.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10 }}>
+                  {initialAdsConnections.map((conn) => {
+                    const hasGap = conn.blockedAccounts > 0 || (conn.activeAccounts > 0 && conn.queriedAccounts < conn.activeAccounts);
+                    return (
+                      <div key={conn.id} style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 12 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: '0.88rem' }}>{conn.label}</strong>
+                          <span
+                            style={{
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              padding: '2px 8px',
+                              borderRadius: 999,
+                              background: hasGap ? '#fffbeb' : '#f0fdf4',
+                              color: hasGap ? '#92400e' : '#15803d',
+                              border: `1px solid ${hasGap ? '#fde68a' : '#bbf7d0'}`,
+                            }}
+                          >
+                            {hasGap
+                              ? `Chưa đủ dữ liệu (${conn.queriedAccounts}/${conn.activeAccounts} TK · ${conn.blockedAccounts} bị chặn MCP)`
+                              : `Đủ độ phủ (${conn.queriedAccounts}/${conn.activeAccounts} TK)`}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 6 }}>
+                          Phát hiện: <strong>{conn.totalAccounts}</strong> TK · Hoạt động: <strong>{conn.activeAccounts}</strong> · Chiến dịch đồng bộ: <strong>{conn.campaignsSynced}</strong>
+                          {conn.lastSyncAt ? ` · Đồng bộ gần nhất: ${formatViDate(conn.lastSyncAt)}` : ''}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {initialAdsConnections.some((c) => c.accounts.length > 0) ? (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className="v5-table" style={{ fontSize: '0.8rem' }}>
+                      <thead>
+                        <tr>
+                          <th>Nền tảng</th>
+                          <th>Tài khoản (ID)</th>
+                          <th>Trạng thái</th>
+                          <th>Độ phủ đồng bộ</th>
+                          <th style={{ textAlign: 'right' }}>Chi tiêu kỳ gần nhất</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {initialAdsConnections.flatMap((conn) =>
+                          conn.accounts.map((acc) => {
+                            const inactive = !['ACTIVE', 'STATUS_ENABLE'].includes(acc.status.toUpperCase());
+                            const blocked = !inactive && (!acc.mcpEnabled || !acc.queryable);
+                            return (
+                              <tr key={`${conn.id}-${acc.id}`}>
+                                <td><PlatformBadge platform={conn.platform === 'meta_ads' ? 'meta' : 'tiktok'} /></td>
+                                <td>
+                                  <div style={{ fontWeight: 600 }}>{acc.name}</div>
+                                  <code style={{ fontSize: '0.72rem', color: '#64748b' }}>{acc.id}</code>
+                                </td>
+                                <td>{acc.status}</td>
+                                <td>
+                                  {blocked ? (
+                                    <span style={{ color: '#b91c1c', fontWeight: 600 }} title={acc.unavailableReason ?? ''}>
+                                      Chặn MCP rollout (Chưa đủ dữ liệu)
+                                    </span>
+                                  ) : inactive ? (
+                                    <span style={{ color: '#64748b' }}>Chưa kích hoạt</span>
+                                  ) : (
+                                    <span style={{ color: '#15803d', fontWeight: 600 }}>Đã truy vấn</span>
+                                  )}
+                                </td>
+                                <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                                  {blocked || inactive || acc.spend === null ? '—' : formatViVnd(acc.spend)}
+                                </td>
+                              </tr>
+                            );
+                          }),
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </section>
+
           {/* Step 1: Google Service Account JSON Configuration right on UI */}
           <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>

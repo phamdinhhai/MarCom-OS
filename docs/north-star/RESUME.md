@@ -1,5 +1,15 @@
 # Resume checkpoint — update each session
 
+## Checkpoint 2026-12-14 · V9.0 Gate C Production Rollout (`V9-03..V9-07` REVIEW · Gate B `V9-02` PASS)
+
+- Đã triển khai trọn bộ **Gate C (`V9-03..V9-07`)** lên các trang sản xuất sau khi Owner phê duyệt Gate B & chốt 4 quyết định chính sách + giữ định dạng bảng 2 tầng kiểu Excel cho `Song song hai chiều`:
+  - **Shell & Dữ liệu (`V9-07`):** Sidebar 6 khu vực (`nav.tsx`), tạm ẩn nút `EN` giữ `lib/i18n/` (`global-copilot.tsx`), tích hợp kết nối Meta/TikTok & ma trận tài khoản 100% tiếng Việt theo đúng `tenant.organizationId` ngay trong `/dashboard/marcom/sources`.
+  - **Tổng quan (`V9-03`):** Bổ sung dải `Ưu tiên xử lý hôm nay` + thu gọn 4 khối Ads bảo lưu theo bộ lọc hiện tại (`overview-client.tsx`).
+  - **Marketing, Sale, Cohort, Doanh thu & Báo cáo lưu (`V9-03`, `V9-04`):** Marketing mặc định `Ngày tạo C3`, giữ nguyên bảng 2 tầng kiểu Excel khi chọn `Song song hai chiều`; nhúng `Chuyển đổi theo thời gian (D1–D30)` vào cả Marketing & Sale; Doanh thu 2 trục độc lập (`business-workspace.tsx`); `/dashboard/marcom/reports/saved` chuyển sang Thư viện Báo cáo lưu khôi phục đúng không gian gốc (`saved-library-client.tsx`).
+  - **Trung tâm tối ưu (`V9-05`):** Gỡ bỏ ô nhập tay `Entity ID`, thay bằng bộ chọn thực thể tự động gắn từ `decisionQueue` (`optimization-client.tsx`), giữ chế độ chỉ đọc `V7-07`.
+- **Kiểm thử:** `tsc` 0 lỗi, Cloud Vitest **55/55 PASS** (8 files gồm `v9-gate-c-production.test.tsx`), Python **85/85 PASS**, `next build` PASS (`63/63` routes). Docker Desktop vẫn giữ tắt theo yêu cầu tiết kiệm ổ C.
+- **Cổng cuối (`V9-08`):** Chờ Owner bật lại Docker khi thuận tiện (`python scripts/start_product.py`) để chạy nghiệm thu UAT live tại `http://localhost:3110/dashboard/marcom`.
+
 ## Checkpoint 2026-12-14 · V9.0 Gate B Review Package & P0 Coverage Guards · REVIEW (Chờ Owner duyệt trước Gate C)
 
 - Hoàn tất chỉ dẫn **Gate B Review & Pre-Rollout Correction Directive** (nền `9c89b25`), giữ nguyên V8.4 sản xuất và giữ Docker Desktop dừng để bảo toàn ổ C:

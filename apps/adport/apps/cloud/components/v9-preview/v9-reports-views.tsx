@@ -1133,6 +1133,23 @@ export function MarketingView(props: ReportsCommonProps) {
             <div className="v9-table-wrap">
               <table className="v9-table" data-testid="v9-marketing-table">
                 <thead>
+                  {context.marketingTimeBasis === 'dual_side_by_side' ? (
+                    <tr>
+                      <th colSpan={1 + context.marketingGroupBy.length} style={{ background: '#f8fafc', borderBottom: '1px solid #d5dce6' }} />
+                      <th colSpan={3} style={{ textAlign: 'center', background: '#f1f5f9', color: '#334155', borderBottom: '1px solid #d5dce6' }}>
+                        Chi phí &amp; C3
+                      </th>
+                      <th colSpan={2} style={{ textAlign: 'center', background: '#eff6ff', color: '#1d4ed8', borderBottom: '1px solid #bfdbfe' }}>
+                        Theo ngày SX C3 (Cohort tạo contact)
+                      </th>
+                      <th colSpan={3} style={{ textAlign: 'center', background: '#f0fdf4', color: '#15803d', borderBottom: '1px solid #bbf7d0' }}>
+                        Theo ngày đạt Level (Chuyển đổi trong kỳ)
+                      </th>
+                      <th colSpan={3} style={{ textAlign: 'center', background: '#f1f5f9', color: '#334155', borderBottom: '1px solid #d5dce6' }}>
+                        Hiệu quả &amp; KPI
+                      </th>
+                    </tr>
+                  ) : null}
                   <tr>
                     <th style={{ width: 34 }}>
                       <span className="sr-only">Chọn</span>
@@ -1145,13 +1162,13 @@ export function MarketingView(props: ReportsCommonProps) {
                     <th className="num">Giá C3</th>
                     {context.marketingTimeBasis === 'dual_side_by_side' ? (
                       <>
-                        <th className="num">L4 (Ngày C3)</th>
-                        <th className="num">L8 (Ngày C3)</th>
-                        <th className="num">L4 (Đạt Level)</th>
+                        <th className="num">L4</th>
+                        <th className="num">L8</th>
+                        <th className="num">L4</th>
                         <th className="num" title="Nguồn hiện chưa lưu mốc ngày đạt L6 lịch sử">
-                          L6 (Đạt Level)
+                          L6
                         </th>
-                        <th className="num">L8 (Đạt Level)</th>
+                        <th className="num">L8</th>
                       </>
                     ) : context.marketingTimeBasis === 'c3_created_date' ? (
                       <>

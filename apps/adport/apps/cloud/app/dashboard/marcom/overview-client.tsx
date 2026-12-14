@@ -326,6 +326,83 @@ export function OverviewClient({
         <BusinessSummary summary={business.data?.summary} metrics={metrics} />
       </section>
 
+      {/* V9.0 Actionable Priority Strip (Ads Issues vs Data Coverage Issues) */}
+      {(() => {
+        const channelRows = business.data?.sections?.channels?.rows ?? [];
+        const marketerRows = business.data?.sections?.marketers?.rows ?? [];
+        const rowKpi = (r: Record<string, unknown>) =>
+          (r.kpi as Record<string, { status?: string }> | undefined) ?? {};
+        const badRows = [...channelRows, ...marketerRows].filter(
+          (r) =>
+            rowKpi(r).cost_per_c3?.status === 'BAD' ||
+            rowKpi(r).pl_pct?.status === 'BAD',
+        );
+        const coverageGaps = Object.values(
+          (business.data?.coverage as { platformCoverageGaps?: Record<string, { provider?: string; blockedAccountsCount?: number }> } | undefined)
+            ?.platformCoverageGaps ?? {},
+        );
+        const incompleteRows = channelRows.filter(
+          (r) => rowKpi(r).cost_per_c3?.status === 'INSUFFICIENT_DATA' || rowKpi(r).pl_pct?.status === 'INSUFFICIENT_DATA',
+        );
+        if (badRows.length === 0 && coverageGaps.length === 0 && incompleteRows.length === 0) return null;
+        return (
+          <section className="business-panel" aria-label="Ưu tiên xử lý hôm nay">
+            <div className="business-section-head">
+              <h2>Ưu tiên xử lý hôm nay</h2>
+              <Link href="/dashboard/marcom/optimization" style={{ fontSize: '0.78rem', fontWeight: 600, color: '#1d4ed8' }}>
+                Mở Trung tâm tối ưu →
+              </Link>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 12 }}>
+              <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: badRows.length > 0 ? '#b91c1c' : '#15803d' }}>
+                    {badRows.length > 0 ? `Vấn đề quảng cáo (${badRows.length} mục vượt ngưỡng)` : 'Vấn đề quảng cáo: Ổn định'}
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 2 }}>
+                    {badRows.length > 0
+                      ? `Phát hiện nhóm có Giá C3 hoặc PL vượt ngưỡng KPI trong kỳ ${dateFrom} – ${dateTo}.`
+                      : 'Chưa phát hiện kênh/nhân sự vượt ngưỡng KPI trong phạm vi dữ liệu đầy đủ.'}
+                  </div>
+                </div>
+                <Link
+                  href={buildReportHref('marketing', {
+                    from: dateFrom,
+                    to: dateTo,
+                    filters,
+                    kpiFilter: badRows.length > 0 ? { mode: 'any_bad' } : null,
+                  })}
+                  className="btn btn-sm btn-primary"
+                  style={{ textDecoration: 'none' }}
+                >
+                  Điều tra ngay →
+                </Link>
+              </div>
+
+              <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: coverageGaps.length > 0 || incompleteRows.length > 0 ? '#92400e' : '#15803d' }}>
+                    {coverageGaps.length > 0 || incompleteRows.length > 0
+                      ? 'Cảnh báo dữ liệu (Chưa đủ dữ liệu — đã khóa KPI)'
+                      : 'Độ phủ dữ liệu nguồn: Đầy đủ'}
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 2 }}>
+                    {coverageGaps.length > 0
+                      ? `Nền tảng có tài khoản bị chặn MCP (${coverageGaps.map((g) => `${g.provider ?? 'Ads'}: ${g.blockedAccountsCount ?? 0} TK`).join(', ')}). Đã khóa đánh giá Đạt/Vượt KPI.`
+                      : incompleteRows.length > 0
+                        ? `Có ${incompleteRows.length} nhóm kênh ở trạng thái Chưa đủ dữ liệu trong kỳ đang chọn.`
+                        : 'Meta Ads, TikTok Ads và Google Sheets đã đồng bộ đầy đủ trong kỳ.'}
+                  </div>
+                </div>
+                <Link href="/dashboard/marcom/sources" className="btn btn-sm btn-ghost" style={{ textDecoration: 'none' }}>
+                  Kiểm tra nguồn dữ liệu →
+                </Link>
+              </div>
+            </div>
+          </section>
+        );
+      })()}
+
       {/* 2, 3, 4. Fixed 1-Dimension Executive Summary Tables: Channel, Marketing Personnel & Sale Personnel */}
       {sectionRequests.filter((s) => s.key !== 'custom').map((section) => {
         const config =
@@ -508,18 +585,27 @@ export function OverviewClient({
         comparison={comparison}
       />
 
-      {/* 6–9. Four Preserved Final Overview Sections (Exact V8.1 Requirement 7.6 + Clear Scope Header) */}
-      <div className="business-section-head" style={{ marginTop: 4 }}>
-        <div className="business-inline">
-          <h2 style={{ margin: 0, fontSize: '1.02rem' }}>Chi tiết hiệu suất quảng cáo nền tảng</h2>
-          <span className="business-meta-pill">Phạm vi áp dụng: Ngày · Kênh · Tài khoản</span>
-        </div>
-        {activeBusinessOnlyFilters.length > 0 && (
-          <Link href={buildReportHref('marketing', { from: dateFrom, to: dateTo, filters, kpiFilter })} style={{ fontSize: '0.78rem', fontWeight: 600, color: '#ea580c' }}>
-            Đang lọc thêm ({activeBusinessOnlyFilters.join(', ')}) · Xem Ads theo bộ lọc nghiệp vụ →
-          </Link>
-        )}
-      </div>
+      {/* 6–9. Four Preserved Final Overview Sections in a Clean Collapsible Group (Owner Decision 1) */}
+      <details className="business-panel" style={{ marginTop: 4 }}>
+        <summary
+          className="business-section-head"
+          style={{ cursor: 'pointer', listStyle: 'none', marginBottom: 0 }}
+        >
+          <div className="business-inline">
+            <h2 style={{ margin: 0, fontSize: '1.02rem' }}>
+              Chi tiết hiệu suất quảng cáo nền tảng (4 khối bảo lưu · bấm để mở rộng ▾)
+            </h2>
+            <span className="business-meta-pill">
+              Áp dụng bộ lọc hiện tại: {dateFrom} → {dateTo} · {activePlatforms.map((p) => (p === 'meta' ? 'Meta' : 'TikTok')).join(' + ')}
+            </span>
+          </div>
+          {activeBusinessOnlyFilters.length > 0 && (
+            <Link href={buildReportHref('marketing', { from: dateFrom, to: dateTo, filters, kpiFilter })} style={{ fontSize: '0.78rem', fontWeight: 600, color: '#ea580c' }}>
+              Đang lọc thêm ({activeBusinessOnlyFilters.join(', ')}) · Xem Ads theo bộ lọc nghiệp vụ →
+            </Link>
+          )}
+        </summary>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 14 }}>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(360px, 100%), 1fr))', gap: 16 }}>
         <section className="business-panel">
           <div className="business-section-head">
@@ -729,6 +815,8 @@ export function OverviewClient({
           </div>
         </section>
       </div>
+      </div>
+      </details>
 
       {/* Compact Non-Blocking Single-Ad Quick Preview (V8.3 Section 13 & 14) */}
       <AdQuickPreview

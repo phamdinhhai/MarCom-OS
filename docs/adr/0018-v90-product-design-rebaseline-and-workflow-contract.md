@@ -1,7 +1,7 @@
 # ADR-0018: V9.0 Product Design Rebaseline, Canonical Sitemap & Workflow-First Interaction Contract
 
 - **Date:** 2026-12-14
-- **Status:** PROPOSED — Policy Decisions 1–4 Ratified by Owner (2026-12-14); Gate B interactive design review still required before Gate C production rollout
+- **Status:** ACCEPTED (Gate B approved by Owner 2026-12-14; Gate C vertical production slices implemented and verified; Gate D live UAT pending Docker restart)
 - **Supersedes (UX/IA/Interaction scope):** Conflicting navigation, control layout, and execution-order decisions in ADR-0016 (V8.2) and ADR-0017 (V8.3)
 - **Retains:** Live Meta & TikTok Ads connectivity, EDURA Marketing/Sale Google Sheets & XLSX normalization, production real-data-only provenance (ADR-0014), reach daily-sum & C2 click semantics (ADR-0013), Owner-confirmed KPI thresholds (ADR-0015), AES-256-GCM server-side AI Provider Hub, and read-only default for advertising mutations
 
