@@ -19,13 +19,14 @@ import {
   businessMetricUnit,
   businessMetricValue,
   dimensionLabel,
+  DIMENSIONS,
   viDate,
   type Dimension,
   type Grain,
   type ReportRow,
 } from '@/lib/cloud/business-report';
 import type { KpiEvaluation, KpiEvaluations } from './kpi-value';
-import { BusinessGroups, BusinessMetricPicker } from './business-report-controls';
+import { BusinessMetricPicker } from './business-report-controls';
 
 export type TrendConfig = {
   grain: Grain;
@@ -42,6 +43,26 @@ export const DEFAULT_TREND: TrendConfig = {
   metrics: ['spend', 'collected_revenue', 'pl_pct'],
   view: 'combo',
 };
+
+const CHART_PRESETS: Array<{ id: string; label: string; metrics: string[] }> = [
+  { id: 'finance', label: 'Chi tiêu & Doanh thu (PL)', metrics: ['spend', 'collected_revenue', 'pl_pct'] },
+  { id: 'c3', label: 'C3 & Giá C3', metrics: ['c3', 'cost_per_c3'] },
+  { id: 'funnel', label: 'Chuyển đổi L4 & L8', metrics: ['l4', 'l8', 'l8_per_c3'] },
+];
+
+const SPLIT_COMPARE_METRICS = [
+  'spend',
+  'collected_revenue',
+  'pl_pct',
+  'c3',
+  'cost_per_c3',
+  'c2b',
+  'cost_per_c2b',
+  'l4',
+  'l8',
+];
+
+const SPLIT_DIM_ORDER: Dimension[] = ['platform', 'marketer', 'page', 'product', 'sale', 'market'];
 
 const PALETTE = ['#2563eb', '#f97316', '#059669', '#8b5cf6', '#db2777', '#0891b2', '#ca8a04', '#dc2626'];
 const DAY_MS = 86_400_000;
@@ -87,9 +108,8 @@ function unitGroupKey(metric: string): string {
   return 'count';
 }
 
-function compactAxisTick(metric: string, value: number, normalized: boolean): string {
+function compactAxisTick(metric: string, value: number): string {
   if (!Number.isFinite(value)) return '';
-  if (normalized) return `${Math.round(value)}%`;
   const group = unitGroupKey(metric);
   if (group === 'percent') return `${(value * 100).toFixed(value < 0.1 ? 1 : 0)}%`;
   if (group === 'roas') return `${value.toFixed(1)}x`;
@@ -115,6 +135,8 @@ type SeriesItem = {
   prior: Map<string, ReportRow>;
 };
 
+const ADDITIVE_METRICS = new Set(['spend', 'collected_revenue', 'cohort_revenue', 'c1', 'c2', 'c2b', 'c3', 'l1', 'l4', 'l6', 'l8', 'paid_any']);
+
 export function BusinessTrend({
   trend,
   change,
@@ -122,7 +144,6 @@ export function BusinessTrend({
   range,
   allowed,
   comparison,
-  toggleComparison,
 }: {
   trend: TrendConfig;
   change: (value: TrendConfig) => void;
@@ -134,6 +155,12 @@ export function BusinessTrend({
 }) {
   const dates = useMemo(() => timeline(range, trend.grain), [range, trend.grain]);
   const compatible = Boolean(comparison && trend.grain === 'day' && canCompareReportRanges(range, comparison.range));
+  const splitDim = trend.groupBy[0] ?? '';
+
+  const splitOptions = useMemo(() => {
+    const allowedSet = allowed ? new Set(allowed) : null;
+    return SPLIT_DIM_ORDER.filter((d) => !allowedSet || allowedSet.has(d));
+  }, [allowed]);
 
   const series: SeriesItem[] = useMemo(() => {
     const compareDates = compatible && comparison ? timeline(comparison.range, 'day') : [];
@@ -160,32 +187,54 @@ export function BusinessTrend({
 
   const selected = trend.selected ?? series.slice(0, 6).map((item) => item.id);
   const visible = series.filter((item) => selected.includes(item.id));
-  const normalized = Boolean(trend.normalized);
 
-  // Can render a single rich Dual-Axis Combo Chart when:
-  // no dimension split (single overall series) AND <= 2 unit groups across selected metrics (or normalized mode!)
+  // When splitting by a dimension (e.g. Marketer / Channel), focus cleanly on 1 chosen metric so we never stack 3 cluttered charts
+  const activeMetrics = splitDim ? [trend.metrics[0] ?? 'spend'] : trend.metrics;
+
   const unitGroups = useMemo(() => {
     const map = new Map<string, string[]>();
-    for (const m of trend.metrics) {
-      const g = normalized ? 'normalized' : unitGroupKey(m);
+    for (const m of activeMetrics) {
+      const g = unitGroupKey(m);
       const list = map.get(g) ?? [];
       list.push(m);
       map.set(g, list);
     }
     return Array.from(map.entries());
-  }, [trend.metrics, normalized]);
+  }, [activeMetrics]);
 
-  const useDualAxisCombo = trend.groupBy.length === 0 && visible.length <= 1 && unitGroups.length <= 2 && trend.metrics.length >= 2;
+  const useDualAxisCombo = !splitDim && visible.length <= 1 && unitGroups.length <= 2 && activeMetrics.length >= 2;
+  const activePresetId = !splitDim
+    ? CHART_PRESETS.find((p) => p.metrics.length === trend.metrics.length && p.metrics.every((m, i) => trend.metrics[i] === m))?.id ?? 'custom'
+    : 'split';
+
+  // Honest period-over-period summary strip (avoids drawing broken dashed lines when prior Ads days are partial)
+  const priorSummary = useMemo(() => {
+    if (!comparison || !compatible || splitDim) return null;
+    const totalDays = dates.length;
+    const priorAdsDays = comparison.rows.filter((r) => typeof r.spend === 'number' && r.spend > 0).length;
+    const adsPartial = priorAdsDays < totalDays;
+    const items = activeMetrics
+      .filter((m) => ADDITIVE_METRICS.has(m))
+      .map((m) => {
+        const currVal = rows.reduce((s, r) => s + (typeof r[m] === 'number' ? (r[m] as number) : 0), 0);
+        const prevVal = comparison.rows.reduce((s, r) => s + (typeof r[m] === 'number' ? (r[m] as number) : 0), 0);
+        const isAdsMetric = m === 'spend' || m === 'c1' || m === 'c2';
+        const blocked = isAdsMetric && adsPartial;
+        const deltaPct = !blocked && prevVal > 0 ? ((currVal - prevVal) / Math.abs(prevVal)) * 100 : null;
+        return { metric: m, currVal, prevVal, deltaPct, blocked };
+      });
+    return { totalDays, priorAdsDays, adsPartial, items };
+  }, [comparison, compatible, splitDim, dates.length, rows, activeMetrics]);
 
   return (
-    <section className="business-panel" aria-label="Xu hướng">
+    <section className="business-panel" aria-label="Xu hướng" data-trend-view={trend.view}>
       <div className="business-section-head">
         <div>
           <h2>Xu hướng hiệu quả</h2>
           <p className="business-section-hint">
-            {useDualAxisCombo
-              ? 'Biểu đồ kết hợp 2 trục Y · Kéo thanh trượt dưới trục X để phóng to khoảng ngày'
-              : 'Các biểu đồ đồng bộ con trỏ theo ngày · Rê chuột để xem chi tiết & trạng thái KPI'}
+            {splitDim
+              ? `So sánh ${businessMetricLabel(activeMetrics[0]!)} giữa các nhóm ${DIMENSIONS[splitDim] ?? splitDim} theo thời gian`
+              : 'Tự động vẽ Cột cho tiền/số lượng và Đường cho tỷ lệ % · Rê chuột để xem chi tiết & trạng thái KPI'}
           </p>
         </div>
 
@@ -207,67 +256,82 @@ export function BusinessTrend({
               </button>
             ))}
           </div>
-
-          <select
-            aria-label="Dạng biểu đồ"
-            value={trend.view}
-            onChange={(e) => change({ ...trend, view: e.target.value as TrendConfig['view'] })}
-          >
-            <option value="combo">Kết hợp (Cột &amp; Đường)</option>
-            <option value="line">Biểu đồ đường</option>
-            <option value="bar">Biểu đồ cột</option>
-          </select>
-
-          <details className="business-picker">
-            <summary>⚙ Tùy chỉnh ({trend.metrics.length})</summary>
-            <div className="business-picker-popover business-trend-settings">
-              <div className="business-settings-block">
-                <span className="business-settings-label">Chế độ hiển thị</span>
-                <label className="business-toggle">
-                  <input
-                    type="checkbox"
-                    checked={normalized}
-                    onChange={(e) => change({ ...trend, normalized: e.target.checked })}
-                  />
-                  Chuẩn hóa (% mốc đầu kỳ = 100%)
-                </label>
-                {toggleComparison && (
-                  <label className="business-toggle">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(comparison)}
-                      onChange={(e) => toggleComparison(e.target.checked)}
-                    />
-                    So sánh với kỳ trước
-                  </label>
-                )}
-              </div>
-              <div className="business-settings-block">
-                <span className="business-settings-label">Phân chuỗi theo chiều</span>
-                <BusinessGroups
-                  value={trend.groupBy}
-                  change={(groupBy) => change({ ...trend, groupBy, selected: undefined })}
-                  allowed={allowed}
-                  limit={3}
-                />
-              </div>
-              <div className="business-settings-block">
-                <span className="business-settings-label">Chỉ số trên biểu đồ</span>
-                <BusinessMetricPicker
-                  label="Chọn chỉ số"
-                  value={trend.metrics}
-                  defaults={DEFAULT_TREND.metrics}
-                  change={(metrics) => change({ ...trend, metrics })}
-                />
-              </div>
-            </div>
-          </details>
         </div>
+      </div>
+
+      {/* Simplified 1-row business control strip */}
+      <div className="trend-control-bar">
+        {!splitDim ? (
+          <div className="business-segmented" role="group" aria-label="Góc nhìn biểu đồ nhanh">
+            {CHART_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className={activePresetId === preset.id ? 'is-active' : undefined}
+                onClick={() => change({ ...trend, metrics: preset.metrics, view: 'combo', normalized: false })}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <label className="trend-inline-select">
+            <span>Chỉ số so sánh:</span>
+            <select
+              aria-label="Chỉ số so sánh"
+              value={activeMetrics[0] ?? 'spend'}
+              onChange={(e) => change({ ...trend, metrics: [e.target.value], view: 'line', normalized: false })}
+            >
+              {SPLIT_COMPARE_METRICS.map((m) => (
+                <option key={m} value={m}>
+                  {businessMetricLabel(m)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        <label className="trend-inline-select">
+          <span>So sánh theo:</span>
+          <select
+            aria-label="So sánh theo nhóm"
+            value={splitDim}
+            onChange={(e) => {
+              const nextDim = e.target.value as Dimension | '';
+              change({
+                ...trend,
+                groupBy: nextDim ? [nextDim] : [],
+                metrics: nextDim ? [trend.metrics[0] ?? 'spend'] : DEFAULT_TREND.metrics,
+                view: nextDim ? 'line' : 'combo',
+                normalized: false,
+                selected: undefined,
+              });
+            }}
+          >
+            <option value="">Tổng hợp (không tách)</option>
+            {splitOptions.map((d) => (
+              <option key={d} value={d}>
+                Theo {DIMENSIONS[d] ?? d}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {!splitDim && (
+          <div style={{ marginLeft: 'auto' }}>
+            <BusinessMetricPicker
+              label="Tùy chọn chỉ số"
+              value={trend.metrics}
+              defaults={DEFAULT_TREND.metrics}
+              change={(metrics) => change({ ...trend, metrics, view: 'combo', normalized: false })}
+            />
+          </div>
+        )}
       </div>
 
       {series.length > 1 && (
         <div className="business-legend" role="group" aria-label="Chuỗi hiển thị trên biểu đồ">
-          <span className="business-legend-label">Chuỗi ({visible.length}/{series.length}):</span>
+          <span className="business-legend-label">Đang hiển thị ({visible.length}/{series.length}):</span>
           {series.map((item) => {
             const active = selected.includes(item.id);
             return (
@@ -290,17 +354,43 @@ export function BusinessTrend({
         </div>
       )}
 
-      {normalized && (
-        <div className="business-coverage">
-          Chế độ chuẩn hóa: mốc 100% tại điểm dữ liệu hợp lệ đầu tiên của mỗi chuỗi; rê chuột để xem giá trị gốc.
-        </div>
-      )}
-
+      {/* Clean Honest Period-over-Period Delta Strip */}
       {comparison && (
-        <div className="business-coverage">
-          {compatible
-            ? `Đang so sánh kỳ trước (${viDate(comparison.range.from)} – ${viDate(comparison.range.to)}, đường nét đứt căn theo ngày thứ n).`
-            : 'So sánh kỳ trên biểu đồ áp dụng khi chọn Theo ngày và 2 kỳ cùng độ dài, không chồng lấn.'}
+        <div className="trend-compare-strip">
+          <div className="trend-compare-head">
+            <strong>
+              So với kỳ trước ({viDate(comparison.range.from)} – {viDate(comparison.range.to)})
+            </strong>
+            {!compatible ? (
+              <span className="trend-compare-warn">
+                Chỉ áp dụng so sánh khi xem theo Ngày với 2 kỳ cùng độ dài.
+              </span>
+            ) : priorSummary?.adsPartial ? (
+              <span className="trend-compare-warn">
+                Dữ liệu Ads kỳ trước mới đồng bộ {priorSummary.priorAdsDays}/{priorSummary.totalDays} ngày — tạm ẩn % biến động Chi tiêu để tránh sai lệch; doanh thu &amp; C3 từ Sheets vẫn đối chiếu bình thường.
+              </span>
+            ) : null}
+          </div>
+          {priorSummary && priorSummary.items.length > 0 && (
+            <div className="trend-compare-items">
+              {priorSummary.items.map((it) => (
+                <div key={it.metric} className="trend-compare-chip">
+                  <span>{businessMetricLabel(it.metric)}</span>
+                  {it.blocked ? (
+                    <small style={{ color: '#92400e' }}>Thiếu dữ liệu Ads kỳ trước</small>
+                  ) : (
+                    <>
+                      <strong>{businessMetricValue(it.metric, it.currVal)}</strong>
+                      <small>
+                        kỳ trước {businessMetricValue(it.metric, it.prevVal)}
+                        {it.deltaPct !== null ? ` (${it.deltaPct >= 0 ? '+' : ''}${it.deltaPct.toFixed(1)}%)` : ''}
+                      </small>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -310,18 +400,16 @@ export function BusinessTrend({
           seriesItem={visible[0]}
           unitGroups={unitGroups}
           view={trend.view}
-          normalized={normalized}
         />
       ) : (
         <div className="business-chart-grid">
-          {trend.metrics.map((metric) => (
+          {activeMetrics.map((metric) => (
             <SingleMetricPanel
               key={metric}
               metric={metric}
               dates={dates}
               series={visible}
-              view={trend.view}
-              normalized={normalized}
+              view={splitDim ? 'line' : trend.view}
             />
           ))}
         </div>
@@ -335,34 +423,19 @@ function DualAxisComboPanel({
   seriesItem,
   unitGroups,
   view,
-  normalized,
 }: {
   dates: string[];
   seriesItem?: SeriesItem;
   unitGroups: [string, string[]][];
   view: TrendConfig['view'];
-  normalized: boolean;
 }) {
   const leftMetrics = unitGroups[0]?.[1] ?? [];
   const rightMetrics = unitGroups[1]?.[1] ?? [];
   const allMetrics = [...leftMetrics, ...rightMetrics];
 
-  const { chartData, baselines, kpiOverlay } = useMemo(() => {
-    const baseMap = new Map<string, { val: number; date: string }>();
-    if (seriesItem) {
-      for (const m of allMetrics) {
-        for (const d of dates) {
-          const raw = seriesItem.points.get(d)?.[m];
-          if (typeof raw === 'number' && Number.isFinite(raw) && raw !== 0) {
-            baseMap.set(m, { val: raw, date: d });
-            break;
-          }
-        }
-      }
-    }
-
+  const { chartData, kpiOverlay } = useMemo(() => {
     let overlay: { metric: string; axis: 'left' | 'right'; lower: number; upper: number } | null = null;
-    if (!normalized && seriesItem) {
+    if (seriesItem) {
       for (const m of allMetrics) {
         for (const row of seriesItem.points.values()) {
           const ev = (row.kpi as KpiEvaluations | undefined)?.[m];
@@ -394,20 +467,16 @@ function DualAxisComboPanel({
       for (const m of allMetrics) {
         const raw = curr?.[m];
         const num = typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
-        const base = baseMap.get(m);
-        point[m] = normalized ? (num !== null && base ? (num / base.val) * 100 : null) : num;
+        point[m] = num;
         point[`__raw_${m}`] = num;
-
         const pRaw = prev?.[m];
-        const pNum = typeof pRaw === 'number' && Number.isFinite(pRaw) ? pRaw : null;
-        point[`__prior_${m}`] = normalized ? (pNum !== null && base ? (pNum / base.val) * 100 : null) : pNum;
-        point[`__priorRaw_${m}`] = pNum;
+        point[`__priorRaw_${m}`] = typeof pRaw === 'number' && Number.isFinite(pRaw) ? pRaw : null;
       }
       return point;
     });
 
-    return { chartData: rows, baselines: baseMap, kpiOverlay: overlay };
-  }, [dates, seriesItem, allMetrics, rightMetrics, normalized]);
+    return { chartData: rows, kpiOverlay: overlay };
+  }, [dates, seriesItem, allMetrics, rightMetrics]);
 
   const hasData = chartData.some((r) => allMetrics.some((m) => r[m] != null));
   if (!hasData) {
@@ -428,7 +497,7 @@ function DualAxisComboPanel({
               <span key={m} className="business-chart-key">
                 <i style={{ background: PALETTE[idx % PALETTE.length] }} className={isBar ? 'is-bar' : 'is-line'} />
                 <strong>{businessMetricLabel(m)}</strong>
-                <small>({normalized ? '% mốc đầu kỳ' : businessMetricUnit(m)}{rightMetrics.length > 0 ? ` · ${axisTag}` : ''})</small>
+                <small>({businessMetricUnit(m)}{rightMetrics.length > 0 ? ` · ${axisTag}` : ''})</small>
               </span>
             );
           })}
@@ -443,14 +512,14 @@ function DualAxisComboPanel({
         </div>
       </div>
 
-      <div style={{ width: '100%', height: dates.length >= 10 ? 320 : 285 }}>
+      <div style={{ width: '100%', height: dates.length >= 10 ? 315 : 280 }}>
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={chartData} margin={{ top: 10, right: rightSample ? 14 : 10, left: 6, bottom: 4 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
             <XAxis dataKey="shortDate" tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={{ stroke: '#cbd5e1' }} minTickGap={16} />
             <YAxis
               yAxisId="left"
-              tickFormatter={(v: number) => compactAxisTick(leftSample, v, normalized)}
+              tickFormatter={(v: number) => compactAxisTick(leftSample, v)}
               tick={{ fontSize: 11, fill: '#64748b' }}
               tickLine={false}
               axisLine={false}
@@ -460,14 +529,13 @@ function DualAxisComboPanel({
               <YAxis
                 yAxisId="right"
                 orientation="right"
-                tickFormatter={(v: number) => compactAxisTick(rightSample, v, normalized)}
+                tickFormatter={(v: number) => compactAxisTick(rightSample, v)}
                 tick={{ fontSize: 11, fill: '#64748b' }}
                 tickLine={false}
                 axisLine={false}
                 width={58}
               />
             )}
-            {normalized && <ReferenceLine yAxisId="left" y={100} stroke="#64748b" strokeDasharray="4 4" />}
             {kpiOverlay && (
               <>
                 <ReferenceArea
@@ -500,8 +568,6 @@ function DualAxisComboPanel({
                       const priorRaw = row[`__priorRaw_${m}`] as number | null;
                       const ev = kpiMap?.[m];
                       const badge = kpiPillStyle(ev?.status);
-                      const base = baselines.get(m);
-                      const relVal = normalized && raw !== null && base ? `${((raw / base.val) * 100).toFixed(1)}%` : null;
                       const deltaPct =
                         raw !== null && priorRaw !== null && priorRaw !== 0
                           ? ((raw - priorRaw) / Math.abs(priorRaw)) * 100
@@ -514,7 +580,6 @@ function DualAxisComboPanel({
                           </span>
                           <span className="business-tooltip-val">
                             <strong>{businessMetricValue(m, raw, typeof currRow?.currency === 'string' ? currRow.currency : 'VND')}</strong>
-                            {relVal && <small> ({relVal})</small>}
                             {badge && (
                               <span className="business-tooltip-badge" style={{ background: badge.bg, color: badge.color }}>
                                 {badge.text}
@@ -565,22 +630,6 @@ function DualAxisComboPanel({
                 />
               );
             })}
-            {seriesItem?.prior.size ? allMetrics.slice(0, 2).map((m, idx) => (
-              <Line
-                key={`prior:${m}`}
-                yAxisId={rightMetrics.includes(m) ? 'right' : 'left'}
-                type="monotone"
-                dataKey={`__prior_${m}`}
-                name={`${businessMetricLabel(m)} · Kỳ trước`}
-                stroke={PALETTE[idx % PALETTE.length]}
-                strokeOpacity={0.45}
-                strokeWidth={1.6}
-                strokeDasharray="5 4"
-                dot={false}
-                connectNulls={false}
-                isAnimationActive={false}
-              />
-            )) : null}
             {dates.length >= 10 && (
               <Brush dataKey="shortDate" height={22} stroke="#cbd5e1" fill="#f8fafc" travellerWidth={8} />
             )}
@@ -596,36 +645,21 @@ function SingleMetricPanel({
   dates,
   series,
   view,
-  normalized,
 }: {
   metric: string;
   dates: string[];
   series: SeriesItem[];
   view: TrendConfig['view'];
-  normalized: boolean;
 }) {
   const { chartData, overlay } = useMemo(() => {
-    const baseBySeries = new Map<string, number>();
-    for (const s of series) {
-      for (const d of dates) {
-        const raw = s.points.get(d)?.[metric];
-        if (typeof raw === 'number' && Number.isFinite(raw) && raw !== 0) {
-          baseBySeries.set(s.id, raw);
-          break;
-        }
-      }
-    }
-
-    const thresholds = normalized
-      ? []
-      : series.flatMap((item) =>
-          [...item.points.values()].flatMap((row) => {
-            const ev = (row.kpi as KpiEvaluations | undefined)?.[metric];
-            return ev && ev.lower != null && ev.upper != null && ev.status !== 'NOT_APPLICABLE'
-              ? [[ev.lower, ev.upper] as [number, number]]
-              : [];
-          }),
-        );
+    const thresholds = series.flatMap((item) =>
+      [...item.points.values()].flatMap((row) => {
+        const ev = (row.kpi as KpiEvaluations | undefined)?.[metric];
+        return ev && ev.lower != null && ev.upper != null && ev.status !== 'NOT_APPLICABLE'
+          ? [[ev.lower, ev.upper] as [number, number]]
+          : [];
+      }),
+    );
     const first = thresholds[0];
     const band = first && thresholds.every((pair) => pair[0] === first[0] && pair[1] === first[1]) ? first : null;
 
@@ -635,48 +669,51 @@ function SingleMetricPanel({
         const curr = s.points.get(d);
         const raw = curr?.[metric];
         const num = typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
-        const base = baseBySeries.get(s.id);
-        point[s.id] = normalized ? (num !== null && base ? (num / base) * 100 : null) : num;
+        point[s.id] = num;
         point[`__raw_${s.id}`] = num;
         point[`__row_${s.id}`] = curr;
-        if (s.prior.size) {
-          const prev = s.prior.get(d);
-          const pRaw = prev?.[metric];
-          const pNum = typeof pRaw === 'number' && Number.isFinite(pRaw) ? pRaw : null;
-          point[`__prior_${s.id}`] = normalized ? (pNum !== null && base ? (pNum / base) * 100 : null) : pNum;
-        }
       }
       return point;
     });
+
     return { chartData: rows, overlay: band };
-  }, [dates, series, metric, normalized]);
+  }, [metric, dates, series]);
 
   const hasData = chartData.some((r) => series.some((s) => r[s.id] != null));
 
   return (
     <figure className="business-chart">
-      <figcaption>
-        {businessMetricLabel(metric)} <small>({normalized ? '% mốc đầu kỳ' : businessMetricUnit(metric)})</small>
+      <figcaption className="business-chart-caption">
+        <div>
+          <strong>{businessMetricLabel(metric)}</strong>{' '}
+          <small>({businessMetricUnit(metric)})</small>
+        </div>
+        {overlay && (
+          <small style={{ color: '#92600b', fontWeight: 600 }}>
+            Ngưỡng KPI: {businessMetricValue(metric, overlay[0])} – {businessMetricValue(metric, overlay[1])}
+          </small>
+        )}
       </figcaption>
-      {hasData ? (
-        <div style={{ width: '100%', height: 220 }}>
+      {!hasData ? (
+        <p className="empty">Chưa có dữ liệu.</p>
+      ) : (
+        <div style={{ width: '100%', height: 240 }}>
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={chartData} syncId="marcom-trend" margin={{ top: 8, right: 8, left: 2, bottom: 2 }}>
+            <ComposedChart data={chartData} syncId="marcom-trend-sync" margin={{ top: 8, right: 12, left: 4, bottom: 2 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-              <XAxis dataKey="shortDate" tick={{ fontSize: 10, fill: '#64748b' }} tickLine={false} axisLine={{ stroke: '#cbd5e1' }} minTickGap={18} />
+              <XAxis dataKey="shortDate" tick={{ fontSize: 10.5, fill: '#64748b' }} tickLine={false} axisLine={{ stroke: '#cbd5e1' }} minTickGap={18} />
               <YAxis
-                tickFormatter={(v: number) => compactAxisTick(metric, v, normalized)}
-                tick={{ fontSize: 10, fill: '#64748b' }}
+                tickFormatter={(v: number) => compactAxisTick(metric, v)}
+                tick={{ fontSize: 10.5, fill: '#64748b' }}
                 tickLine={false}
                 axisLine={false}
-                width={56}
+                width={58}
               />
-              {normalized && <ReferenceLine y={100} stroke="#64748b" strokeDasharray="4 4" />}
               {overlay && (
                 <>
                   <ReferenceArea y1={overlay[0]} y2={overlay[1]} fill="#fef3c7" fillOpacity={0.35} />
-                  <ReferenceLine y={overlay[0]} stroke="#d97706" strokeDasharray="5 3" strokeWidth={1.1} />
-                  <ReferenceLine y={overlay[1]} stroke="#dc2626" strokeDasharray="5 3" strokeWidth={1.3} />
+                  <ReferenceLine y={overlay[0]} stroke="#d97706" strokeDasharray="4 3" strokeWidth={1.1} />
+                  <ReferenceLine y={overlay[1]} stroke="#dc2626" strokeDasharray="4 3" strokeWidth={1.3} />
                 </>
               )}
               <Tooltip
@@ -692,7 +729,8 @@ function SingleMetricPanel({
                       {series.map((s) => {
                         const raw = row[`__raw_${s.id}`] as number | null;
                         const curr = row[`__row_${s.id}`] as ReportRow | undefined;
-                        const badge = kpiPillStyle((curr?.kpi as KpiEvaluations | undefined)?.[metric]?.status);
+                        const ev = (curr?.kpi as KpiEvaluations | undefined)?.[metric];
+                        const badge = kpiPillStyle(ev?.status);
                         return (
                           <div key={s.id} className="business-tooltip-row">
                             <span className="business-tooltip-label">
@@ -714,9 +752,9 @@ function SingleMetricPanel({
                   );
                 }}
               />
-              {series.map((s, idx) =>
-                view === 'bar' || (view === 'combo' && idx % 2 === 1) ? (
-                  <Bar key={s.id} dataKey={s.id} name={s.label} fill={s.color} fillOpacity={0.82} radius={[3, 3, 0, 0]} maxBarSize={22} isAnimationActive={false} />
+              {series.map((s) =>
+                view === 'bar' ? (
+                  <Bar key={s.id} dataKey={s.id} name={s.label} fill={s.color} fillOpacity={0.85} radius={[3, 3, 0, 0]} maxBarSize={24} isAnimationActive={false} />
                 ) : (
                   <Line
                     key={s.id}
@@ -725,34 +763,16 @@ function SingleMetricPanel({
                     name={s.label}
                     stroke={s.color}
                     strokeWidth={2.2}
-                    dot={{ r: 2, fill: s.color, strokeWidth: 0 }}
+                    dot={{ r: 2.2, fill: s.color, strokeWidth: 0 }}
                     activeDot={{ r: 4.5, stroke: '#fff', strokeWidth: 2 }}
                     connectNulls={false}
                     isAnimationActive={false}
                   />
                 ),
               )}
-              {series.map((s) =>
-                s.prior.size ? (
-                  <Line
-                    key={`prior:${s.id}`}
-                    type="monotone"
-                    dataKey={`__prior_${s.id}`}
-                    stroke={s.color}
-                    strokeOpacity={0.4}
-                    strokeWidth={1.5}
-                    strokeDasharray="5 4"
-                    dot={false}
-                    connectNulls={false}
-                    isAnimationActive={false}
-                  />
-                ) : null,
-              )}
             </ComposedChart>
           </ResponsiveContainer>
         </div>
-      ) : (
-        <p className="empty">Chưa có dữ liệu theo kỳ đã chọn.</p>
       )}
     </figure>
   );

@@ -86,7 +86,7 @@ describe('V8.1 report restore', () => {
   it('retains combo, compare, pagination, and column order and rejects a bad saved view without changing the active one', async () => {
     const api = stubApi([{ id: 'bad', name: 'Báo cáo lỗi', config: malformed }]);
     mountWithUrl(valid);
-    expect((screen.getByLabelText('Dạng biểu đồ') as HTMLSelectElement).value).toBe('combo');
+    expect(screen.getByRole('region', { name: 'Xu hướng' }).getAttribute('data-trend-view')).toBe('combo');
     await waitFor(() => expect(api).toHaveBeenCalledWith('/api/marcom/v6/bi', expect.anything()));
     const request = api.mock.calls.find(([path]) => path === '/api/marcom/v6/bi')?.[1];
     expect(JSON.parse(String(request?.body))).toMatchObject({
@@ -98,7 +98,7 @@ describe('V8.1 report restore', () => {
     await screen.findByRole('option', { name: 'Báo cáo lỗi' });
     fireEvent.change(screen.getByLabelText('Báo cáo đã lưu'), { target: { value: 'bad' } });
     expect(screen.getByRole('alert').textContent).toContain('Báo cáo hiện tại không thay đổi');
-    expect((screen.getByLabelText('Dạng biểu đồ') as HTMLSelectElement).value).toBe('combo');
+    expect(screen.getByRole('region', { name: 'Xu hướng' }).getAttribute('data-trend-view')).toBe('combo');
     expect(location.href).toBe(previousUrl);
   });
 
@@ -107,7 +107,7 @@ describe('V8.1 report restore', () => {
     mountWithUrl({ ...valid, trend: { ...valid.trend, view: 'line' } });
     await screen.findByRole('option', { name: 'Báo cáo kinh doanh' });
     fireEvent.change(screen.getByLabelText('Báo cáo đã lưu'), { target: { value: 'good' } });
-    expect((screen.getByLabelText('Dạng biểu đồ') as HTMLSelectElement).value).toBe('combo');
+    expect(screen.getByRole('region', { name: 'Xu hướng' }).getAttribute('data-trend-view')).toBe('combo');
     expect(JSON.parse(new URLSearchParams(location.search).get('bao-cao')!)).toEqual(valid);
     fireEvent.change(screen.getByLabelText('Tên báo cáo'), { target: { value: 'Bản sao' } });
     fireEvent.click(screen.getByRole('button', { name: 'Lưu báo cáo' }));

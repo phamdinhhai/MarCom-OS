@@ -3989,6 +3989,86 @@ button.business-chip.is-active { background: #fff7ed; border-color: #f97316; col
   line-height: 1.25;
 }
 
+/* ── V8.4 CLEAN TREND CONTROLS & HONEST PERIOD COMPARISON STRIP ────────────── */
+.trend-control-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 0 12px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid #e6e9ef;
+}
+.trend-inline-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #475569;
+}
+.trend-inline-select select {
+  padding: 5px 32px 5px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 0.79rem;
+  font-weight: 500;
+}
+.trend-compare-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: #f8f9fb;
+  border: 1px solid #e2e6ee;
+  border-radius: 8px;
+  font-size: 0.78rem;
+}
+.trend-compare-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  color: #1e293b;
+}
+.trend-compare-warn {
+  color: #92400e;
+  font-size: 0.75rem;
+}
+.trend-compare-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.trend-compare-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 10px;
+  background: #ffffff;
+  border: 1px solid #e2e6ee;
+  border-radius: 7px;
+  min-width: 148px;
+}
+.trend-compare-chip span {
+  font-size: 0.71rem;
+  color: #64748b;
+  font-weight: 600;
+}
+.trend-compare-chip strong {
+  font-size: 0.9rem;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+.trend-compare-chip small {
+  font-size: 0.7rem;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ── V8.4 NEW-STAFF METRIC GLOSSARY POPOVER ────────────────────────────────── */
 .v8-glossary-anchor {
   position: relative;

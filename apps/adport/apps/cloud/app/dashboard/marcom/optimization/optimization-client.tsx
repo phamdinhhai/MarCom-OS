@@ -479,6 +479,7 @@ export function OptimizationClient({
         <button
           type="button"
           className="btn btn-sm btn-ghost"
+          title="Tắt toàn bộ quy tắc tự động (Kill Switch)"
           style={{ borderColor: '#fca5a5', color: '#b91c1c', fontWeight: 700 }}
           disabled={busy !== null}
           onClick={() => void disableAllAutomation()}
