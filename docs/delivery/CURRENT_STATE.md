@@ -318,3 +318,8 @@ Direct provider reads and historical sync use separate entry points. Provider or
 - Authenticated V8.1 browser QA completed with `GOOD=9`, `BAD=5`, `UNAVAILABLE=4`, `INSUFFICIENT_DATA=12`, 17 selectable group rows, embedded Ads detail after selection, BI summary, and zero console/page/5xx errors. Focused Python suites passed 44 tests, focused Cloud Vitest passed 28 tests, and TypeScript passed.
 - Evidence: [V8.1 live QA](../evidence/V8-1-live-qa-20261214.md) and screenshots in `../evidence/V8-1/`. Gate remains REVIEW pending Meta freshness, Owner definitions for ARPU/C2/Page, and Owner UAT.
 
+
+## Latest commit and handoff
+
+- `eecf348` (`docs(v8.1): record live QA commit`) is pushed to `origin/main`; feature commit is `03a0f9c` (`feat(v8.1): business reporting workspace and live QA evidence`).
+- Protected local artifacts remain untracked by design: `.turbo/`, the two Owner XLSX workbooks, `docs/HANDOFF_Marketing_Sale.md`, the P0-006 screenshots ZIP and the MCP fixture patch.
