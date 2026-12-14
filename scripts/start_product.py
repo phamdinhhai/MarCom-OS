@@ -135,7 +135,10 @@ def start_background_scheduler(
                     },
                     method="POST",
                 )
-                with urlopen(req, timeout=90) as resp:
+                # A cold MCP connection can perform discovery, reporting and persistence
+                # sequentially. Keep the launcher timeout above the normal provider window
+                # so a completed read is not reported as a scheduler failure.
+                with urlopen(req, timeout=180) as resp:
                     body = json.loads(resp.read().decode("utf-8"))
                     synced = body.get("syncedCount", 0)
                     skipped = body.get("skippedCount", 0)
