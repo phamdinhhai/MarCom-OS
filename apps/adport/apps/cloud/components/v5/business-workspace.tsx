@@ -36,7 +36,7 @@ import {
 } from '@/lib/cloud/business-report';
 import type { V5SavedReport } from '@/lib/marcom-v5';
 import {
-  AnalyzeByPicker,
+  BreakdownPicker,
   BusinessMetricPicker,
   BusinessTable,
   BusinessValue,
@@ -57,23 +57,14 @@ const SALE_QUICK_FIELDS: Dimension[] = ['sale', 'marketer', 'source', 'product']
 const COHORT_QUICK_FIELDS: Dimension[] = ['platform', 'marketer', 'page', 'product', 'market'];
 const REVENUE_QUICK_FIELDS: Dimension[] = ['platform', 'product', 'marketer', 'sale', 'source'];
 
-const MARKETING_ANALYSIS_MODES: { id: string; label: string; groupBy: Dimension[]; metrics: string[] }[] = [
-  { id: 'marketer', label: 'Nhân sự Marketing', groupBy: ['marketer'], metrics: ['spend', 'c3', 'cost_per_c3', 'l4', 'l6', 'l8', 'collected_revenue', 'pl_pct'] },
-  { id: 'platform', label: 'Kênh (Meta / TikTok)', groupBy: ['platform'], metrics: ['spend', 'c1', 'c2', 'c2b', 'c3', 'cost_per_c2b', 'cost_per_c3', 'l8', 'pl_pct'] },
-  { id: 'page', label: 'Page', groupBy: ['page'], metrics: ['spend', 'c2b', 'c3', 'cost_per_c2b', 'cost_per_c3', 'l4', 'l8', 'collected_revenue', 'pl_pct'] },
-  { id: 'product', label: 'Sản phẩm', groupBy: ['product'], metrics: ['spend', 'c3', 'l4', 'l8', 'collected_revenue', 'pl_pct', 'arpu_paid'] },
-  { id: 'market', label: 'Thị trường', groupBy: ['market'], metrics: ['spend', 'c3', 'l4', 'l8', 'collected_revenue', 'pl_pct'] },
-  { id: 'quality', label: 'Chất lượng contact (Marketer · Page)', groupBy: ['marketer', 'page'], metrics: ['c3', 'l2_per_c3', 'l4_per_c3', 'l6_per_l4', 'l8_per_c3'] },
-  { id: 'ad', label: 'Tracking Ads', groupBy: ['ad'], metrics: ['spend', 'c1', 'c2', 'c3', 'cost_per_c3', 'l4', 'l8', 'collected_revenue', 'pl_pct'] },
+const MARKETING_PRIMARY_VIEWS: { id: 'marketer' | 'page' | 'platform'; label: string; metrics: string[] }[] = [
+  { id: 'marketer', label: 'Theo Marketer', metrics: ['spend', 'c3', 'cost_per_c3', 'l4', 'l6', 'l8', 'collected_revenue', 'pl_pct'] },
+  { id: 'page', label: 'Theo Page', metrics: ['spend', 'c2b', 'c3', 'cost_per_c2b', 'cost_per_c3', 'l4', 'l8', 'collected_revenue', 'pl_pct'] },
+  { id: 'platform', label: 'Theo Kênh', metrics: ['spend', 'c1', 'c2', 'c2b', 'c3', 'cost_per_c2b', 'cost_per_c3', 'l8', 'pl_pct'] },
 ];
-
-const SALE_ANALYSIS_MODES: { id: string; label: string; groupBy: Dimension[]; metrics: string[] }[] = [
-  { id: 'sale', label: 'Nhân sự Sale', groupBy: ['sale'], metrics: [...LEVELS, ...SALE_RATIOS, 'collected_revenue', 'arpu_paid'] },
-  { id: 'source', label: 'Nguồn contact', groupBy: ['source'], metrics: ['l1', 'l2', 'l4', 'l6', 'l8', 'l2_per_l1', 'l4_per_l1', 'l8_per_l1', 'collected_revenue'] },
-  { id: 'marketer', label: 'Theo nhân sự Marketing bàn giao', groupBy: ['marketer'], metrics: ['l1', 'l2', 'l4', 'l6', 'l8', 'l2_per_l1', 'l4_per_l1', 'l8_per_l1', 'collected_revenue'] },
-  { id: 'product', label: 'Sản phẩm', groupBy: ['product'], metrics: ['l1', 'l4', 'l6', 'l8', 'l4_per_l1', 'l8_per_l1', 'collected_revenue', 'arpu_paid'] },
-  { id: 'market', label: 'Thị trường', groupBy: ['market'], metrics: ['l1', 'l4', 'l6', 'l8', 'l4_per_l1', 'l8_per_l1', 'collected_revenue'] },
-];
+const MARKETING_BREAKDOWN_ALLOWED: Dimension[] = ['page', 'platform', 'product', 'market'];
+const SALE_BREAKDOWN_ALLOWED: Dimension[] = ['source', 'product', 'marketer', 'market'];
+const SALE_DEFAULT_METRICS: string[] = [...LEVELS, ...SALE_RATIOS, 'collected_revenue', 'arpu_paid'];
 
 export type ReportWorkspaceMode = 'marketing' | 'sale' | 'cohort' | 'revenue';
 
@@ -744,7 +735,7 @@ export function BusinessWorkspace({
     groupBy: isSale ? ['sale'] : ['marketer'],
   });
   const [metrics, setMetrics] = useState(
-    isSale ? SALE_ANALYSIS_MODES[0]!.metrics : PRESETS[2]!.metrics,
+    isSale ? SALE_DEFAULT_METRICS : PRESETS[2]!.metrics,
   );
   const [trend, setTrend] = useState(DEFAULT_TREND);
   const [sort, setSort] = useState(isSale ? saleDefaultSort : defaultSort);
@@ -962,7 +953,10 @@ export function BusinessWorkspace({
 
   const validRange = isBusinessDateRange(context.dateRange);
   const totalPages = report.data?.pagination?.totalPages ?? 1;
-  const analysisModes = isSale ? SALE_ANALYSIS_MODES : MARKETING_ANALYSIS_MODES;
+  const primaryDim: Dimension = isSale
+    ? 'sale'
+    : (context.groupBy[0] === 'page' || context.groupBy[0] === 'platform' ? context.groupBy[0] : 'marketer');
+  const breakdownExtras = context.groupBy.filter((d) => d !== primaryDim);
 
   const headerMeta: Record<ReportWorkspaceMode, { title: string; subtitle: string; quickFields: Dimension[] }> = {
     marketing: {
@@ -1116,20 +1110,40 @@ export function BusinessWorkspace({
             <BusinessSummary summary={report.data?.summary} metrics={metrics} />
           </section>
 
-          {/* Grouped Analytical Table with ONE Unified "Phân tích theo" + Table-Scoped KPI Filter + Column Picker */}
+          {/* Subject-Anchored Analytical Table: Marketing (3 core views + Marketing breakdown) / Sale (locked Nhân sự Sale + Sale breakdown) */}
           <section className={report.loading ? 'business-panel is-fetching' : 'business-panel'}>
             <div className="business-section-head">
               <div className="business-inline" style={{ flexWrap: 'wrap', gap: 10 }}>
-                <AnalyzeByPicker
-                  modes={analysisModes}
-                  groupBy={context.groupBy}
-                  allowed={dimensionKeys}
-                  onSelectMode={(picked) => {
-                    updateContext({ groupBy: picked.groupBy });
-                    setMetrics(picked.metrics);
-                    setSort(isSale ? saleDefaultSort : defaultSort);
-                  }}
-                  onChangeGroupBy={(groupBy) => updateContext({ groupBy })}
+                {isSale ? (
+                  <span className="business-subject-anchor">
+                    Chủ thể chính: <strong>Nhân sự Sale</strong>
+                  </span>
+                ) : (
+                  <div className="business-segmented" role="tablist" aria-label="Góc nhìn chính Marketing">
+                    {MARKETING_PRIMARY_VIEWS.map((v) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={primaryDim === v.id}
+                        className={primaryDim === v.id ? 'is-active' : undefined}
+                        onClick={() => {
+                          const nextExtras = breakdownExtras.filter((d) => d !== v.id);
+                          updateContext({ groupBy: [v.id, ...nextExtras] });
+                          setMetrics(v.metrics);
+                          setSort(defaultSort);
+                        }}
+                      >
+                        {v.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <BreakdownPicker
+                  primary={primaryDim}
+                  extras={breakdownExtras}
+                  allowed={isSale ? SALE_BREAKDOWN_ALLOWED : MARKETING_BREAKDOWN_ALLOWED}
+                  onChange={(nextExtras) => updateContext({ groupBy: [primaryDim, ...nextExtras] })}
                 />
                 {effectiveMode === 'marketing' && (
                   <div className="table-kpi-filter-wrap">
@@ -1139,7 +1153,7 @@ export function BusinessWorkspace({
                 )}
               </div>
               <div className="business-inline">
-                <BusinessMetricPicker label="Cột hiển thị" value={metrics} change={setMetrics} defaults={OVERVIEW_METRICS} />
+                <BusinessMetricPicker label="Cột hiển thị" value={metrics} change={setMetrics} defaults={isSale ? SALE_DEFAULT_METRICS : OVERVIEW_METRICS} />
                 {effectiveMode === 'marketing' && (
                   <button
                     type="button"
@@ -1241,10 +1255,16 @@ export function BusinessWorkspace({
   );
 }
 
-export function overviewSections(saleScope: Scope, marketerGroups: Dimension[], saleGroups: Dimension[]): ReportSectionRequest[] {
+export function overviewSections(
+  saleScope: Scope,
+  marketerGroups: Dimension[],
+  saleGroups: Dimension[],
+  customSection?: ReportSectionRequest | null,
+): ReportSectionRequest[] {
   return [
     { key: 'channels', scope: 'marketing', groupBy: ['platform'] },
     { key: 'marketers', scope: 'marketing', groupBy: marketerGroups },
     { key: 'sales', scope: saleScope, groupBy: saleGroups },
+    ...(customSection ? [customSection] : []),
   ];
 }

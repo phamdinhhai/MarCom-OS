@@ -159,6 +159,74 @@ export function AnalyzeByPicker({
   );
 }
 
+/**
+ * Subject-anchored secondary breakdown picker for Marketing & Sale reports.
+ * Primary entity is locked by the page; this ONLY adds/removes valid sub-levels (max 2).
+ */
+export function BreakdownPicker({
+  primary,
+  extras,
+  allowed,
+  onChange,
+  limit = 2,
+}: {
+  primary: Dimension;
+  extras: Dimension[];
+  allowed: Dimension[];
+  onChange: (nextExtras: Dimension[]) => void;
+  limit?: number;
+}) {
+  const options = allowed.filter((d) => d !== primary);
+  return (
+    <div className="business-inline" style={{ gap: 6 }}>
+      <details className="business-picker">
+        <summary aria-label="Tách thêm tầng phân tích">
+          {extras.length === 0 ? (
+            <span>+ Tách theo…</span>
+          ) : (
+            <span>
+              <span style={{ color: '#64748b', fontWeight: 500 }}>Tách thêm: </span>
+              <strong>{extras.map((k) => DIMENSIONS[k]).join(' → ')}</strong>
+            </span>
+          )}
+        </summary>
+        <div className="business-picker-popover" style={{ minWidth: 250 }}>
+          <div className="business-settings-block">
+            <span className="business-settings-label">
+              Tách nhỏ từng dòng {DIMENSIONS[primary]} theo (tối đa {limit} tầng):
+            </span>
+            <div className="business-picker-options" style={{ maxHeight: 160 }}>
+              {options.map((key) => (
+                <label key={key}>
+                  <input
+                    type="checkbox"
+                    checked={extras.includes(key)}
+                    disabled={!extras.includes(key) && extras.length >= limit}
+                    onChange={(e) =>
+                      onChange(e.target.checked ? [...extras, key] : extras.filter((item) => item !== key))
+                    }
+                  />{' '}
+                  {DIMENSIONS[key]}
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+      </details>
+      {extras.length > 0 && (
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          aria-label="Thu gọn về 1 tầng chính"
+          onClick={() => onChange([])}
+        >
+          Thu về {DIMENSIONS[primary]} ×
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** Table-scoped KPI row filter placed directly on the table toolbar (never mixed into Overview global bar). */
 export function KpiRowQuickFilter({
   value,

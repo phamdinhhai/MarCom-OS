@@ -32,7 +32,7 @@ import {
   type Scope,
   type Selection,
 } from '@/lib/cloud/business-report';
-import { BusinessMetricPicker, BusinessGroups, BusinessTable, conditionPayload } from '@/components/v5/business-report-controls';
+import { AnalyzeByPicker, BusinessMetricPicker, BusinessTable, conditionPayload } from '@/components/v5/business-report-controls';
 import { BusinessTrend, DEFAULT_TREND, canCompareReportRanges, reportDay } from '@/components/v5/business-trend';
 import { BusinessCoverage, BusinessSummary, EmbeddedAds, SaleScopeSelect, overviewSections, useBusinessReport } from '@/components/v5/business-workspace';
 import { UnifiedFilterBar } from '@/components/v5/unified-filter-bar';
@@ -40,9 +40,15 @@ import { SelectionActionBar } from '@/components/v5/selection-action-bar';
 import { AdQuickPreview, type QuickPreviewAd } from '@/components/v5/ad-quick-preview';
 
 const MARKETER_METRICS = [...OVERVIEW_METRICS, 'cost_per_l4', 'cost_per_l8'];
-const MARKETER_GROUPS: Dimension[] = ['platform', 'page', 'product', 'market', 'campaign', 'ad', 'sale'];
-const SALE_GROUPS: Dimension[] = ['source', 'product', 'market', 'marketer', 'page', 'platform'];
 const OVERVIEW_QUICK_FIELDS: Dimension[] = ['platform', 'product'];
+const OVERVIEW_CUSTOM_MODES: { id: string; label: string; groupBy: Dimension[]; metrics: string[] }[] = [
+  { id: 'product', label: 'Sản phẩm', groupBy: ['product'], metrics: ['spend', 'c3', 'l4', 'l8', 'collected_revenue', 'pl_pct', 'arpu_paid'] },
+  { id: 'market', label: 'Thị trường', groupBy: ['market'], metrics: ['spend', 'c3', 'l4', 'l8', 'collected_revenue', 'pl_pct'] },
+  { id: 'page', label: 'Page', groupBy: ['page'], metrics: ['spend', 'c2b', 'c3', 'cost_per_c2b', 'cost_per_c3', 'l8', 'collected_revenue', 'pl_pct'] },
+  { id: 'marketer_page', label: 'Marketer → Page', groupBy: ['marketer', 'page'], metrics: ['spend', 'c2b', 'c3', 'cost_per_c3', 'l8', 'collected_revenue', 'pl_pct'] },
+  { id: 'source', label: 'Nguồn contact', groupBy: ['source'], metrics: ['c3', 'l4', 'l6', 'l8', 'collected_revenue', 'arpu_paid'] },
+];
+const OVERVIEW_CUSTOM_ALLOWED: Dimension[] = ['product', 'market', 'page', 'platform', 'marketer', 'source'];
 
 export function OverviewClient({
   initialAccountData,
@@ -74,9 +80,10 @@ export function OverviewClient({
   const [channelMetrics, setChannelMetrics] = useState(PRESETS[1]!.metrics);
   const [marketerMetrics, setMarketerMetrics] = useState(MARKETER_METRICS);
   const [saleMetrics, setSaleMetrics] = useState(PRESETS[3]!.metrics);
-  const [marketerExtra, setMarketerExtra] = useState<Dimension[]>([]);
-  const [saleExtra, setSaleExtra] = useState<Dimension[]>([]);
   const [saleScope, setSaleScope] = useState<Scope>('sale_marketing');
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customGroupBy, setCustomGroupBy] = useState<Dimension[]>(['product']);
+  const [customMetrics, setCustomMetrics] = useState<string[]>(OVERVIEW_CUSTOM_MODES[0]!.metrics);
   const [trend, setTrend] = useState(DEFAULT_TREND);
   const [businessRevision, setBusinessRevision] = useState(0);
   const [detail, setDetail] = useState<{ section: string; groups: Dimension[]; scope: Scope; rows: Selection[] }>();
@@ -129,7 +136,12 @@ export function OverviewClient({
     kpiFilter,
   };
 
-  const sectionRequests = overviewSections(saleScope, ['marketer', ...marketerExtra], ['sale', ...saleExtra]);
+  const sectionRequests = overviewSections(
+    saleScope,
+    ['marketer'],
+    ['sale'],
+    customOpen ? { key: 'custom', scope: 'marketing', groupBy: customGroupBy } : null,
+  );
   const daySpan = reportDay(dateTo) - reportDay(dateFrom) + 1;
   const validRange = daySpan >= 1 && daySpan <= 367;
   const compareRange = useMemo(() => {
@@ -163,7 +175,7 @@ export function OverviewClient({
   useEffect(() => {
     setDetail(undefined);
     setInlineAdsOpen(false);
-  }, [contextKey, marketerExtra, saleExtra, saleScope]);
+  }, [contextKey, saleScope, customGroupBy]);
 
   const [sectionSort, setSectionSort] = useState<Record<string, { field: string; direction: 'asc' | 'desc' }>>({});
 
@@ -314,8 +326,8 @@ export function OverviewClient({
         <BusinessSummary summary={business.data?.summary} metrics={metrics} />
       </section>
 
-      {/* 2, 3, 4. Channel, Marketing Personnel & Sale Personnel (Each with 1 Compact Settings Popover) */}
-      {sectionRequests.map((section) => {
+      {/* 2, 3, 4. Fixed 1-Dimension Executive Summary Tables: Channel, Marketing Personnel & Sale Personnel */}
+      {sectionRequests.filter((s) => s.key !== 'custom').map((section) => {
         const config =
           section.key === 'channels'
             ? { title: 'Hiệu quả theo kênh', metrics: channelMetrics, defaults: PRESETS[1]!.metrics, change: setChannelMetrics }
@@ -343,8 +355,8 @@ export function OverviewClient({
           section.key === 'channels'
             ? buildReportHref('marketing', { from: dateFrom, to: dateTo, groupBy: ['platform'], filters, kpiFilter })
             : section.key === 'marketers'
-              ? buildReportHref('marketing', { from: dateFrom, to: dateTo, groupBy: ['marketer', ...marketerExtra], filters, kpiFilter })
-              : buildReportHref('sale', { from: dateFrom, to: dateTo, scope: saleScope, groupBy: ['sale', ...saleExtra], filters });
+              ? buildReportHref('marketing', { from: dateFrom, to: dateTo, groupBy: ['marketer'], filters, kpiFilter })
+              : buildReportHref('sale', { from: dateFrom, to: dateTo, scope: saleScope, groupBy: ['sale'], filters });
 
         return (
           <section className={business.loading ? 'business-panel is-fetching' : 'business-panel'} key={section.key}>
@@ -353,37 +365,11 @@ export function OverviewClient({
                 <h2>{config.title}</h2>
               </div>
               <div className="business-inline">
+                {section.key === 'sales' && <SaleScopeSelect value={saleScope} change={setSaleScope} />}
                 <Link href={drillHref} className="btn btn-sm btn-ghost">
                   Xem báo cáo →
                 </Link>
-                {section.key === 'channels' ? (
-                  <BusinessMetricPicker label="⚙ Tùy chỉnh" value={config.metrics} change={config.change} defaults={config.defaults} />
-                ) : (
-                  <details className="business-picker">
-                    <summary>⚙ Tùy chỉnh</summary>
-                    <div className="business-picker-popover business-trend-settings">
-                      {section.key === 'sales' && (
-                        <div className="business-settings-block">
-                          <span className="business-settings-label">Phạm vi contact Sale</span>
-                          <SaleScopeSelect value={saleScope} change={setSaleScope} />
-                        </div>
-                      )}
-                      <div className="business-settings-block">
-                        <span className="business-settings-label">Phân nhóm bổ sung</span>
-                        <BusinessGroups
-                          value={section.key === 'marketers' ? marketerExtra : saleExtra}
-                          change={section.key === 'marketers' ? setMarketerExtra : setSaleExtra}
-                          allowed={section.key === 'marketers' ? MARKETER_GROUPS : SALE_GROUPS}
-                          limit={3}
-                        />
-                      </div>
-                      <div className="business-settings-block">
-                        <span className="business-settings-label">Cột chỉ số hiển thị</span>
-                        <BusinessMetricPicker label="Chọn chỉ số" value={config.metrics} change={config.change} defaults={config.defaults} />
-                      </div>
-                    </div>
-                  </details>
-                )}
+                <BusinessMetricPicker label="Cột hiển thị" value={config.metrics} change={config.change} defaults={config.defaults} />
               </div>
             </div>
 
@@ -462,6 +448,56 @@ export function OverviewClient({
           </section>
         );
       })}
+
+      {/* Flexible Dashboard Multi-Dimension Quick Explorer (ONLY place on Overview where primary dimension is freely switchable!) */}
+      <section className="business-panel">
+        <div className="business-section-head">
+          <div className="business-inline" style={{ flexWrap: 'wrap', gap: 10 }}>
+            <h2 style={{ margin: 0 }}>Phân tích nhanh đa chiều</h2>
+            {customOpen && (
+              <AnalyzeByPicker
+                modes={OVERVIEW_CUSTOM_MODES}
+                groupBy={customGroupBy}
+                allowed={OVERVIEW_CUSTOM_ALLOWED}
+                onSelectMode={(picked) => {
+                  setCustomGroupBy(picked.groupBy);
+                  setCustomMetrics(picked.metrics);
+                }}
+                onChangeGroupBy={(next) => {
+                  if (next.length > 0) setCustomGroupBy(next);
+                }}
+              />
+            )}
+          </div>
+          <div className="business-inline">
+            {customOpen && (
+              <BusinessMetricPicker
+                label="Cột hiển thị"
+                value={customMetrics}
+                change={setCustomMetrics}
+                defaults={OVERVIEW_CUSTOM_MODES[0]!.metrics}
+              />
+            )}
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setCustomOpen((v) => !v)}>
+              {customOpen ? 'Thu gọn' : 'Mở bảng tùy biến theo chiều bất kỳ ▾'}
+            </button>
+          </div>
+        </div>
+        {customOpen && (
+          <BusinessTable
+            block={business.data?.sections?.custom}
+            groupBy={customGroupBy}
+            metrics={customMetrics}
+            sort={sectionSort.custom}
+            sortBy={(field) =>
+              setSectionSort({
+                ...sectionSort,
+                custom: { field, direction: sectionSort.custom?.field === field && sectionSort.custom.direction === 'desc' ? 'asc' : 'desc' },
+              })
+            }
+          />
+        )}
+      </section>
 
       {/* 5. Recharts Dynamic Multi-Series & Dual-Axis Trend */}
       <BusinessTrend

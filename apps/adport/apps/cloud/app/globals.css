@@ -3784,3 +3784,15 @@ button.business-chip.is-active { background: #fff7ed; border-color: #f97316; col
   font-weight: 600;
   color: #64748b;
 }
+.business-subject-anchor {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  font-size: 0.8rem;
+  color: #475569;
+}
+.business-subject-anchor strong { color: #0f172a; }
