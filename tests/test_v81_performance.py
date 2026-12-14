@@ -288,14 +288,130 @@ def test_succeeded_sync_ledger_covers_zero_delivery_days_for_paused_platform():
     assert summary["kpi"]["cost_per_c3"]["status"] == "WARNING"
 
 
-def test_cascading_facets_and_conflict_auto_guard():
-    # Selecting marketer=xuandt must narrow page options to P130 only (excluding nhannv's P132),
-    # and passing conflicting page=P132 must flag it in droppedInvalid and sanitize it out.
+def test_v83_relational_facets_preserve_business_filters_and_report_conflict_hints():
+    # V8.3 Section 16.1: Business dimensions (marketer, page) are relational facets —
+    # deliberate zero-match combinations MUST be preserved (not auto-deleted) with conflictHints,
+    # while self-excluding counts still show valid sibling options (P130 for xuandt).
     facets = _report(view="facets", filters={"marketer": ["xuandt"], "page": ["P132"]})
     assert facets["view"] == "facets"
+    assert facets["countUnit"] == "facts"
+    assert facets["matchedFacts"] == 0
+    assert facets["sanitizedFilters"] == {"marketer": ["xuandt"], "page": ["P132"]}
+    assert facets["droppedInvalid"] == []
     pages = {opt["value"]: opt for opt in facets["filterOptions"]["page"]}
     assert "P130" in pages and pages["P130"]["count"] > 0
     assert "P132" not in pages
-    assert facets["sanitizedFilters"] == {"marketer": ["xuandt"]}
-    assert len(facets["droppedInvalid"]) == 1
-    assert facets["droppedInvalid"][0]["field"] == "page" and facets["droppedInvalid"][0]["value"] == "P132"
+    hint_fields = {h["field"] for h in facets["conflictHints"]}
+    assert "page" in hint_fields and "marketer" in hint_fields
+
+
+def test_v83_provider_hierarchy_reports_invalid_child():
+    # True provider hierarchy (platform -> account -> campaign -> adset -> ad) reports mismatched child
+    facets = _report(view="facets", filters={"platform": ["tiktok"], "campaign": ["meta|cmp1"]})
+    assert len(facets["invalidProviderChildren"]) == 1
+    assert facets["invalidProviderChildren"][0]["field"] == "campaign"
+    assert facets["invalidProviderChildren"][0]["value"] == "meta|cmp1"
+    # With explicit autoPruneHierarchy=True, only provider child is pruned
+    pruned = _report(view="facets", filters={"platform": ["tiktok"], "campaign": ["meta|cmp1"]}, autoPruneHierarchy=True)
+    assert pruned["sanitizedFilters"] == {"platform": ["tiktok"]}
+    assert len(pruned["droppedInvalid"]) == 1
+
+
+def test_v83_kpi_quick_filter_semantics_and_custom_condition_composition():
+    # Create two marketers: xuandt (ALL GOOD: pl<28%, c2b<70k, c3<180k) vs nhannv (mixed: pl GOOD, c3 BAD)
+    def customize(data):
+        data["v_ad_fact_daily"] = [
+            {"provider": "meta", "account_id": "account", "entity_id": "1", "entity_level": "ad",
+             "report_date": "2026-12-01", "spend": 100_000, "impressions": 100, "reach": 80, "clicks": 10, "currency": "VND", "source_type": "live"},
+            {"provider": "meta", "account_id": "account", "entity_id": "1", "entity_level": "ad",
+             "report_date": "2026-12-02", "spend": 0, "impressions": 0, "reach": 0, "clicks": 0, "currency": "VND", "source_type": "live"},
+            {"provider": "meta", "account_id": "account", "entity_id": "2", "entity_level": "ad",
+             "report_date": "2026-12-01", "spend": 250_000, "impressions": 100, "reach": 80, "clicks": 10, "currency": "VND", "source_type": "live"},
+            {"provider": "meta", "account_id": "account", "entity_id": "2", "entity_level": "ad",
+             "report_date": "2026-12-02", "spend": 0, "impressions": 0, "reach": 0, "clicks": 0, "currency": "VND", "source_type": "live"},
+        ]
+        data["v_live_sync_ledger"] = [
+            {"provider": "meta", "status": "succeeded", "window_start": "2026-12-01", "window_end": "2026-12-02", "created_at": "2026-12-03T00:00:00Z"},
+        ]
+        data["v_message_events"] = [
+            {"event_date": "2026-12-01", "channel": "meta", "marketer_code": "xuandt", "page_code": "P130", "message_count": 3},
+            {"event_date": "2026-12-01", "channel": "meta", "marketer_code": "nhannv", "page_code": "P132", "message_count": 5},
+        ]
+        data["v_business_payments"] = [
+            {"contact_key": "c1", "tx_key": "t1", "paid_at": "2026-12-01", "amount": 1_000_000, "currency": "VND", "product_code": "kaiwa", "payment_status": "full", "is_authoritative": True},
+            {"contact_key": "c2", "tx_key": "t2", "paid_at": "2026-12-01", "amount": 2_000_000, "currency": "VND", "product_code": "kaiwa", "payment_status": "full", "is_authoritative": True},
+        ]
+
+    all_good = _report(customize=customize, groupBy=["marketer"], kpiFilter={"mode": "all_good"})
+    any_bad = _report(customize=customize, groupBy=["marketer"], kpiFilter={"mode": "any_bad"})
+    assert [r["marketer"] for r in all_good["rows"]] == ["xuandt"]
+    assert [r["marketer"] for r in any_bad["rows"]] == ["nhannv"]
+    # Verify metricMeta & attributed_revenue disclosure on summary
+    assert all_good["summary"]["attributed_revenue"] == 1_000_000
+    assert all_good["summary"]["metricMeta"]["plDenominator"] == 1_000_000
+    assert "intersections" in all_good["summary"]["metricMeta"]
+    # Custom metricConditions MUST compose with kpiFilter (never overwritten!)
+    composed = _report(
+        customize=customize,
+        groupBy=["marketer"],
+        kpiFilter={"mode": "all_good"},
+        metricConditions={"logic": "AND", "conditions": [{"field": "spend", "operator": "gt", "value": 150_000}]},
+    )
+    assert composed["rows"] == []
+
+
+def test_v83_cohort_and_revenue_multi_value_filters_no_widening():
+    from v6_bi_engine import query_v6_bi
+
+    contacts = [
+        {"contact_key": "k1", "has_mkt_source": True, "has_sale_source": True, "mkt_created_at": "2026-11-16",
+         "sale_intake_at": "2026-11-16", "source_group": "mkt", "channel": "tiktok", "matched_provider": "tiktok",
+         "marketer_code": "xuandt", "current_sale_code": "sale1", "product_code": "kaiwa", "market_code": "jp",
+         "tracking_raw": "TIKTOK_mess_xuandt_P130_A", "current_level": "L8", "matched_ad_id": "ad1", "match_tier": 1},
+        {"contact_key": "k2", "has_mkt_source": True, "has_sale_source": True, "mkt_created_at": "2026-11-17",
+         "sale_intake_at": "2026-11-17", "source_group": "mkt", "channel": "meta", "matched_provider": "meta",
+         "marketer_code": "nhannv", "current_sale_code": "sale2", "product_code": "kaiwa", "market_code": "jp",
+         "tracking_raw": "FA_mess_nhannv_P132_B", "current_level": "L4", "matched_ad_id": "ad2", "match_tier": 1},
+        {"contact_key": "k3", "has_mkt_source": True, "has_sale_source": True, "mkt_created_at": "2026-11-18",
+         "sale_intake_at": "2026-11-18", "source_group": "mkt", "channel": "tiktok", "matched_provider": "tiktok",
+         "marketer_code": "datkh", "current_sale_code": "sale3", "product_code": "jlpt", "market_code": "vn",
+         "tracking_raw": "TIKTOK_mess_datkh_P119_C", "current_level": "L8", "matched_ad_id": "ad3", "match_tier": 1},
+    ]
+    payments = [
+        {"contact_key": "k1", "paid_at": "2026-11-18", "amount": 5_000_000, "product_code": "kaiwa", "market_code": "jp", "marketer_code": "xuandt", "sale_code": "sale1", "channel": "tiktok", "payment_status": "full"},
+        {"contact_key": "k3", "paid_at": "2026-11-20", "amount": 7_000_000, "product_code": "jlpt", "market_code": "vn", "marketer_code": "datkh", "sale_code": "sale3", "channel": "tiktok", "payment_status": "partial"},
+    ]
+
+    def fake_fetch(token, table, *args, **kwargs):
+        if table == "v_business_contacts":
+            return contacts
+        if table == "v_business_payments":
+            return payments
+        return []
+
+    # Multi-value marketer=["xuandt", "nhannv"] MUST exclude datkh (never widen to all!)
+    coh = query_v6_bi("tok", "t1", {
+        "view": "cohort",
+        "dateRange": {"from": "2026-11-16", "to": "2026-11-20"},
+        "asOfDate": "2026-11-25",
+        "filters": {"marketer": ["xuandt", "nhannv"], "account": ["acc1"]},
+    }, fetcher=fake_fetch)
+    assert len(coh["rows"]) == 1
+    assert coh["rows"][0]["c3"] == 2
+    assert coh["rows"][0]["cohort"] == "2026-11-16 .. 2026-11-20"  # Clamped to exact requested dates!
+    assert coh["rows"][0]["d1_mature"] is True and coh["rows"][0]["d3_mature"] is True
+    assert coh["rows"][0]["d7_mature"] is False and coh["rows"][0]["d7_paid_rate"] is None
+    assert coh["rows"][0]["d3_l8_rate"] == 0.5 and coh["rows"][0]["d3_paid_rate"] == 0.5
+    # Unsupported account filter MUST be disclosed explicitly
+    assert any(u["field"] == "account" for u in coh["unsupportedFilters"])
+
+    rev = query_v6_bi("tok", "t1", {
+        "view": "revenue",
+        "dateRange": {"from": "2026-11-16", "to": "2026-11-20"},
+        "asOfDate": "2026-11-25",
+        "filters": {"marketer": ["xuandt", "nhannv"], "page": ["P130"]},
+    }, fetcher=fake_fetch)
+    assert rev["paymentDateTotal"] == 5_000_000
+    assert rev["mappedAdsTotal"] == 5_000_000
+    assert rev["reconciliation"]["balanced"] is True
+    assert rev["reconciliation"]["delta"] == 0.0

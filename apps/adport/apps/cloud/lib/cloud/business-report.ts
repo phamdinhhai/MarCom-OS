@@ -14,6 +14,10 @@ export type FilterValues = Partial<Record<Dimension, string[]>>;
 export type Selection = Partial<Record<Dimension, string>>;
 export type Condition = { field: string; operator: string; value?: string | number | string[] | number[] };
 export type ConditionGroup = { logic: 'AND' | 'OR'; conditions: (Condition | ConditionGroup)[] };
+export type KpiFilterMode = 'all' | 'any_bad' | 'warning_only' | 'all_good' | 'insufficient';
+export type KpiFilterSpec =
+  | { mode: Exclude<KpiFilterMode, 'all'> }
+  | { mode: 'metric'; metric: 'pl_pct' | 'cost_per_c2b' | 'cost_per_c3'; status: 'GOOD' | 'WARNING' | 'BAD' | 'INSUFFICIENT_DATA' | 'UNAVAILABLE' };
 export type ReportSectionRequest = { key: string; scope: Scope; groupBy: Dimension[] };
 export type BusinessContext = {
   dateRange: { from: string; to: string };
@@ -22,8 +26,21 @@ export type BusinessContext = {
   groupBy: Dimension[];
   conditions?: ConditionGroup;
   metricConditions?: ConditionGroup;
+  kpiFilter?: KpiFilterSpec | null;
 };
-export type ReportRow = Record<string, unknown> & { key?: string; date?: string; sourceDate?: string; dimensionLabels?: Record<string, string> };
+export type MetricMeta = {
+  plDenominator?: number | null;
+  collectedRevenue?: number | null;
+  plBasis?: string;
+  intersections?: Record<string, { numerator: number; denominator: number | null }>;
+};
+export type ReportRow = Record<string, unknown> & {
+  key?: string;
+  date?: string;
+  sourceDate?: string;
+  dimensionLabels?: Record<string, string>;
+  metricMeta?: MetricMeta;
+};
 export type ReportBlock = { summary: ReportRow; rows: ReportRow[]; pagination?: { totalRows: number; totalPages: number } };
 export type BusinessReport = ReportBlock & {
   sections?: Record<string, ReportBlock>;
@@ -41,7 +58,7 @@ export type BusinessReport = ReportBlock & {
 const EXTRA_LABELS: Record<string, string> = {
   spend: 'Chi tiêu', c1: 'C1 · Reach (cộng theo ngày)', reach: 'Reach', c2: 'C2 · Click',
   clicks: 'Tất cả lượt click', link_clicks: 'Lượt click liên kết',
-  collected_revenue: 'Học phí thực thu', pl_pct: 'PL', arpu_paid: 'ARPU · Khách đã trả tiền',
+  collected_revenue: 'Học phí thực thu', attributed_revenue: 'Doanh thu gán kênh Ads', pl_pct: 'PL', arpu_paid: 'ARPU · Khách đã trả tiền',
   unattributed_revenue: 'Học phí chưa liên kết với Ads',
   arpu_full: 'ARPU · Khách đóng đủ', arpu_c3: 'Doanh thu cohort / C3',
   c2_per_c1: 'C2/C1', c3_per_c2b: 'C3/C2B · Tỷ số lượt', l6_per_l4: 'L6/L4', l8_per_l6: 'L8/L6',
@@ -52,7 +69,7 @@ export const LEVELS = ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7', 'l8'];
 export const MARKETING_RATIOS = ['l8_per_c3', 'l8_per_l6', 'l6_per_l4', 'l4_per_c3', 'c3_per_c2b', 'c2_per_c1'];
 export const SALE_RATIOS = ['l2_per_l1', 'l4_per_l1', 'l5_per_l4', 'l6_per_l4', 'l8_per_l6', 'l8_per_l1'];
 export const METRIC_CATEGORIES = {
-  'Tài chính': ['collected_revenue', 'spend', 'pl_pct', 'arpu_paid', 'arpu_full', 'arpu_c3', 'business_roas', 'unattributed_revenue'],
+  'Tài chính': ['collected_revenue', 'attributed_revenue', 'spend', 'pl_pct', 'arpu_paid', 'arpu_full', 'arpu_c3', 'business_roas', 'unattributed_revenue'],
   'Phễu Marketing': ['c1', 'c2', 'c2b', 'c3'],
   'Phễu Sale': LEVELS,
   'Hiệu quả chuyển đổi': [...new Set([...MARKETING_RATIOS, ...SALE_RATIOS, 'l2_per_c3', 'l8_per_l4'])],
@@ -89,7 +106,7 @@ export function businessMetricUnit(key: string) {
   if (key === 'arpu_paid') return 'VND / khách đã trả tiền';
   if (key === 'arpu_full') return 'VND / khách đóng đủ';
   if (key === 'arpu_c3') return 'VND / C3';
-  if (key === 'unattributed_revenue') return 'VND';
+  if (key === 'unattributed_revenue' || key === 'attributed_revenue') return 'VND';
   if (key === 'pl_pct' || key === 'ctr' || /^[lc]\d+\w*_per_/.test(key)) return '%';
   if (METRIC_MAP[key]?.format === 'currency') return 'VND';
   if (METRIC_MAP[key]?.format === 'roas') return 'Lần';
@@ -187,6 +204,14 @@ const chartConfig = z.object({
     return false;
   }
 }));
+const kpiFilterSchema = z.union([
+  z.object({ mode: z.enum(['any_bad', 'warning_only', 'all_good', 'insufficient']) }),
+  z.object({
+    mode: z.literal('metric'),
+    metric: z.enum(['pl_pct', 'cost_per_c2b', 'cost_per_c3']),
+    status: z.enum(['GOOD', 'WARNING', 'BAD', 'INSUFFICIENT_DATA', 'UNAVAILABLE']),
+  }),
+]);
 const reportConfigSchema = z.object({
   kind: z.literal('business_performance_v81'),
   context: z.object({
@@ -196,6 +221,7 @@ const reportConfigSchema = z.object({
     filters: z.partialRecord(dimensionSchema, z.array(z.string().max(240)).max(100)),
     conditions: conditionGroup(rowCondition).optional(),
     metricConditions: conditionGroup(metricCondition).optional(),
+    kpiFilter: kpiFilterSchema.nullable().optional(),
     // Legacy BI perspective metadata does not override the fixed date bases of Performance.
     timePerspective: z.enum(['contact_date', 'payment_date', 'cohort_contact_date', 'ad_spend_date', 'test_date']).optional(),
     asOfDate: isoDay.optional(),
@@ -221,4 +247,94 @@ export type BusinessReportConfig = z.output<typeof reportConfigSchema>;
 
 export function parseBusinessReportConfig(input: unknown) {
   return reportConfigSchema.safeParse(input);
+}
+
+export type CanonicalReportRoute = 'overview' | 'marketing' | 'sale' | 'cohort' | 'revenue' | 'saved' | 'explorer';
+
+const CANONICAL_PATHS: Record<CanonicalReportRoute, string> = {
+  overview: '/dashboard/marcom',
+  marketing: '/dashboard/marcom/reports/marketing',
+  sale: '/dashboard/marcom/reports/sale',
+  cohort: '/dashboard/marcom/reports/cohort',
+  revenue: '/dashboard/marcom/reports/revenue',
+  saved: '/dashboard/marcom/reports/saved',
+  explorer: '/dashboard/marcom/explorer',
+};
+
+/** Builds a context-preserving URL across V8.3 canonical workspaces without leaking raw PII or dropping multi-value filters. */
+export function buildReportHref(
+  target: CanonicalReportRoute,
+  params?: {
+    from?: string;
+    to?: string;
+    scope?: Scope;
+    groupBy?: Dimension[];
+    filters?: FilterValues;
+    kpiFilter?: KpiFilterSpec | null;
+    level?: string;
+    returnTo?: string;
+  },
+) {
+  const base = CANONICAL_PATHS[target];
+  if (!params) return base;
+  const sp = new URLSearchParams();
+  if (params.from) sp.set('from', params.from);
+  if (params.to) sp.set('to', params.to);
+  if (params.scope) sp.set('scope', params.scope);
+  if (params.groupBy?.length) sp.set('groupBy', params.groupBy.join(','));
+  if (params.level) sp.set('level', params.level);
+  if (params.kpiFilter?.mode) {
+    sp.set('kpi', params.kpiFilter.mode === 'metric'
+      ? `${params.kpiFilter.metric}:${params.kpiFilter.status}`
+      : params.kpiFilter.mode);
+  }
+  if (params.filters) {
+    for (const [k, vals] of Object.entries(params.filters)) {
+      if (vals?.length) sp.set(`f_${k}`, vals.join(','));
+    }
+  }
+  if (params.returnTo && params.returnTo.startsWith('/dashboard/marcom')) {
+    sp.set('fromRoute', params.returnTo);
+  }
+  const qs = sp.toString();
+  return qs ? `${base}?${qs}` : base;
+}
+
+/** Parses URL query parameters back into validated filters, date range, groupBy and KPI quick filter. */
+export function parseReportUrlParams(sp: URLSearchParams): {
+  dateRange?: { from: string; to: string };
+  scope?: Scope;
+  groupBy?: Dimension[];
+  filters: FilterValues;
+  kpiFilter?: KpiFilterSpec | null;
+} {
+  const from = sp.get('from');
+  const to = sp.get('to');
+  const dateRange = from && to && isBusinessDateRange({ from, to }) ? { from, to } : undefined;
+  const rawScope = sp.get('scope');
+  const scope = rawScope === 'marketing' || rawScope === 'sale_marketing' || rawScope === 'sale_all' ? rawScope : undefined;
+  const dimKeys = new Set(Object.keys(DIMENSIONS));
+  const rawGroup = sp.get('groupBy');
+  const groupBy = rawGroup
+    ? rawGroup.split(',').filter((g): g is Dimension => dimKeys.has(g))
+    : undefined;
+  const filters: FilterValues = {};
+  for (const dim of Object.keys(DIMENSIONS) as Dimension[]) {
+    const raw = sp.get(`f_${dim}`) ?? (dim === 'platform' ? sp.get('platform') : null) ?? (dim === 'marketer' ? sp.get('marketer') : null) ?? (dim === 'sale' ? sp.get('sale') : null) ?? (dim === 'page' ? sp.get('page') : null);
+    if (raw) {
+      const vals = raw.split(',').map((v) => v.trim()).filter((v) => v && v !== 'all');
+      if (vals.length) filters[dim] = vals;
+    }
+  }
+  let kpiFilter: KpiFilterSpec | null | undefined;
+  const rawKpi = sp.get('kpi');
+  if (rawKpi === 'any_bad' || rawKpi === 'warning_only' || rawKpi === 'all_good' || rawKpi === 'insufficient') {
+    kpiFilter = { mode: rawKpi };
+  } else if (rawKpi?.includes(':')) {
+    const [m = '', st = ''] = rawKpi.split(':');
+    if (['pl_pct', 'cost_per_c2b', 'cost_per_c3'].includes(m) && ['GOOD', 'WARNING', 'BAD', 'INSUFFICIENT_DATA', 'UNAVAILABLE'].includes(st)) {
+      kpiFilter = { mode: 'metric', metric: m as 'pl_pct' | 'cost_per_c2b' | 'cost_per_c3', status: st as 'GOOD' | 'WARNING' | 'BAD' | 'INSUFFICIENT_DATA' | 'UNAVAILABLE' };
+    }
+  }
+  return { dateRange, scope, groupBy: groupBy?.length ? groupBy : undefined, filters, kpiFilter };
 }

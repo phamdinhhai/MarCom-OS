@@ -1,5 +1,26 @@
 # Current state — handoff snapshot
 
+## 2026-12-14 · V8.3 Product Information Architecture, Business Workflows & SaaS Experience · REVIEW
+
+- Nền `648f9b2` (V8.2). Triển khai toàn diện Master Instruction V8.3 ([ADR-0017](../adr/0017-v83-information-architecture-workflows-and-filter-semantics.md)) trên dữ liệu thật (`marcom-engine-pgdata`), bảo toàn 100% kết nối Meta/TikTok MCP, EDURA Google Sheets, lịch sử dữ liệu, quy tắc tối ưu và ranh giới Read-Only mặc định:
+  1. **Sửa triệt để các lỗi cốt lõi mục 3.1 & 3.2:**
+     - **Lọc đa giá trị xuyên suốt Cohort & Doanh thu (`apps/web/v6_bi_engine.py`):** Truyền đầy đủ mảng đa giá trị (`platform`, `marketer`, `page`, `product`, `market`, `sale`, `source`, `campaign`, `ad`), không nới lỏng về `all`; khai báo minh bạch `unsupportedFilters` nếu bộ lọc không áp dụng (`account`, `adset`, AST). Kiểm chứng live: Cohort C3 toàn bộ `1.149` vs chọn `xuandt + nhannv` = `1.116`; Doanh thu toàn bộ `1.154.560.250 ₫` vs `xuandt + nhannv` = `702.497.222 ₫` (`reconciliation.balanced = true`, `Δ = 0 ₫`).
+     - **Tách rõ cấp phân cấp nền tảng vs Facets nghiệp vụ quan hệ (`apps/web/v81_performance.py`):** Cấp nền tảng (`platform → account → campaign → adset → ad`) báo rõ cấp con không khớp kèm nút gỡ chủ động; Facets nghiệp vụ (`product`, `market`, `source`, `marketer`, `sale`, `page`) **không bao giờ tự xóa** lựa chọn cố ý của người dùng, giữ nguyên kết quả 0 khớp kèm `conflictHints` gợi ý gỡ xung đột.
+     - **Ngữ nghĩa lọc nhanh KPI chính xác (sau tổng hợp):** Tách riêng `kpiFilter` (`any_bad`, `warning_only`, `all_good` yêu cầu tất cả KPI áp dụng đều Đạt và loại trừ nhóm chưa đủ dữ liệu, `insufficient`, hoặc theo từng chỉ số) — kết hợp `AND` mà không ghi đè `metricConditions` tùy chỉnh.
+     - **Công bố tường minh mẫu số PL & giao nhau L8/L6:** Bổ sung `attributed_revenue` và `metricMeta` (`PL = 27,48%` tính trên `822.825.083 ₫` doanh thu gán kênh Ads vs `1.154.560.250 ₫` tổng học phí toàn kỳ; `L8/L6 = 2,09%` = `6` contact có đủ bằng chứng L6 & L8 / `287` contact L6) kèm tooltip giải thích trực tiếp trên thẻ KPI.
+  2. **Kiến trúc điều hướng chuẩn 4 nhóm / 6 đích đến + tương thích ngược `/bi`:**
+     - Điều hướng chuẩn trong `components/nav.tsx`: **Điều hành** (`Tổng quan`), **Phân tích** (`Hiệu quả Marketing`, `Hiệu quả Sale`, `Cohort & chuyển đổi`, `Doanh thu`, `Báo cáo của tôi`, `Quản lý quảng cáo`, `Nội dung quảng cáo`), **Tối ưu** (`Trung tâm tối ưu`), **Hệ thống** (`Dữ liệu & Kết nối`, `Cài đặt`).
+     - 5 trang báo cáo chuyên biệt dưới `/dashboard/marcom/reports/{marketing,sale,cohort,revenue,saved}` kèm tương thích ngược cho `/dashboard/marcom/bi?tab=...` và `/dashboard/marcom/reports`.
+  3. **Hành vi chọn dòng & xem chi tiết chuẩn SaaS + Ngày Việt Nam `DD/MM/YYYY`:**
+     - Bỏ cơ chế tự mở modal khi tích checkbox; thay bằng **`SelectionActionBar`** theo ngữ cảnh (`Xem Ads chi tiết` mở bảng Ads nội tuyến có thu gọn trong Hiệu quả Marketing, `Lọc báo cáo theo lựa chọn`, `Xem nguồn Marketing →` trong Sale, `Hỏi AI Agent`, `Bỏ chọn ×`) và **`AdQuickPreview`** gọn nhẹ không khóa cuộn trang khi bấm xem nhanh 1 Ads.
+     - Bảo toàn đủ 6 khối V8.1 + 4 khối Ads cuối trên Tổng quan, công bố rõ phạm vi lọc của 4 khối nền tảng khi đang bật bộ lọc nghiệp vụ, và truyền đủ ngữ cảnh lọc qua link `Xem báo cáo →`.
+     - Hiển thị ngày Việt Nam tường minh `DD/MM/YYYY` (`ViDateInput`), phân tách Cohort `Đã trả tiền (Paid-any)` vs `Đóng đủ (L8)` + Heatmap xanh dương + kẹp ngày đúng kỳ lọc, tổ chức lại Trung tâm tối ưu thành 4 tab chuẩn (`Việc cần xử lý`, `Kế hoạch tối ưu`, `Quy tắc tự động`, `Lịch sử hành động`), và đồng bộ `activeReport` thực tế vào **`MarCom AI Agent`** (`Ctrl+K`).
+- **Kiểm thử & Bằng chứng (`docs/evidence/V8-3/v83-01..08-*.png`):**
+  - Python `pytest tests/`: **84/84 pass (6.63s)**; `tsc --noEmit`: **0 lỗi**; Cloud Vitest (`7` files): **46/46 pass**; `npm run build`: **0 lỗi (63/63 routes)**.
+  - Benchmark IPv4 thực tế: `performance` lạnh `3.237,9 ms` → ấm **`206,0 ms`**, `facets` **`53,4 ms`**.
+  - Playwright Chromium E2E `J01–J07` (Desktop `1440×900` + Tablet `768×900`): **`console_errors=0`, `page_errors=0`, `http_5xx=0`**, 8 ảnh kiểm chứng trực quan tại `docs/evidence/V8-3/`.
+- **Hạng mục chờ Owner:** Nghiệm thu UAT chính thức (`V83-07`), cấu hình AI Provider Key tại `/dashboard/marcom/settings`, và cấp quyền ghi Ads (`V7-07` vẫn giữ Read-Only `BLOCKED_EXTERNAL`).
+
 ## 2026-12-14 · V8.2 Unified UX, Recharts Dual-Axis Trends, Side-Drawer Ads Detail & 120s Snapshot Cache · REVIEW
 
 - Nền `dc3e509` (V8.1). Thực hiện trọn vẹn 4 quyết định UX/Hiệu năng đã được Owner phê duyệt trực tiếp ([ADR-0016](../adr/0016-v82-unified-ux-recharts-and-snapshot-cache.md)):

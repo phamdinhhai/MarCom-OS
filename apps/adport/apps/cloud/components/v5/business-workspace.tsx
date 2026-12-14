@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { AdsExplorerClient } from '@/app/dashboard/marcom/explorer/ads-explorer-client';
 import { useGlobalAnalysis } from '@/lib/cloud/analysis-context';
 import {
@@ -11,18 +12,24 @@ import {
 } from '@/lib/cloud/ads-metric-catalog';
 import {
   DIMENSIONS,
+  LEVELS,
   METRIC_CATEGORIES,
   OVERVIEW_METRICS,
   PRESETS,
+  SALE_RATIOS,
+  buildReportHref,
   businessMetricLabel,
   dimensionLabel,
   isBusinessDateRange,
   parseBusinessReportConfig,
+  parseReportUrlParams,
   viDate,
   type BusinessContext,
   type BusinessReport,
   type BusinessReportConfig,
   type Dimension,
+  type FilterValues,
+  type ReportRow,
   type ReportSectionRequest,
   type Scope,
   type Selection,
@@ -37,17 +44,66 @@ import {
 } from './business-report-controls';
 import { BusinessTrend, DEFAULT_TREND } from './business-trend';
 import { UnifiedFilterBar } from './unified-filter-bar';
-import { AdsDetailDrawer } from './ads-detail-drawer';
+import { SelectionActionBar } from './selection-action-bar';
 
 const defaultSort: BusinessReportConfig['sort'] = { field: 'c3', direction: 'desc' };
+const saleDefaultSort: BusinessReportConfig['sort'] = { field: 'l1', direction: 'desc' };
 const validScope = (value: unknown): value is Scope => value === 'marketing' || value === 'sale_marketing' || value === 'sale_all';
 const dimensionKeys = Object.keys(DIMENSIONS) as Dimension[];
-const BI_QUICK_FIELDS: Dimension[] = ['platform', 'marketer', 'page', 'sale', 'product', 'market'];
 
-type BiWorkspaceTab = 'performance' | 'cohort' | 'revenue';
+const MARKETING_QUICK_FIELDS: Dimension[] = ['platform', 'marketer', 'page', 'product'];
+const SALE_QUICK_FIELDS: Dimension[] = ['sale', 'marketer', 'source', 'product'];
+const COHORT_QUICK_FIELDS: Dimension[] = ['platform', 'marketer', 'page', 'product', 'market'];
+const REVENUE_QUICK_FIELDS: Dimension[] = ['platform', 'product', 'marketer', 'sale', 'source'];
+
+const MARKETING_ANALYSIS_MODES: { id: string; label: string; groupBy: Dimension[]; metrics: string[] }[] = [
+  { id: 'marketer', label: 'Nhân sự Marketing', groupBy: ['marketer'], metrics: ['spend', 'c3', 'cost_per_c3', 'l4', 'l6', 'l8', 'collected_revenue', 'pl_pct'] },
+  { id: 'platform', label: 'Kênh (Meta / TikTok)', groupBy: ['platform'], metrics: ['spend', 'c1', 'c2', 'c2b', 'c3', 'cost_per_c2b', 'cost_per_c3', 'l8', 'pl_pct'] },
+  { id: 'page', label: 'Page', groupBy: ['page'], metrics: ['spend', 'c2b', 'c3', 'cost_per_c2b', 'cost_per_c3', 'l4', 'l8', 'collected_revenue', 'pl_pct'] },
+  { id: 'product', label: 'Sản phẩm', groupBy: ['product'], metrics: ['spend', 'c3', 'l4', 'l8', 'collected_revenue', 'pl_pct', 'arpu_paid'] },
+  { id: 'market', label: 'Thị trường', groupBy: ['market'], metrics: ['spend', 'c3', 'l4', 'l8', 'collected_revenue', 'pl_pct'] },
+  { id: 'quality', label: 'Chất lượng contact (Marketer · Page)', groupBy: ['marketer', 'page'], metrics: ['c3', 'l2_per_c3', 'l4_per_c3', 'l6_per_l4', 'l8_per_c3'] },
+  { id: 'ad', label: 'Tracking Ads', groupBy: ['ad'], metrics: ['spend', 'c1', 'c2', 'c3', 'cost_per_c3', 'l4', 'l8', 'collected_revenue', 'pl_pct'] },
+];
+
+const SALE_ANALYSIS_MODES: { id: string; label: string; groupBy: Dimension[]; metrics: string[] }[] = [
+  { id: 'sale', label: 'Nhân sự Sale', groupBy: ['sale'], metrics: [...LEVELS, ...SALE_RATIOS, 'collected_revenue', 'arpu_paid'] },
+  { id: 'source', label: 'Nguồn contact', groupBy: ['source'], metrics: ['l1', 'l2', 'l4', 'l6', 'l8', 'l2_per_l1', 'l4_per_l1', 'l8_per_l1', 'collected_revenue'] },
+  { id: 'marketer', label: 'Theo nhân sự Marketing bàn giao', groupBy: ['marketer'], metrics: ['l1', 'l2', 'l4', 'l6', 'l8', 'l2_per_l1', 'l4_per_l1', 'l8_per_l1', 'collected_revenue'] },
+  { id: 'product', label: 'Sản phẩm', groupBy: ['product'], metrics: ['l1', 'l4', 'l6', 'l8', 'l4_per_l1', 'l8_per_l1', 'collected_revenue', 'arpu_paid'] },
+  { id: 'market', label: 'Thị trường', groupBy: ['market'], metrics: ['l1', 'l4', 'l6', 'l8', 'l4_per_l1', 'l8_per_l1', 'collected_revenue'] },
+];
+
+export type ReportWorkspaceMode = 'marketing' | 'sale' | 'cohort' | 'revenue';
 
 function performanceReports(body: { items?: V5SavedReport[] } | null): V5SavedReport[] {
   return Array.isArray(body?.items) ? body.items.filter((item) => item?.config?.kind === 'business_performance_v81') : [];
+}
+
+function metricExplanation(key: string, summary?: ReportRow): string | undefined {
+  const meta = summary?.metricMeta;
+  const currency = typeof summary?.currency === 'string' ? summary.currency : 'VND';
+  if (key === 'pl_pct') {
+    const denom = meta?.plDenominator;
+    const total = meta?.collectedRevenue;
+    if (typeof denom === 'number') {
+      const denomStr = formatMetricValue('spend', denom, currency, 'vi');
+      const totalStr = typeof total === 'number' ? formatMetricValue('spend', total, currency, 'vi') : null;
+      return `PL = Chi tiêu / Doanh thu gán kênh Marketing Ads (${denomStr}).${totalStr && total !== denom ? ` Khác với Tổng học phí toàn kỳ (${totalStr}) vì Tổng học phí gồm cả nguồn ngoài Marketing hoặc chưa gán kênh.` : ''}`;
+    }
+    return 'PL = Chi tiêu quảng cáo / Doanh thu thực thu gán kênh Marketing Ads.';
+  }
+  if (key === 'l8_per_l6' || key === 'l6_per_l4' || key === 'l5_per_l4' || key === 'l8_per_l4') {
+    const inter = meta?.intersections?.[key];
+    if (inter && typeof inter.denominator === 'number') {
+      return `Tỷ lệ giao nhau xác thực: ${inter.numerator.toLocaleString('vi-VN')} contact có bằng chứng cả hai mốc / ${inter.denominator.toLocaleString('vi-VN')} contact mốc mẫu số (không suy diễn mốc bị thiếu).`;
+    }
+    return 'Tỷ lệ giao nhau các contact có bằng chứng đồng thời cả hai mốc trong kỳ.';
+  }
+  if (key === 'c1') return 'C1 (Reach) lấy Reach cộng theo ngày từ Meta/TikTok (ADR-0013), chưa loại trùng người xem giữa nhiều ngày.';
+  if (key === 'arpu_paid') return 'ARPU tính trên nhóm khách hàng đã phát sinh thanh toán trong cohort.';
+  if (key === 'c3_per_c2b') return 'Tỷ số giữa số C3 duy nhất và số lượt nhắn C2B trong kỳ (hai phép đếm độc lập).';
+  return undefined;
 }
 
 export function useBusinessReport(payload: object | null, revision = 0) {
@@ -95,7 +151,6 @@ export function useBusinessReport(payload: object | null, revision = 0) {
 
   const isExact = result?.body === body;
   return {
-    // Keep previous rendered data gently dimmed while refetching so filters never cause jarring blank flashes
     data: body != null ? result?.data : undefined,
     error: isExact ? result?.error : undefined,
     loading: body != null && !isExact,
@@ -132,8 +187,8 @@ export function BusinessDateControls({ range, change }: { range: BusinessContext
 export function SaleScopeSelect({ value, change }: { value: Scope; change: (value: Scope) => void }) {
   return (
     <select aria-label="Phạm vi contact Sale" value={value} onChange={(e) => { if (validScope(e.target.value)) change(e.target.value); }}>
-      <option value="sale_marketing">Contact Sale từ Marketing</option>
-      <option value="sale_all">Tất cả nguồn contact Sale</option>
+      <option value="sale_marketing">Contact từ Marketing</option>
+      <option value="sale_all">Toàn bộ contact Sale</option>
     </select>
   );
 }
@@ -148,12 +203,27 @@ export function BusinessSummary({ summary, metrics }: { summary?: BusinessReport
           <div key={category} className={category === 'Tài chính' ? 'business-summary-group is-primary' : 'business-summary-group'}>
             <h3>{category}</h3>
             <dl>
-              {selected.map((key) => (
-                <div key={key}>
-                  <dt>{businessMetricLabel(key)}</dt>
-                  <dd><BusinessValue row={summary ?? {}} metric={key} /></dd>
-                </div>
-              ))}
+              {selected.map((key) => {
+                const tip = metricExplanation(key, summary);
+                const plDenom = key === 'pl_pct' ? summary?.metricMeta?.plDenominator : undefined;
+                const currency = typeof summary?.currency === 'string' ? summary.currency : 'VND';
+                return (
+                  <div key={key} title={tip}>
+                    <dt>
+                      <span>{businessMetricLabel(key)}</span>
+                      {tip && <span className="metric-info-dot" aria-label={tip}>ⓘ</span>}
+                    </dt>
+                    <dd>
+                      <BusinessValue row={summary ?? {}} metric={key} />
+                      {key === 'pl_pct' && typeof plDenom === 'number' && (
+                        <small className="metric-sub-note">
+                          trên {formatMetricValue('spend', plDenom, currency, 'vi')} gán Ads
+                        </small>
+                      )}
+                    </dd>
+                  </div>
+                );
+              })}
             </dl>
           </div>
         );
@@ -206,27 +276,43 @@ export function EmbeddedAds({
   selection,
   compareRange,
   onClear,
+  onCollapse,
 }: {
   context: BusinessContext;
   selection: Selection[];
   compareRange?: BusinessContext['dateRange'] | null;
   onClear?: () => void;
+  onCollapse?: () => void;
 }) {
   const scopeLabel = selection.map((row) => Object.keys(row).map((field) => dimensionLabel(field as Dimension, row)).join(' / ')).join(' · ');
+  const explorerHref = buildReportHref('explorer', {
+    from: context.dateRange.from,
+    to: context.dateRange.to,
+    filters: context.filters,
+    level: 'ad',
+  });
   return (
     <section className="business-panel business-detail" id="business-embedded-ads-section" aria-label="Chi tiết quảng cáo">
       <div className="business-section-head">
         <div className="business-inline">
           <h2>Chi tiết quảng cáo</h2>
           <span className={scopeLabel ? 'business-scope-pill is-filtered' : 'business-scope-pill'}>
-            {scopeLabel ? `Đang lọc: ${scopeLabel}` : 'Toàn bộ phạm vi báo cáo'}
+            {scopeLabel ? `Đang lọc (${selection.length} nhóm): ${scopeLabel}` : 'Toàn bộ phạm vi báo cáo'}
           </span>
         </div>
-        {onClear && selection.length > 0 && (
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onClear}>
-            Bỏ chọn ({selection.length}) ×
-          </button>
-        )}
+        <div className="business-inline">
+          <Link href={explorerHref} className="btn btn-sm btn-ghost">Mở toàn màn hình →</Link>
+          {onClear && selection.length > 0 && (
+            <button type="button" className="btn btn-sm btn-ghost" onClick={onClear}>
+              Bỏ chọn ({selection.length}) ×
+            </button>
+          )}
+          {onCollapse && (
+            <button type="button" className="btn btn-sm btn-ghost" onClick={onCollapse}>
+              Thu gọn
+            </button>
+          )}
+        </div>
       </div>
       <AdsExplorerClient
         key={JSON.stringify([context, selection, compareRange])}
@@ -241,45 +327,53 @@ export function EmbeddedAds({
   );
 }
 
-function UnifiedCohortRevenuePanel({
-  tab,
+function heatBg(rate: number | null): string {
+  if (rate === null || rate <= 0) return 'transparent';
+  const alpha = Math.min(0.45, Math.max(0.08, rate * 1.8));
+  return `rgba(37, 99, 235, ${alpha.toFixed(2)})`;
+}
+
+function CohortPanel({
   dateRange,
   filters,
+  onUnsupported,
 }: {
-  tab: 'cohort' | 'revenue';
   dateRange: { from: string; to: string };
-  filters: BusinessContext['filters'];
+  filters: FilterValues;
+  onUnsupported?: (items: { field: string; label: string; reason: string }[]) => void;
 }) {
+  const [cohortScope, setCohortScope] = useState<'marketing' | 'sale_marketing' | 'sale_all'>('marketing');
+  const [metricMode, setMetricMode] = useState<'paid_any' | 'l8'>('paid_any');
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const reqKey = JSON.stringify({ tab, dateRange, filters });
+  const reqKey = JSON.stringify({ dateRange, filters, cohortScope, metricMode });
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    const body = {
-      mode: 'bi',
-      view: tab,
-      dateRange,
-      platform: filters.platform?.length === 1 ? filters.platform[0] : 'all',
-      product: filters.product?.length === 1 ? filters.product[0] : 'all',
-      market: filters.market?.length === 1 ? filters.market[0] : 'all',
-      marketer: filters.marketer?.length === 1 ? filters.marketer[0] : 'all',
-      sale: filters.sale?.length === 1 ? filters.sale[0] : 'all',
-    };
     fetch('/api/marcom/v6/bi', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({
+        mode: 'bi',
+        view: 'cohort',
+        dateRange,
+        cohortScope,
+        metricMode,
+        filters,
+      }),
       signal: controller.signal,
     })
       .then(async (res) => {
         const json = (await res.json()) as Record<string, unknown> & { error?: string };
-        if (!res.ok) throw new Error(json.error ?? 'Không thể tải dữ liệu.');
-        if (!controller.signal.aborted) setData(json);
+        if (!res.ok) throw new Error(json.error ?? 'Không thể tải dữ liệu cohort.');
+        if (!controller.signal.aborted) {
+          setData(json);
+          onUnsupported?.((json.unsupportedFilters as { field: string; label: string; reason: string }[]) ?? []);
+        }
       })
       .catch((err) => {
         if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Lỗi tải dữ liệu.');
@@ -293,96 +387,186 @@ function UnifiedCohortRevenuePanel({
 
   if (error) return <p role="alert">{error}</p>;
 
-  if (tab === 'cohort') {
-    const rows = (data?.rows as Array<Record<string, unknown>>) ?? [];
-    const asOf = typeof data?.asOfDate === 'string' ? data.asOfDate : null;
-    const renderHorizon = (row: Record<string, unknown>, h: 1 | 7 | 14 | 30) => {
-      const mature = Boolean(row[`d${h}_mature`]);
-      if (!mature) {
-        return <span className="business-meta-pill" title={`Tuần cohort chưa đủ ${h} ngày tính đến ${asOf ? viDate(asOf) : 'hiện tại'}`}>Chưa đủ D{h}</span>;
-      }
-      const rate = typeof row[`d${h}_paid_rate`] === 'number' ? (row[`d${h}_paid_rate`] as number) : null;
-      const rev = typeof row[`d${h}_revenue`] === 'number' ? (row[`d${h}_revenue`] as number) : null;
-      return (
-        <div>
-          <strong>{rate !== null ? `${(rate * 100).toFixed(1).replace('.', ',')}%` : '—'}</strong>
-          {rev !== null && rev > 0 && (
-            <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-              {formatMetricValue('spend', rev, 'VND', 'vi')}
-            </div>
-          )}
-        </div>
-      );
-    };
-    return (
-      <section className={loading ? 'business-panel is-fetching' : 'business-panel'}>
-        <div className="business-section-head">
-          <div>
-            <h2>Phân tích Cohort tuần (D1 / D7 / D14 / D30)</h2>
-            <p className="business-section-hint">
-              Tỷ lệ khách trả tiền &amp; học phí thực thu theo từng tuần nhận contact C3 — ô chưa đủ ngày được tách rõ, không quy về 0%
-              {asOf ? ` · Chốt ${viDate(asOf)}` : ''}
-            </p>
-          </div>
-          {loading && <span className="business-meta-pill">Đang cập nhật…</span>}
-        </div>
-        <div className="v5-table-wrap business-table">
-          <table className="v5-table">
-            <thead>
-              <tr>
-                <th>Tuần Cohort</th>
-                <th className="is-num">C3</th>
-                <th className="is-num">D1 (% trả / Học phí)</th>
-                <th className="is-num">D7 (% trả / Học phí)</th>
-                <th className="is-num">D14 (% trả / Học phí)</th>
-                <th className="is-num">D30 (% trả / Học phí)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.length === 0 ? (
-                <tr><td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: 24 }}>{loading ? 'Đang tải cohort…' : 'Chưa có dữ liệu cohort trong phạm vi lọc.'}</td></tr>
-              ) : (
-                rows.map((r, i) => (
-                  <tr key={String(r.weekStart ?? r.cohort ?? i)}>
-                    <th scope="row">{String(r.cohort ?? r.weekStart ?? '—')}</th>
-                    <td className="is-num">{typeof r.c3 === 'number' ? r.c3.toLocaleString('vi-VN') : '—'}</td>
-                    <td className="is-num">{renderHorizon(r, 1)}</td>
-                    <td className="is-num">{renderHorizon(r, 7)}</td>
-                    <td className="is-num">{renderHorizon(r, 14)}</td>
-                    <td className="is-num">{renderHorizon(r, 30)}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    );
-  }
+  const rows = (data?.rows as Array<Record<string, unknown>>) ?? [];
+  const asOf = typeof data?.asOfDate === 'string' ? data.asOfDate : null;
+  const horizons: (1 | 3 | 7 | 14 | 30)[] = [1, 3, 7, 14, 30];
 
-  const paymentDateTotal = typeof data?.paymentDateTotal === 'number' ? data.paymentDateTotal : null;
-  const cohortTotal = typeof data?.cohortTotal === 'number' ? data.cohortTotal : null;
-  const mappedAdsTotal = typeof data?.mappedAdsTotal === 'number' ? data.mappedAdsTotal : null;
-  const unmappedPaymentTotal = typeof data?.unmappedPaymentTotal === 'number' ? data.unmappedPaymentTotal : null;
-  const byPaymentDate = (data?.byPaymentDate as Array<Record<string, unknown>>) ?? [];
-  const byContactCohort = (data?.byContactCohort as Array<Record<string, unknown>>) ?? [];
-  const byMappedAds = (data?.byMappedAds as Array<Record<string, unknown>>) ?? [];
+  const renderCell = (row: Record<string, unknown>, h: 1 | 3 | 7 | 14 | 30) => {
+    const mature = Boolean(row[`d${h}_mature`]);
+    if (!mature) {
+      return <span className="cohort-immature" title={`Tuần cohort chưa đủ ${h} ngày tính đến ${asOf ? viDate(asOf) : 'hiện tại'}`}>Chưa đủ D{h}</span>;
+    }
+    const rateKey = metricMode === 'l8' ? `d${h}_l8_rate` : `d${h}_paid_rate`;
+    const countKey = metricMode === 'l8' ? `d${h}_l8_count` : `d${h}_paid_count`;
+    const rate = typeof row[rateKey] === 'number' ? (row[rateKey] as number) : null;
+    const cnt = typeof row[countKey] === 'number' ? (row[countKey] as number) : null;
+    const rev = typeof row[`d${h}_revenue`] === 'number' ? (row[`d${h}_revenue`] as number) : null;
+    return (
+      <div
+        className="cohort-heat-cell"
+        style={{ background: heatBg(rate) }}
+        title={`${cnt ?? 0} khách / ${String(row.c3 ?? 0)} contact · Học phí ${formatMetricValue('spend', rev, 'VND', 'vi')}`}
+      >
+        <strong>{rate !== null ? `${(rate * 100).toFixed(1).replace('.', ',')}%` : '—'}</strong>
+        {rev !== null && rev > 0 && (
+          <small>{formatMetricValue('spend', rev, 'VND', 'vi')}</small>
+        )}
+      </div>
+    );
+  };
 
   return (
     <section className={loading ? 'business-panel is-fetching' : 'business-panel'}>
       <div className="business-section-head">
         <div>
-          <h2>Doanh thu 3 góc nhìn (Ngày thu · Cohort Contact · Gán Ads xác thực)</h2>
-          <p className="business-section-hint">Phân tách rõ tiền thực thu theo ngày giao dịch, doanh thu gắn theo ngày tạo C3 và phần đã phân bổ về Ads xác thực (giữ riêng doanh thu chưa gán)</p>
+          <h2>Chuyển đổi theo tuổi contact (D1 / D3 / D7 / D14 / D30)</h2>
+          <p className="business-section-hint">
+            Đang đo: <strong>{metricMode === 'l8' ? 'Khách đóng đủ học phí (L8)' : 'Khách đã phát sinh thanh toán (Paid-any)'}</strong> — hai khái niệm tách biệt hoàn toàn · Ô chưa đủ ngày hiển thị trạng thái riêng, không quy về 0%
+            {asOf ? ` · Chốt ${viDate(asOf)}` : ''}
+          </p>
         </div>
-        {loading && <span className="business-meta-pill">Đang cập nhật…</span>}
+        <div className="business-inline">
+          <div className="business-segmented" role="group" aria-label="Loại cohort">
+            <button type="button" className={cohortScope === 'marketing' ? 'is-active' : undefined} onClick={() => setCohortScope('marketing')}>Cohort C3 MKT</button>
+            <button type="button" className={cohortScope === 'sale_marketing' ? 'is-active' : undefined} onClick={() => setCohortScope('sale_marketing')}>Sale từ MKT</button>
+            <button type="button" className={cohortScope === 'sale_all' ? 'is-active' : undefined} onClick={() => setCohortScope('sale_all')}>Toàn bộ L1 Sale</button>
+          </div>
+          <div className="business-segmented" role="group" aria-label="Chỉ số chuyển đổi cohort">
+            <button type="button" className={metricMode === 'paid_any' ? 'is-active' : undefined} onClick={() => setMetricMode('paid_any')}>Đã trả tiền</button>
+            <button type="button" className={metricMode === 'l8' ? 'is-active' : undefined} onClick={() => setMetricMode('l8')}>Đóng đủ (L8)</button>
+          </div>
+        </div>
       </div>
+      <div className="v5-table-wrap business-table">
+        <table className="v5-table">
+          <thead>
+            <tr>
+              <th>Tuần Cohort (trong kỳ lọc)</th>
+              <th className="is-num">{cohortScope === 'marketing' ? 'C3' : 'L1'}</th>
+              {horizons.map((h) => (
+                <th key={h} className="is-num">D{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 ? (
+              <tr><td colSpan={7} style={{ textAlign: 'center', color: '#64748b', padding: 24 }}>{loading ? 'Đang tải cohort…' : 'Chưa có dữ liệu cohort trong phạm vi lọc.'}</td></tr>
+            ) : (
+              rows.map((r, i) => {
+                const startLbl = typeof r.clampedStart === 'string' ? viDate(r.clampedStart) : '';
+                const endLbl = typeof r.clampedEnd === 'string' ? viDate(r.clampedEnd) : '';
+                return (
+                  <tr key={String(r.weekStart ?? r.cohort ?? i)}>
+                    <th scope="row">{startLbl && endLbl ? `${startLbl} – ${endLbl}` : String(r.cohort ?? '—')}</th>
+                    <td className="is-num">{typeof r.c3 === 'number' ? r.c3.toLocaleString('vi-VN') : '—'}</td>
+                    {horizons.map((h) => (
+                      <td key={h} className="is-num">{renderCell(r, h)}</td>
+                    ))}
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function RevenuePanel({
+  dateRange,
+  filters,
+  onUnsupported,
+}: {
+  dateRange: { from: string; to: string };
+  filters: FilterValues;
+  onUnsupported?: (items: { field: string; label: string; reason: string }[]) => void;
+}) {
+  const [revMode, setRevMode] = useState<'all' | 'payment_date' | 'cohort' | 'mapped_ads'>('all');
+  const [data, setData] = useState<Record<string, unknown> | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const reqKey = JSON.stringify({ dateRange, filters });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    fetch('/api/marcom/v6/bi', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'bi',
+        view: 'revenue',
+        dateRange,
+        filters,
+      }),
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        const json = (await res.json()) as Record<string, unknown> & { error?: string };
+        if (!res.ok) throw new Error(json.error ?? 'Không thể tải dữ liệu doanh thu.');
+        if (!controller.signal.aborted) {
+          setData(json);
+          onUnsupported?.((json.unsupportedFilters as { field: string; label: string; reason: string }[]) ?? []);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Lỗi tải dữ liệu.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reqKey]);
+
+  if (error) return <p role="alert">{error}</p>;
+
+  const paymentDateTotal = typeof data?.paymentDateTotal === 'number' ? data.paymentDateTotal : null;
+  const cohortTotal = typeof data?.cohortTotal === 'number' ? data.cohortTotal : null;
+  const mappedAdsTotal = typeof data?.mappedAdsTotal === 'number' ? data.mappedAdsTotal : null;
+  const unmappedPaymentTotal = typeof data?.unmappedPaymentTotal === 'number' ? data.unmappedPaymentTotal : null;
+  const recon = data?.reconciliation as { delta?: number; balanced?: boolean } | undefined;
+  const byPaymentDate = (data?.byPaymentDate as Array<Record<string, unknown>>) ?? [];
+  const byContactCohort = (data?.byContactCohort as Array<Record<string, unknown>>) ?? [];
+  const byMappedAds = (data?.byMappedAds as Array<Record<string, unknown>>) ?? [];
+  const byMarketer = (data?.byMarketer as Array<Record<string, unknown>>) ?? [];
+  const bySale = (data?.bySale as Array<Record<string, unknown>>) ?? [];
+
+  return (
+    <section className={loading ? 'business-panel is-fetching' : 'business-panel'}>
+      <div className="business-section-head">
+        <div>
+          <h2>Doanh thu 3 góc nhìn &amp; Đối soát phân bổ</h2>
+          <p className="business-section-hint">
+            Tách biệt Thực thu theo ngày thanh toán, Doanh thu theo cohort tạo C3 và Doanh thu gắn Ads xác thực (không cộng gộp 2 góc nhìn thời gian khác nhau).
+          </p>
+        </div>
+        <div className="business-segmented" role="tablist" aria-label="Góc nhìn doanh thu">
+          {([
+            ['all', 'Đối soát 3 góc nhìn'],
+            ['payment_date', '1. Theo ngày thu'],
+            ['cohort', '2. Theo cohort C3'],
+            ['mapped_ads', '3. Theo quảng cáo'],
+          ] as const).map(([key, label]) => (
+            <button key={key} type="button" role="tab" aria-selected={revMode === key} className={revMode === key ? 'is-active' : undefined} onClick={() => setRevMode(key)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="business-summary">
         <div className="business-summary-group is-primary">
-          <h3>Tổng hợp 3 góc nhìn</h3>
+          <h3>
+            Tổng hợp 3 góc nhìn
+            {recon?.balanced && <span className="business-meta-pill" style={{ marginLeft: 8, color: '#15803d', background: '#ecfdf3' }}>✓ Đối soát cân bằng (Δ = 0 đ)</span>}
+          </h3>
           <dl>
             <div>
-              <dt>1. Theo ngày thanh toán</dt>
+              <dt>1. Thực thu theo ngày ({typeof data?.paymentTransactions === 'number' ? `${data.paymentTransactions} GD` : '—'})</dt>
               <dd>{formatMetricValue('spend', paymentDateTotal, 'VND', 'vi')}</dd>
             </div>
             <div>
@@ -401,9 +585,9 @@ function UnifiedCohortRevenuePanel({
         </div>
       </div>
 
-      {byPaymentDate.length > 0 && (
+      {(revMode === 'all' || revMode === 'payment_date') && byPaymentDate.length > 0 && (
         <div style={{ marginTop: 14 }}>
-          <h3 style={{ fontSize: '0.84rem', fontWeight: 700, margin: '0 0 8px', color: '#334155' }}>Chi tiết theo ngày thanh toán · Sản phẩm</h3>
+          <h3 className="business-sub-title">Thực thu theo ngày thanh toán · Sản phẩm</h3>
           <div className="v5-table-wrap business-table">
             <table className="v5-table">
               <thead>
@@ -429,9 +613,52 @@ function UnifiedCohortRevenuePanel({
         </div>
       )}
 
-      {byContactCohort.length > 0 && (
+      {revMode === 'payment_date' && (byMarketer.length > 0 || bySale.length > 0) && (
+        <div className="v5-two-col" style={{ marginTop: 14 }}>
+          {byMarketer.length > 0 && (
+            <div>
+              <h3 className="business-sub-title">Theo nhân sự Marketing</h3>
+              <div className="v5-table-wrap business-table">
+                <table className="v5-table">
+                  <thead><tr><th>Marketer</th><th className="is-num">GD</th><th className="is-num">Thực thu</th></tr></thead>
+                  <tbody>
+                    {byMarketer.slice(0, 12).map((r, i) => (
+                      <tr key={String(r.marketer ?? i)}>
+                        <th scope="row">{String(r.marketer ?? 'Chưa xác định')}</th>
+                        <td className="is-num">{typeof r.transactions === 'number' ? r.transactions.toLocaleString('vi-VN') : '—'}</td>
+                        <td className="is-num">{formatMetricValue('spend', typeof r.amount === 'number' ? r.amount : null, 'VND', 'vi')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+          {bySale.length > 0 && (
+            <div>
+              <h3 className="business-sub-title">Theo nhân sự Sale</h3>
+              <div className="v5-table-wrap business-table">
+                <table className="v5-table">
+                  <thead><tr><th>Sale</th><th className="is-num">GD</th><th className="is-num">Thực thu</th></tr></thead>
+                  <tbody>
+                    {bySale.slice(0, 12).map((r, i) => (
+                      <tr key={String(r.sale ?? i)}>
+                        <th scope="row">{String(r.sale ?? 'Chưa xác định')}</th>
+                        <td className="is-num">{typeof r.transactions === 'number' ? r.transactions.toLocaleString('vi-VN') : '—'}</td>
+                        <td className="is-num">{formatMetricValue('spend', typeof r.amount === 'number' ? r.amount : null, 'VND', 'vi')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {(revMode === 'all' || revMode === 'cohort') && byContactCohort.length > 0 && (
         <div style={{ marginTop: 14 }}>
-          <h3 style={{ fontSize: '0.84rem', fontWeight: 700, margin: '0 0 8px', color: '#334155' }}>Chi tiết theo Cohort Contact C3 · Sản phẩm</h3>
+          <h3 className="business-sub-title">Doanh thu theo Cohort Contact C3 · Sản phẩm</h3>
           <div className="v5-table-wrap business-table">
             <table className="v5-table">
               <thead>
@@ -459,9 +686,9 @@ function UnifiedCohortRevenuePanel({
         </div>
       )}
 
-      {byMappedAds.length > 0 && (
+      {(revMode === 'all' || revMode === 'mapped_ads') && byMappedAds.length > 0 && (
         <div style={{ marginTop: 14 }}>
-          <h3 style={{ fontSize: '0.84rem', fontWeight: 700, margin: '0 0 8px', color: '#334155' }}>Top Ads có doanh thu gán xác thực</h3>
+          <h3 className="business-sub-title">Top Ads có doanh thu gán xác thực</h3>
           <div className="v5-table-wrap business-table">
             <table className="v5-table">
               <thead>
@@ -474,7 +701,7 @@ function UnifiedCohortRevenuePanel({
                 </tr>
               </thead>
               <tbody>
-                {byMappedAds.slice(0, 15).map((r, idx) => (
+                {byMappedAds.slice(0, 20).map((r, idx) => (
                   <tr key={String(r.entityId ?? idx)}>
                     <th scope="row">{String(r.tracking ?? r.entityId ?? '—')}</th>
                     <td>{String(r.provider ?? '—')}</td>
@@ -492,32 +719,45 @@ function UnifiedCohortRevenuePanel({
   );
 }
 
-export function BusinessWorkspace({ initialFrom, initialTo, initialTab = 'performance' }: {
+export function BusinessWorkspace({
+  initialFrom,
+  initialTo,
+  mode = 'marketing',
+  initialTab,
+}: {
   initialFrom: string;
   initialTo: string;
-  initialTab?: BiWorkspaceTab;
+  mode?: ReportWorkspaceMode;
+  initialTab?: 'performance' | 'cohort' | 'revenue';
 }) {
-  const { state: global, updateState: updateGlobal } = useGlobalAnalysis();
-  const [activeTab, setActiveTab] = useState<BiWorkspaceTab>(initialTab);
+  const effectiveMode: ReportWorkspaceMode = initialTab === 'cohort' ? 'cohort' : initialTab === 'revenue' ? 'revenue' : mode;
+  const isSale = effectiveMode === 'sale';
+  const isTabular = effectiveMode === 'marketing' || effectiveMode === 'sale';
+  const { state: global, updateState: updateGlobal, askCopilot } = useGlobalAnalysis();
+
   const [initialized, setInitialized] = useState(false);
   const [context, setContext] = useState<BusinessReportConfig['context']>({
     dateRange: { from: initialFrom, to: initialTo },
-    scope: 'marketing',
+    scope: isSale ? 'sale_marketing' : 'marketing',
     filters: {},
-    groupBy: ['marketer'],
+    groupBy: isSale ? ['sale'] : ['marketer'],
   });
-  const [metrics, setMetrics] = useState(PRESETS[2]!.metrics);
+  const [metrics, setMetrics] = useState(
+    isSale ? SALE_ANALYSIS_MODES[0]!.metrics : PRESETS[2]!.metrics,
+  );
   const [trend, setTrend] = useState(DEFAULT_TREND);
-  const [sort, setSort] = useState(defaultSort);
+  const [sort, setSort] = useState(isSale ? saleDefaultSort : defaultSort);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [restoreError, setRestoreError] = useState('');
   const [selection, setSelection] = useState<Selection[]>([]);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [adsExpanded, setAdsExpanded] = useState(false);
+  const [unsupportedNotice, setUnsupportedNotice] = useState<{ field: string; label: string; reason: string }[]>([]);
   const [saved, setSaved] = useState<V5SavedReport[]>([]);
   const [saveName, setSaveName] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const adsSectionRef = useRef<HTMLDivElement>(null);
 
   const validated = useMemo(
     () => parseBusinessReportConfig({ kind: 'business_performance_v81', context, metrics, trend, sort, pagination: { page, pageSize } }),
@@ -526,19 +766,29 @@ export function BusinessWorkspace({ initialFrom, initialTo, initialTab = 'perfor
   const view = validated.data;
   const valid = view !== undefined;
   const payload = view
-    ? { ...view.context, conditions: conditionPayload(view.context.conditions), metricConditions: conditionPayload(view.context.metricConditions, true) }
+    ? {
+        ...view.context,
+        conditions: conditionPayload(view.context.conditions),
+        metricConditions: conditionPayload(view.context.metricConditions, true),
+      }
     : null;
   const copilotContext = JSON.stringify(payload);
 
+  // V8.3 Section 3.1 & 20: Always publish the ACTUAL activeReport ('marketing' | 'sale' | 'cohort' | 'revenue')
   useEffect(() => {
-    if (initialized && valid) updateGlobal({ businessReport: JSON.parse(copilotContext) as BusinessContext, activeReport: 'performance' });
+    if (initialized && valid) {
+      updateGlobal({
+        businessReport: JSON.parse(copilotContext) as BusinessContext,
+        activeReport: effectiveMode,
+      });
+    }
     return () => {
       updateGlobal({ businessReport: undefined });
     };
-  }, [initialized, valid, copilotContext, updateGlobal]);
+  }, [initialized, valid, copilotContext, effectiveMode, updateGlobal]);
 
   const report = useBusinessReport(
-    initialized && view && activeTab === 'performance'
+    initialized && view && isTabular
       ? {
           ...payload,
           mode: 'bi',
@@ -550,6 +800,32 @@ export function BusinessWorkspace({ initialFrom, initialTo, initialTab = 'perfor
         }
       : null,
   );
+
+  // For Cohort/Revenue pages, load facet options once so multi-select filter pills show real labels & counts
+  const [auxOptions, setAuxOptions] = useState<BusinessReport['filterOptions']>();
+  useEffect(() => {
+    if (!initialized || isTabular) return;
+    const controller = new AbortController();
+    fetch('/api/marcom/v6/bi', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        mode: 'bi',
+        view: 'facets',
+        dateRange: context.dateRange,
+        scope: 'marketing',
+        filters: context.filters,
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { filterOptions?: BusinessReport['filterOptions'] } | null) => {
+        if (!controller.signal.aborted && body?.filterOptions) setAuxOptions(body.filterOptions);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialized, isTabular, context.dateRange.from, context.dateRange.to]);
 
   function restore(input: unknown, error: string) {
     const restored = parseBusinessReportConfig(input);
@@ -563,14 +839,15 @@ export function BusinessWorkspace({ initialFrom, initialTo, initialTab = 'perfor
     setTrend(config.trend);
     setSort(config.sort);
     setSelection([]);
-    setDrawerOpen(false);
+    setAdsExpanded(false);
     setPage(config.pagination.page);
     setPageSize(config.pagination.pageSize);
     setRestoreError('');
   }
 
   useEffect(() => {
-    const encoded = new URLSearchParams(location.search).get('bao-cao');
+    const sp = new URLSearchParams(location.search);
+    const encoded = sp.get('bao-cao');
     if (encoded !== null) {
       const error = 'Cấu hình báo cáo trong URL không hợp lệ. Đang hiển thị báo cáo mặc định.';
       try {
@@ -579,37 +856,47 @@ export function BusinessWorkspace({ initialFrom, initialTo, initialTab = 'perfor
         setRestoreError(error);
       }
     } else {
+      const parsed = parseReportUrlParams(sp);
+      const inheritedFilters = Object.keys(parsed.filters).length
+        ? parsed.filters
+        : (global.businessReport?.filters && Object.keys(global.businessReport.filters).length
+          ? global.businessReport.filters
+          : (global.platforms.length === 1 ? { platform: global.platforms } : {}));
       setContext((old) => ({
         ...old,
-        dateRange: isBusinessDateRange(global.dateRange) ? global.dateRange : old.dateRange,
-        filters: global.platforms.length === 1 ? { platform: global.platforms } : {},
+        dateRange: parsed.dateRange ?? (isBusinessDateRange(global.dateRange) ? global.dateRange : old.dateRange),
+        scope: parsed.scope ?? old.scope,
+        groupBy: parsed.groupBy ?? old.groupBy,
+        filters: inheritedFilters,
+        kpiFilter: parsed.kpiFilter ?? old.kpiFilter,
       }));
     }
     setInitialized(true);
-    fetch('/api/marcom/v5/saved-reports?kind=report')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body: { items?: V5SavedReport[] } | null) => {
-        setSaved(performanceReports(body));
-      })
-      .catch(() => {});
+    if (isTabular) {
+      fetch('/api/marcom/v5/saved-reports?kind=report')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((body: { items?: V5SavedReport[] } | null) => {
+          setSaved(performanceReports(body));
+        })
+        .catch(() => {});
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const encodedView = view ? JSON.stringify(view) : '';
   useEffect(() => {
-    if (!initialized || !encodedView) return;
+    if (!initialized || !encodedView || !isTabular) return;
     const url = new URL(location.href);
     url.searchParams.set('bao-cao', encodedView);
     history.replaceState(history.state, '', url);
-  }, [encodedView, initialized]);
+  }, [encodedView, initialized, isTabular]);
 
   const updateContext = (next: Partial<BusinessReportConfig['context']>) => {
     setContext((old) => ({ ...old, ...next }));
     if (next.groupBy && dimensionKeys.some((key) => key === sort.field) && !next.groupBy.some((key) => key === sort.field)) {
-      setSort(defaultSort);
+      setSort(isSale ? saleDefaultSort : defaultSort);
     }
     setSelection([]);
-    setDrawerOpen(false);
     setPage(1);
   };
 
@@ -635,7 +922,7 @@ export function BusinessWorkspace({ initialFrom, initialTo, initialTab = 'perfor
         const url = URL.createObjectURL(await res.blob());
         const link = document.createElement('a');
         link.href = url;
-        link.download = `bao-cao-${context.dateRange.from}-${context.dateRange.to}.${format}`;
+        link.download = `bao-cao-${effectiveMode}-${context.dateRange.from}-${context.dateRange.to}.${format}`;
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       } else {
@@ -654,47 +941,95 @@ export function BusinessWorkspace({ initialFrom, initialTo, initialTab = 'perfor
     }
   };
 
+  // V8.3 Section 14: Checkbox ONLY toggles selection; NEVER auto-opens a modal!
   const toggle = (next: Selection) => {
     setSelection((old) => {
       const exists = old.some((item) => JSON.stringify(item) === JSON.stringify(next));
-      const updated = exists ? old.filter((item) => JSON.stringify(item) !== JSON.stringify(next)) : [...old, next];
-      if (updated.length > 0) setDrawerOpen(true);
-      else setDrawerOpen(false);
-      return updated;
+      return exists ? old.filter((item) => JSON.stringify(item) !== JSON.stringify(next)) : [...old, next];
     });
+  };
+
+  // Explicit "Lọc báo cáo theo lựa chọn" (only when user clicks the action button!)
+  const applySelectionToScope = () => {
+    if (!selection.length || context.groupBy.length !== 1) return;
+    const field = context.groupBy[0]!;
+    const vals = [...new Set(selection.map((s) => s[field]).filter((v): v is string => Boolean(v)))];
+    if (!vals.length) return;
+    updateContext({ filters: { ...context.filters, [field]: vals } });
+    setMessage(`Đã áp dụng ${vals.length} mục đã chọn vào bộ lọc toàn báo cáo.`);
   };
 
   const validRange = isBusinessDateRange(context.dateRange);
   const totalPages = report.data?.pagination?.totalPages ?? 1;
+  const analysisModes = isSale ? SALE_ANALYSIS_MODES : MARKETING_ANALYSIS_MODES;
+  const activeModeId = analysisModes.find((m) => JSON.stringify(m.groupBy) === JSON.stringify(context.groupBy))?.id ?? 'custom';
+
+  const headerMeta: Record<ReportWorkspaceMode, { title: string; subtitle: string; quickFields: Dimension[] }> = {
+    marketing: {
+      title: 'Hiệu quả Marketing',
+      subtitle: 'Phân tích hiệu suất theo Marketer, Kênh, Page, Sản phẩm & đối chiếu chi tiết quảng cáo ngay trong trang',
+      quickFields: MARKETING_QUICK_FIELDS,
+    },
+    sale: {
+      title: 'Hiệu quả Sale & Chất lượng Contact',
+      subtitle: 'Theo dõi L1–L8, tỷ lệ chuyển đổi theo từng nhân sự Sale và nguồn contact (không phân bổ trùng chi tiêu Ads)',
+      quickFields: SALE_QUICK_FIELDS,
+    },
+    cohort: {
+      title: 'Cohort & Tốc độ chuyển đổi',
+      subtitle: 'Theo dõi độ chín chuyển đổi D1 / D3 / D7 / D14 / D30 theo tuần nhận contact — giữ đầy đủ bộ lọc đa giá trị',
+      quickFields: COHORT_QUICK_FIELDS,
+    },
+    revenue: {
+      title: 'Báo cáo Doanh thu 3 góc nhìn',
+      subtitle: 'Đối soát Thực thu theo ngày thanh toán, Doanh thu theo cohort contact C3 và Doanh thu gắn Ads xác thực',
+      quickFields: REVENUE_QUICK_FIELDS,
+    },
+  };
+
+  const meta = headerMeta[effectiveMode];
 
   return (
     <div className="business-workspace">
-      {/* Clean Page Header + Unified Workspace Tabs */}
+      {/* Clean Page Header (purpose-specific, no redundant tabs!) */}
       <div className="business-section-head">
         <div>
-          <h1>Báo cáo kinh doanh Marketing &amp; Sale</h1>
+          <h1>{meta.title}</h1>
+          <p className="business-section-hint">{meta.subtitle}</p>
         </div>
-        <div className="business-segmented" role="tablist" aria-label="Phân hệ báo cáo kinh doanh">
-          {([
-            ['performance', 'Hiệu suất & Ads'],
-            ['cohort', 'Cohort D1–D30'],
-            ['revenue', 'Doanh thu 3 góc nhìn'],
-          ] as const).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === key}
-              className={activeTab === key ? 'is-active' : undefined}
-              onClick={() => setActiveTab(key)}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="business-inline">
+          {isSale && (
+            <div className="business-segmented" role="group" aria-label="Phạm vi contact Sale">
+              <button
+                type="button"
+                className={context.scope === 'sale_marketing' ? 'is-active' : undefined}
+                onClick={() => updateContext({ scope: 'sale_marketing' })}
+              >
+                Contact từ Marketing
+              </button>
+              <button
+                type="button"
+                className={context.scope === 'sale_all' ? 'is-active' : undefined}
+                onClick={() => updateContext({ scope: 'sale_all' })}
+              >
+                Toàn bộ contact Sale
+              </button>
+            </div>
+          )}
+          {effectiveMode === 'marketing' && (
+            <div className="business-inline">
+              <Link href={buildReportHref('cohort', { from: context.dateRange.from, to: context.dateRange.to, filters: context.filters })} className="btn btn-sm btn-ghost">
+                Cohort →
+              </Link>
+              <Link href={buildReportHref('revenue', { from: context.dateRange.from, to: context.dateRange.to, filters: context.filters })} className="btn btn-sm btn-ghost">
+                Doanh thu →
+              </Link>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Single Unified Filter Bar (Cascading Facets + 1-Click KPI Filter + Advanced Drawer) */}
+      {/* Shared Context-Aware UnifiedFilterBar (DD/MM/YYYY + Relational Facets + Exact KPI Filter) */}
       <UnifiedFilterBar
         dateRange={context.dateRange}
         onDateRangeChange={(dateRange) => {
@@ -715,13 +1050,16 @@ export function BusinessWorkspace({ initialFrom, initialTo, initialTab = 'perfor
         }}
         conditions={context.conditions}
         metricConditions={context.metricConditions}
-        onConditionsChange={(conditions, metricConditions) => updateContext({ conditions, metricConditions })}
-        options={report.options}
-        quickFields={BI_QUICK_FIELDS}
+        onConditionsChange={isTabular ? (conditions, metricConditions) => updateContext({ conditions, metricConditions }) : undefined}
+        kpiFilter={context.kpiFilter ?? null}
+        onKpiFilterChange={effectiveMode === 'marketing' ? (kpiFilter) => updateContext({ kpiFilter }) : undefined}
+        options={isTabular ? report.options : auxOptions}
+        quickFields={meta.quickFields}
         allowedFields={dimensionKeys}
-        showKpiQuickFilter={activeTab === 'performance'}
+        showKpiQuickFilter={effectiveMode === 'marketing'}
+        unsupportedFilters={!isTabular ? unsupportedNotice : undefined}
         rightSlot={
-          activeTab === 'performance' ? (
+          isTabular ? (
             <div className="business-inline">
               <select
                 aria-label="Báo cáo đã lưu"
@@ -756,7 +1094,7 @@ export function BusinessWorkspace({ initialFrom, initialTo, initialTab = 'perfor
                           disabled={busy || !report.data}
                           onClick={() => void runFileAction(format, all)}
                         >
-                          {format.toUpperCase()} · {all ? 'Tất cả' : 'Trang này'}
+                          {format.toUpperCase()} · {all ? 'Toàn bộ lọc' : 'Trang này'}
                         </button>
                       )),
                     )}
@@ -774,60 +1112,95 @@ export function BusinessWorkspace({ initialFrom, initialTo, initialTab = 'perfor
       {validRange && !valid && <p role="alert">Cấu hình báo cáo không hợp lệ. Kiểm tra bộ lọc và điều kiện đã chọn.</p>}
       {report.error && <p role="alert">{report.error}</p>}
 
-      {activeTab !== 'performance' ? (
-        <UnifiedCohortRevenuePanel tab={activeTab} dateRange={context.dateRange} filters={context.filters} />
+      {effectiveMode === 'cohort' ? (
+        <CohortPanel dateRange={context.dateRange} filters={context.filters} onUnsupported={setUnsupportedNotice} />
+      ) : effectiveMode === 'revenue' ? (
+        <RevenuePanel dateRange={context.dateRange} filters={context.filters} onUnsupported={setUnsupportedNotice} />
       ) : (
         <>
-          {/* 1-Click Report Focus Presets */}
-          <div className="business-presets" role="group" aria-label="Mẫu báo cáo nhanh">
-            {PRESETS.map((preset) => {
-              const active = context.scope === preset.scope && JSON.stringify(context.groupBy) === JSON.stringify(preset.groupBy);
-              return (
-                <button
-                  key={preset.name}
-                  type="button"
-                  className={active ? 'business-chip is-active' : 'business-chip'}
-                  aria-pressed={active}
-                  onClick={() => {
-                    updateContext({ scope: preset.scope, groupBy: preset.groupBy, metricConditions: undefined });
-                    setMetrics(preset.metrics);
-                    setSort(preset.scope === 'marketing' ? defaultSort : { field: 'l1', direction: 'desc' });
-                  }}
-                >
-                  {preset.name}
-                </button>
-              );
-            })}
-            {context.scope !== 'marketing' && <SaleScopeSelect value={context.scope} change={(scope) => updateContext({ scope })} />}
-          </div>
-
+          {/* KPI Summary for Full Filtered Population */}
           <section className={report.loading ? 'business-panel is-fetching' : 'business-panel'}>
             <div className="business-section-head">
               <h2>Kết quả toàn phạm vi</h2>
               <div className="business-inline">
                 {report.loading && <span className="business-meta-pill">Đang cập nhật…</span>}
-                <BusinessMetricPicker label="⚙ Chỉ số" value={metrics} change={setMetrics} defaults={OVERVIEW_METRICS} />
+                <BusinessMetricPicker label="Chỉ số" value={metrics} change={setMetrics} defaults={OVERVIEW_METRICS} />
               </div>
             </div>
             <BusinessCoverage report={report.data} />
             <BusinessSummary summary={report.data?.summary} metrics={metrics} />
           </section>
 
+          {/* Grouped Analytical Table with Wireframe 7.2 "Phân tích theo" Selector */}
           <section className={report.loading ? 'business-panel is-fetching' : 'business-panel'}>
             <div className="business-section-head">
-              <div>
-                <h2>Phân tích theo nhóm</h2>
-                <p className="business-section-hint">Tích chọn 1 hoặc nhiều dòng để mở Ngăn trượt Chi tiết quảng cáo ngay bên phải</p>
-              </div>
-              <div className="business-inline">
-                {selection.length > 0 && (
-                  <button type="button" className="btn btn-sm btn-primary" onClick={() => setDrawerOpen(true)}>
-                    Xem Chi tiết Ads ({selection.length}) →
-                  </button>
-                )}
+              <div className="business-inline" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <label className="business-analyze-by">
+                  <span>Phân tích theo</span>
+                  <select
+                    aria-label="Phân tích theo"
+                    className="ufb-select"
+                    value={activeModeId}
+                    onChange={(e) => {
+                      const picked = analysisModes.find((m) => m.id === e.target.value);
+                      if (!picked) return;
+                      updateContext({ groupBy: picked.groupBy });
+                      setMetrics(picked.metrics);
+                      setSort(isSale ? saleDefaultSort : defaultSort);
+                    }}
+                  >
+                    {analysisModes.map((m) => (
+                      <option key={m.id} value={m.id}>{m.label}</option>
+                    ))}
+                    {activeModeId === 'custom' && (
+                      <option value="custom">Tùy chỉnh ({context.groupBy.map((g) => DIMENSIONS[g]).join(' · ')})</option>
+                    )}
+                  </select>
+                </label>
                 <BusinessGroups value={context.groupBy} change={(groupBy) => updateContext({ groupBy })} allowed={dimensionKeys} />
               </div>
+              {effectiveMode === 'marketing' && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => setAdsExpanded((v) => !v)}
+                >
+                  {adsExpanded ? 'Ẩn Chi tiết quảng cáo' : 'Hiện Chi tiết quảng cáo'}
+                </button>
+              )}
             </div>
+
+            {/* V8.3 Section 14 Explicit Contextual Selection Bar (No auto-modal on checkbox!) */}
+            <SelectionActionBar
+              selection={selection}
+              groupBy={context.groupBy}
+              onClear={() => setSelection([])}
+              onViewAds={
+                effectiveMode === 'marketing'
+                  ? () => {
+                      setAdsExpanded(true);
+                      setTimeout(() => adsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+                    }
+                  : undefined
+              }
+              adsExpanded={adsExpanded}
+              onApplyToScope={context.groupBy.length === 1 ? applySelectionToScope : undefined}
+              secondaryLink={
+                isSale
+                  ? {
+                      href: buildReportHref('marketing', { from: context.dateRange.from, to: context.dateRange.to, filters: context.filters }),
+                      label: 'Xem nguồn Marketing',
+                    }
+                  : undefined
+              }
+              onAskAi={() => {
+                const desc = selection.map((s) => context.groupBy.map((g) => dimensionLabel(g, s)).join(' / ')).join(', ');
+                askCopilot(`Phân tích chi tiết hiệu suất và đề xuất hành động cho các mục đang chọn: ${desc}`, {
+                  activeReport: effectiveMode,
+                });
+              }}
+            />
+
             <BusinessTable
               block={report.data}
               groupBy={context.groupBy}
@@ -840,26 +1213,33 @@ export function BusinessWorkspace({ initialFrom, initialTo, initialTab = 'perfor
                 setSort({ field, direction: field === sort.field && sort.direction === 'desc' ? 'asc' : 'desc' });
               }}
             />
-            <div className="business-inline" style={{ marginTop: 8 }}>
-              {selection.length > 0 && (
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setSelection([]); setDrawerOpen(false); }}>
-                  Bỏ chọn {selection.length} nhóm
+            {report.data && (totalPages > 1 || page > 1) && (
+              <div className="business-inline" style={{ marginTop: 8 }}>
+                <button type="button" className="btn btn-sm btn-ghost" disabled={page <= 1} onClick={() => setPage(Math.min(page - 1, totalPages))}>
+                  Trang trước
                 </button>
-              )}
-              {report.data && (totalPages > 1 || page > 1) && (
-                <>
-                  <button type="button" className="btn btn-sm btn-ghost" disabled={page <= 1} onClick={() => setPage(Math.min(page - 1, totalPages))}>
-                    Trang trước
-                  </button>
-                  <span>{page} / {totalPages}</span>
-                  <button type="button" className="btn btn-sm btn-ghost" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>
-                    Trang sau
-                  </button>
-                </>
-              )}
-            </div>
+                <span>{page} / {totalPages}</span>
+                <button type="button" className="btn btn-sm btn-ghost" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>
+                  Trang sau
+                </button>
+              </div>
+            )}
           </section>
 
+          {/* Inline Collapsible Ads Detail for Marketing (Wireframe 7.2 & Section 9 — preserves tuple selection!) */}
+          {effectiveMode === 'marketing' && adsExpanded && valid && payload && (
+            <div ref={adsSectionRef}>
+              <EmbeddedAds
+                context={payload}
+                selection={selection}
+                compareRange={context.compareRange}
+                onClear={() => setSelection([])}
+                onCollapse={() => setAdsExpanded(false)}
+              />
+            </div>
+          )}
+
+          {/* Dynamic Recharts Trend */}
           <BusinessTrend
             trend={trend}
             change={setTrend}
@@ -873,17 +1253,6 @@ export function BusinessWorkspace({ initialFrom, initialTo, initialTab = 'perfor
                 : undefined
             }
           />
-
-          {/* Slide-over Side Drawer for Detailed Ads without interrupting vertical flow */}
-          {valid && payload && (
-            <AdsDetailDrawer
-              open={drawerOpen && selection.length > 0}
-              context={payload}
-              selection={selection}
-              compareRange={context.compareRange}
-              onClose={() => setDrawerOpen(false)}
-            />
-          )}
         </>
       )}
     </div>

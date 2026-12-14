@@ -141,13 +141,63 @@ def _fetch_v6_datasets_uncached(token: str, tenant: str, fetch, store_cache: boo
     return bundle
 
 
+def _multi_vals(req: dict, scalar_key: str, filter_key: str | None = None, *, upper: bool = False) -> set[str]:
+    """Extracts canonical multi-value filter sets from req['filters'][filter_key] or legacy scalar req[scalar_key]."""
+    fk = filter_key or scalar_key
+    raw_filters = req.get("filters")
+    if isinstance(raw_filters, dict) and fk in raw_filters:
+        raw = raw_filters.get(fk)
+        vals = raw if isinstance(raw, list) else ([raw] if isinstance(raw, str) else [])
+        norm = {str(v).strip().upper() if upper else str(v).strip().lower() for v in vals if str(v).strip() and str(v).strip().lower() != "all"}
+        if norm:
+            return norm
+    scalar = str(req.get(scalar_key) or "all").strip()
+    if scalar and scalar.lower() != "all":
+        return {scalar.upper() if upper else scalar.lower()}
+    return set()
+
+
+def _extract_contact_page(c: dict) -> str:
+    """Extracts canonical page code (e.g. P130) from contact fields or tracking_raw."""
+    direct = c.get("page_code")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip().upper()
+    tracking = str(c.get("tracking_raw") or "")
+    if tracking:
+        from v8_1_ad_classification import classify_ad_name
+        parsed = classify_ad_name(tracking)
+        if parsed.get("page_code"):
+            return str(parsed["page_code"]).upper()
+    return "UNKNOWN"
+
+
+def _unsupported_v6_filters(req: dict) -> list[dict[str, str]]:
+    """Explicitly reports filters that Cohort/Revenue cannot evaluate instead of silently widening."""
+    unsupported = []
+    raw_filters = req.get("filters") if isinstance(req.get("filters"), dict) else {}
+    labels = {"account": "Tài khoản", "adset": "Nhóm quảng cáo"}
+    for key, label in labels.items():
+        vals = raw_filters.get(key)
+        if isinstance(vals, list) and len(vals) > 0:
+            unsupported.append({"field": key, "label": label, "reason": "Báo cáo này chưa hỗ trợ lọc trực tiếp theo cấp " + label})
+    if isinstance(req.get("conditions"), dict) and req["conditions"].get("conditions"):
+        unsupported.append({"field": "conditions", "label": "Điều kiện nâng cao (thuộc tính)", "reason": "Báo cáo Cohort/Doanh thu áp dụng bộ lọc chiều chính; điều kiện AST phức hợp áp dụng trên Báo cáo Hiệu suất."})
+    if isinstance(req.get("metricConditions"), dict) and req["metricConditions"].get("conditions"):
+        unsupported.append({"field": "metricConditions", "label": "Điều kiện chỉ số sau tổng hợp", "reason": "Điều kiện chỉ số sau tổng hợp áp dụng trên bảng Báo cáo Hiệu suất."})
+    return unsupported
+
+
 def _filter_contacts(contacts: list[dict], req: dict, payments_by_contact: dict[str, list[dict]] | None = None) -> list[dict]:
-    product = str(req.get("product") or "all").lower()
-    market = str(req.get("market") or "all").lower()
-    platform = str(req.get("platform") or "all").lower()
-    marketer = str(req.get("marketer") or "all").lower()
-    sale = str(req.get("sale") or "all").lower()
-    source_group = str(req.get("sourceGroup") or "all").lower()
+    """Filters normalized contacts by multi-value or scalar dimensions without silent widening."""
+    products = _multi_vals(req, "product")
+    markets = _multi_vals(req, "market")
+    platforms = _multi_vals(req, "platform")
+    marketers = _multi_vals(req, "marketer")
+    sales = _multi_vals(req, "sale")
+    sources = _multi_vals(req, "sourceGroup", "source")
+    pages = _multi_vals(req, "page", "page", upper=True)
+    campaigns = _multi_vals(req, "campaign")
+    ads = _multi_vals(req, "ad")
     level_filter = str(req.get("level") or "all").upper()
     test_status = str(req.get("testStatus") or "all").lower()
     time_in_japan = str(req.get("timeInJapan") or "all").lower()
@@ -156,20 +206,32 @@ def _filter_contacts(contacts: list[dict], req: dict, payments_by_contact: dict[
 
     out = []
     for c in contacts:
-        if product != "all" and (c.get("product_code") or "unknown").lower() != product:
+        if products and (c.get("product_code") or "unknown").lower() not in products:
             continue
-        if market != "all" and (c.get("market_code") or "unknown").lower() != market:
+        if markets and (c.get("market_code") or "unknown").lower() not in markets:
             continue
-        if platform != "all":
-            ch = (c.get("matched_provider") or c.get("channel") or "").lower()
-            if ch != platform:
+        if platforms:
+            ch = (c.get("matched_provider") or c.get("channel") or "unknown").lower()
+            if ch not in platforms:
                 continue
-        if marketer != "all" and (c.get("marketer_code") or "").lower() != marketer:
+        if marketers and (c.get("marketer_code") or "unknown").lower() not in marketers:
             continue
-        if sale != "all" and (c.get("current_sale_code") or "").lower() != sale:
+        if sales and (c.get("current_sale_code") or "unknown").lower() not in sales:
             continue
-        if source_group != "all" and (c.get("source_group") or "unknown").lower() != source_group:
+        if sources and (c.get("source_group") or "unknown").lower() not in sources:
             continue
+        if pages and _extract_contact_page(c) not in pages:
+            continue
+        if campaigns:
+            cid = str(c.get("matched_campaign_id") or "").lower()
+            prov = str(c.get("matched_provider") or c.get("channel") or "").lower()
+            if not cid or (cid not in campaigns and f"{prov}|{cid}" not in campaigns):
+                continue
+        if ads:
+            aid = str(c.get("matched_ad_id") or "").lower()
+            prov = str(c.get("matched_provider") or c.get("channel") or "").lower()
+            if not aid or (aid not in ads and f"{prov}|{aid}" not in ads):
+                continue
         if level_filter != "ALL" and (c.get("current_level") or "UNKNOWN").upper() != level_filter:
             continue
         if test_status == "scheduled" and not c.get("l4_verified"):
@@ -202,27 +264,45 @@ def _filter_contacts(contacts: list[dict], req: dict, payments_by_contact: dict[
 
 
 def _filter_payments(payments: list[dict], req: dict, contact_by_key: dict[str, dict]) -> list[dict]:
-    """Filters authoritative payments by product, market, platform, marketer, and sale (falling back to joined contact)."""
-    product = str(req.get("product") or "all").lower()
-    market = str(req.get("market") or "all").lower()
-    platform = str(req.get("platform") or "all").lower()
-    marketer = str(req.get("marketer") or "all").lower()
-    sale = str(req.get("sale") or "all").lower()
+    """Filters authoritative payments by multi-value or scalar dimensions (falling back to joined contact)."""
+    products = _multi_vals(req, "product")
+    markets = _multi_vals(req, "market")
+    platforms = _multi_vals(req, "platform")
+    marketers = _multi_vals(req, "marketer")
+    sales = _multi_vals(req, "sale")
+    sources = _multi_vals(req, "sourceGroup", "source")
+    pages = _multi_vals(req, "page", "page", upper=True)
+    campaigns = _multi_vals(req, "campaign")
+    ads = _multi_vals(req, "ad")
     out = []
     for p in payments:
         c = contact_by_key.get(p.get("contact_key") or "") or {}
-        if product != "all" and (p.get("product_code") or c.get("product_code") or "unknown").lower() != product:
+        if products and (p.get("product_code") or c.get("product_code") or "unknown").lower() not in products:
             continue
-        if market != "all" and (p.get("market_code") or c.get("market_code") or "unknown").lower() != market:
+        if markets and (p.get("market_code") or c.get("market_code") or "unknown").lower() not in markets:
             continue
-        if platform != "all":
-            ch = (c.get("matched_provider") or p.get("channel") or c.get("channel") or "").lower()
-            if ch != platform:
+        if platforms:
+            ch = (c.get("matched_provider") or p.get("channel") or c.get("channel") or "unknown").lower()
+            if ch not in platforms:
                 continue
-        if marketer != "all" and (p.get("marketer_code") or c.get("marketer_code") or "").lower() != marketer:
+        if marketers and (p.get("marketer_code") or c.get("marketer_code") or "unknown").lower() not in marketers:
             continue
-        if sale != "all" and (p.get("sale_code") or c.get("current_sale_code") or "").lower() != sale:
+        if sales and (p.get("sale_code") or c.get("current_sale_code") or "unknown").lower() not in sales:
             continue
+        if sources and (c.get("source_group") or "unknown").lower() not in sources:
+            continue
+        if pages and _extract_contact_page(c) not in pages:
+            continue
+        if campaigns:
+            cid = str(c.get("matched_campaign_id") or "").lower()
+            prov = str(c.get("matched_provider") or c.get("channel") or "").lower()
+            if not cid or (cid not in campaigns and f"{prov}|{cid}" not in campaigns):
+                continue
+        if ads:
+            aid = str(c.get("matched_ad_id") or "").lower()
+            prov = str(c.get("matched_provider") or c.get("channel") or "").lower()
+            if not aid or (aid not in ads and f"{prov}|{aid}" not in ads):
+                continue
         out.append(p)
     return out
 
@@ -673,71 +753,124 @@ def query_v6_bi(token: str, tenant: str, req: dict, fetcher=None) -> dict[str, A
         }
 
     if view == "cohort":
-        # Weekly C3 Cohort Conversion Matrix (D1 / D7 / D14 / D30) — unmatured cells MUST be None, NEVER 0%!
+        # Weekly C3 (or Sale L1) Cohort Conversion Matrix (D1 / D3 / D7 / D14 / D30) — unmatured cells MUST be None, NEVER 0%!
+        cohort_scope = str(req.get("cohortScope") or req.get("scope") or "marketing").lower()
+        metric_mode = str(req.get("metricMode") or "paid_any").lower()
+        if metric_mode not in ("paid_any", "l8"):
+            metric_mode = "paid_any"
+        req_start = date.fromisoformat(date_from)
+        req_end = date.fromisoformat(date_to)
         weekly: dict[str, list[dict]] = defaultdict(list)
         for c in contacts:
-            d_str = c.get("mkt_created_at")
-            if not c.get("has_mkt_source") or not _in_range(d_str, date_from, date_to):
+            if cohort_scope in ("sale_all", "sale_marketing"):
+                if not c.get("has_sale_source"):
+                    continue
+                if cohort_scope == "sale_marketing" and c.get("source_group") != "mkt":
+                    continue
+                d_str = c.get("sale_intake_at") or c.get("mkt_created_at")
+            else:
+                if not c.get("has_mkt_source"):
+                    continue
+                d_str = c.get("mkt_created_at")
+            if not _in_range(d_str, date_from, date_to):
                 continue
             dt = date.fromisoformat(d_str)
             week_start = dt - timedelta(days=dt.weekday())
-            weekly[week_start.isoformat()].append(c)
+            weekly[week_start.isoformat()].append({**c, "_cohort_date": d_str})
 
         matrix = []
         for ws_iso in sorted(weekly.keys()):
             ws = date.fromisoformat(ws_iso)
             we = ws + timedelta(days=6)
+            clamped_start = max(ws, req_start)
+            clamped_end = min(we, req_end)
             cohort_list = weekly[ws_iso]
             n = len(cohort_list)
             row: dict[str, Any] = {
-                "cohort": f"{ws_iso} .. {we.isoformat()}",
+                "cohort": f"{clamped_start.isoformat()} .. {clamped_end.isoformat()}",
                 "weekStart": ws_iso,
+                "clampedStart": clamped_start.isoformat(),
+                "clampedEnd": clamped_end.isoformat(),
                 "c3": n,
+                "cohortSize": n,
             }
-            for horizon in (1, 7, 14, 30):
-                # Only matured if every contact in the cohort week has at least `horizon` days elapsed
-                if (as_of_date - we).days < horizon:
+            for horizon in (1, 3, 7, 14, 30):
+                # Strict maturity rule: every contact in the clamped cohort bucket must have at least `horizon` elapsed days
+                if (as_of_date - clamped_end).days < horizon:
                     row[f"d{horizon}_paid_rate"] = None
+                    row[f"d{horizon}_l8_rate"] = None
+                    row[f"d{horizon}_paid_count"] = None
+                    row[f"d{horizon}_l8_count"] = None
                     row[f"d{horizon}_revenue"] = None
                     row[f"d{horizon}_mature"] = False
                     continue
                 paid_cnt = 0
+                l8_cnt = 0
                 rev_sum = 0.0
                 for c in cohort_list:
-                    c_dt = date.fromisoformat(c["mkt_created_at"])
+                    c_dt = date.fromisoformat(c["_cohort_date"])
                     cutoff = (c_dt + timedelta(days=horizon)).isoformat()
                     txs = [t for t in (payments_by_contact.get(c["contact_key"]) or []) if t.get("paid_at") and t["paid_at"] <= cutoff]
                     amt = sum(_to_float(t.get("amount")) or 0.0 for t in txs)
                     if amt > 0:
                         paid_cnt += 1
                         rev_sum += amt
+                    if any(t.get("payment_status") == "full" for t in txs):
+                        l8_cnt += 1
                 row[f"d{horizon}_paid_rate"] = _safe_div(float(paid_cnt), float(n))
+                row[f"d{horizon}_l8_rate"] = _safe_div(float(l8_cnt), float(n))
+                row[f"d{horizon}_paid_count"] = paid_cnt
+                row[f"d{horizon}_l8_count"] = l8_cnt
                 row[f"d{horizon}_revenue"] = rev_sum
                 row[f"d{horizon}_mature"] = True
             matrix.append(row)
 
         return {
             "view": "cohort",
+            "cohortScope": cohort_scope,
+            "metricMode": metric_mode,
+            "maturityRule": "strict_all_members_eligible",
             "dateRange": {"from": date_from, "to": date_to},
             "asOfDate": as_of_date.isoformat(),
+            "unsupportedFilters": _unsupported_v6_filters(req),
             "rows": matrix,
         }
 
     if view == "revenue":
         # Three strictly separated Revenue Views: Payment Date vs Contact Cohort vs Mapped Ads
-        # 1. By Payment Date
         by_pay_date_prod: dict[str, dict] = defaultdict(lambda: {"transactions": 0, "unique_payers": set(), "amount": 0.0})
+        by_pay_marketer: dict[str, dict] = defaultdict(lambda: {"transactions": 0, "unique_payers": set(), "amount": 0.0})
+        by_pay_sale: dict[str, dict] = defaultdict(lambda: {"transactions": 0, "unique_payers": set(), "amount": 0.0})
         for p in payments_in_period:
-            pr = (p.get("product_code") or "unknown").upper()
+            c_ref = all_contacts_by_key.get(p.get("contact_key") or "") or {}
+            pr = (p.get("product_code") or c_ref.get("product_code") or "unknown").upper()
+            amt = _to_float(p.get("amount")) or 0.0
             by_pay_date_prod[pr]["transactions"] += 1
             by_pay_date_prod[pr]["unique_payers"].add(p["contact_key"])
-            by_pay_date_prod[pr]["amount"] += _to_float(p.get("amount")) or 0.0
+            by_pay_date_prod[pr]["amount"] += amt
+            mk = (p.get("marketer_code") or c_ref.get("marketer_code") or "unknown")
+            by_pay_marketer[mk]["transactions"] += 1
+            by_pay_marketer[mk]["unique_payers"].add(p["contact_key"])
+            by_pay_marketer[mk]["amount"] += amt
+            sl = (p.get("sale_code") or c_ref.get("current_sale_code") or "unknown")
+            by_pay_sale[sl]["transactions"] += 1
+            by_pay_sale[sl]["unique_payers"].add(p["contact_key"])
+            by_pay_sale[sl]["amount"] += amt
         payment_date_rows = [
             {"product": k, "transactions": v["transactions"], "uniquePayers": len(v["unique_payers"]), "amount": v["amount"]}
             for k, v in sorted(by_pay_date_prod.items())
         ]
+        by_marketer_rows = sorted(
+            [{"marketer": k, "transactions": v["transactions"], "uniquePayers": len(v["unique_payers"]), "amount": v["amount"]} for k, v in by_pay_marketer.items()],
+            key=lambda x: x["amount"],
+            reverse=True,
+        )[:30]
+        by_sale_rows = sorted(
+            [{"sale": k, "transactions": v["transactions"], "uniquePayers": len(v["unique_payers"]), "amount": v["amount"]} for k, v in by_pay_sale.items()],
+            key=lambda x: x["amount"],
+            reverse=True,
+        )[:30]
 
-        # 2. By Contact Cohort (contacts created in range, all payments up to as_of_date)
         cohort_by_prod: dict[str, dict] = defaultdict(lambda: {"c3": 0, "paid_any": 0, "l8": 0, "amount": 0.0})
         for c in contacts:
             if not c.get("has_mkt_source") or not _in_range(c.get("mkt_created_at"), date_from, date_to):
@@ -753,7 +886,6 @@ def query_v6_bi(token: str, tenant: str, req: dict, fetcher=None) -> dict[str, A
                 cohort_by_prod[pr]["l8"] += 1
         cohort_rows = [{"product": k, **v} for k, v in sorted(cohort_by_prod.items())]
 
-        # 3. By Mapped Ads (only contacts with verified/matched ad or campaign ID)
         contact_map = {c["contact_key"]: c for c in contacts}
         by_ad: dict[str, dict] = defaultdict(lambda: {"provider": None, "tracking": "", "transactions": 0, "amount": 0.0, "payers": set()})
         unmapped_rev = 0.0
@@ -770,6 +902,7 @@ def query_v6_bi(token: str, tenant: str, req: dict, fetcher=None) -> dict[str, A
                 by_ad[key]["payers"].add(p["contact_key"])
             else:
                 unmapped_rev += amt
+        all_mapped_total = sum(v["amount"] for v in by_ad.values())
         mapped_ad_rows = sorted(
             [
                 {"entityId": k, "provider": v["provider"], "tracking": v["tracking"], "transactions": v["transactions"], "uniquePayers": len(v["payers"]), "amount": v["amount"]}
@@ -779,17 +912,31 @@ def query_v6_bi(token: str, tenant: str, req: dict, fetcher=None) -> dict[str, A
             reverse=True,
         )[:40]
 
+        payment_date_total = sum(r["amount"] for r in payment_date_rows)
+        reconciliation_delta = round(payment_date_total - (all_mapped_total + unmapped_rev), 2)
         return {
             "view": "revenue",
             "dateRange": {"from": date_from, "to": date_to},
             "asOfDate": as_of_date.isoformat(),
-            "paymentDateTotal": sum(r["amount"] for r in payment_date_rows),
+            "paymentDateTotal": payment_date_total,
+            "paymentTransactions": len(payments_in_period),
+            "uniquePayers": len({p["contact_key"] for p in payments_in_period}),
             "cohortTotal": sum(r["amount"] for r in cohort_rows),
-            "mappedAdsTotal": sum(r["amount"] for r in mapped_ad_rows),
+            "mappedAdsTotal": all_mapped_total,
             "unmappedPaymentTotal": unmapped_rev,
+            "reconciliation": {
+                "paymentDateTotal": payment_date_total,
+                "linkedTotal": all_mapped_total,
+                "unlinkedTotal": unmapped_rev,
+                "delta": reconciliation_delta,
+                "balanced": abs(reconciliation_delta) < 0.01,
+            },
             "byPaymentDate": payment_date_rows,
             "byContactCohort": cohort_rows,
             "byMappedAds": mapped_ad_rows,
+            "byMarketer": by_marketer_rows,
+            "bySale": by_sale_rows,
+            "unsupportedFilters": _unsupported_v6_filters(req),
         }
 
     # Default view == "marketing": breakdown by marketer, channel, market, product

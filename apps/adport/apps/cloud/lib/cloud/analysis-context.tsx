@@ -140,6 +140,7 @@ export function GlobalAnalysisProvider({ children }: { children: React.ReactNode
           sale: parsed.sale ?? prev.sale,
           timePerspective: parsed.timePerspective ?? prev.timePerspective,
           entityLevel: parsed.entityLevel ?? prev.entityLevel,
+          businessReport: parsed.businessReport ?? prev.businessReport,
         }));
       }
     } catch {
@@ -152,10 +153,15 @@ export function GlobalAnalysisProvider({ children }: { children: React.ReactNode
     if (!pathname) return;
     const reportMap: Record<string, string> = {
       '/dashboard/marcom': 'overview',
+      '/dashboard/marcom/reports/marketing': 'marketing',
+      '/dashboard/marcom/reports/sale': 'sale',
+      '/dashboard/marcom/reports/cohort': 'cohort',
+      '/dashboard/marcom/reports/revenue': 'revenue',
+      '/dashboard/marcom/reports/saved': 'saved_reports',
+      '/dashboard/marcom/reports': 'saved_reports',
+      '/dashboard/marcom/bi': 'marketing',
       '/dashboard/marcom/explorer': 'ads_explorer',
       '/dashboard/marcom/creatives': 'creatives',
-      '/dashboard/marcom/bi': 'bi_hub',
-      '/dashboard/marcom/reports': 'saved_reports',
       '/dashboard/marcom/optimization': 'optimization_center',
       '/dashboard/marcom/sources': 'data_sources',
       '/dashboard/marcom/sync': 'data_sync',
@@ -184,6 +190,7 @@ export function GlobalAnalysisProvider({ children }: { children: React.ReactNode
           sale: state.sale,
           timePerspective: state.timePerspective,
           entityLevel: state.entityLevel,
+          businessReport: state.businessReport,
         }),
       );
     } catch {
@@ -199,6 +206,7 @@ export function GlobalAnalysisProvider({ children }: { children: React.ReactNode
     state.sale,
     state.timePerspective,
     state.entityLevel,
+    state.businessReport,
   ]);
 
   // Global keyboard shortcut Ctrl+K / Cmd+K to toggle Copilot

@@ -40,13 +40,64 @@ const PRIMARY_ITEMS: NavItem[] = [
 
 const SINGLE_USER_NAV_GROUPS: NavGroup[] = [
   {
-    groupKey: 'nav.group.workspace',
+    groupKey: 'nav.group.executive',
     items: [
       { label: 'Tổng quan', i18nKey: 'nav.overview', href: '/dashboard/marcom', icon: icon.overview, exact: true },
-      { label: 'Quảng cáo', i18nKey: 'nav.ads', href: '/dashboard/marcom/explorer', icon: icon.explorer, paths: ['/dashboard/marcom/explorer'] },
-      { label: 'Nội dung quảng cáo', i18nKey: 'nav.creatives', href: '/dashboard/marcom/creatives', icon: icon.library, paths: ['/dashboard/marcom/creatives'] },
-      { label: 'Báo cáo kinh doanh', i18nKey: 'nav.bi', href: '/dashboard/marcom/bi', icon: icon.accounts, paths: ['/dashboard/marcom/bi'] },
-      { label: 'Báo cáo đã lưu', i18nKey: 'nav.reports', href: '/dashboard/marcom/reports', icon: icon.reports, paths: ['/dashboard/marcom/reports'] },
+    ],
+  },
+  {
+    groupKey: 'nav.group.analytics',
+    items: [
+      {
+        label: 'Hiệu quả Marketing',
+        i18nKey: 'nav.reportMarketing',
+        href: '/dashboard/marcom/reports/marketing',
+        icon: icon.accounts,
+        paths: ['/dashboard/marcom/reports/marketing', '/dashboard/marcom/bi'],
+      },
+      {
+        label: 'Hiệu quả Sale',
+        i18nKey: 'nav.reportSale',
+        href: '/dashboard/marcom/reports/sale',
+        icon: icon.team,
+        paths: ['/dashboard/marcom/reports/sale'],
+      },
+      {
+        label: 'Cohort & chuyển đổi',
+        i18nKey: 'nav.reportCohort',
+        href: '/dashboard/marcom/reports/cohort',
+        icon: icon.audit,
+        paths: ['/dashboard/marcom/reports/cohort'],
+      },
+      {
+        label: 'Doanh thu',
+        i18nKey: 'nav.reportRevenue',
+        href: '/dashboard/marcom/reports/revenue',
+        icon: icon.billing,
+        paths: ['/dashboard/marcom/reports/revenue'],
+      },
+      {
+        label: 'Báo cáo của tôi',
+        i18nKey: 'nav.reportSaved',
+        href: '/dashboard/marcom/reports/saved',
+        icon: icon.reports,
+        exact: true,
+        paths: ['/dashboard/marcom/reports/saved', '/dashboard/marcom/reports'],
+      },
+      {
+        label: 'Quản lý quảng cáo',
+        i18nKey: 'nav.ads',
+        href: '/dashboard/marcom/explorer',
+        icon: icon.explorer,
+        paths: ['/dashboard/marcom/explorer'],
+      },
+      {
+        label: 'Nội dung quảng cáo',
+        i18nKey: 'nav.creatives',
+        href: '/dashboard/marcom/creatives',
+        icon: icon.library,
+        paths: ['/dashboard/marcom/creatives'],
+      },
     ],
   },
   {
@@ -56,7 +107,7 @@ const SINGLE_USER_NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    groupKey: 'nav.group.data',
+    groupKey: 'nav.group.system',
     items: [
       {
         label: 'Dữ liệu & Kết nối',

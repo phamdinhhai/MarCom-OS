@@ -31,6 +31,9 @@ DIMENSION_VALUES = {
 }
 AD_DIMENSIONS = {"platform", "marketer", "page", "account", "campaign", "adset", "ad"}
 AD_HIERARCHY = {"account", "campaign", "adset", "ad"}
+PROVIDER_HIERARCHY = ("platform", "account", "campaign", "adset", "ad")
+BUSINESS_FACETS = ("product", "market", "source", "marketer", "sale", "page")
+KPI_METRIC_KEYS = ("pl_pct", "cost_per_c2b", "cost_per_c3")
 LEVELS = tuple(f"l{i}" for i in range(1, 9))
 RATIOS = {
     "l8_per_c3": ("l8", "c3"), "l8_per_l6": ("l8", "l6"), "l6_per_l4": ("l6", "l4"),
@@ -41,7 +44,7 @@ RATIOS = {
 ADS_METRICS = frozenset(finalize_metrics(_new_bucket())) - {"currencies", "currency"}
 METRICS = ADS_METRICS | {
     "c1", "c2", "c2b", "c3", *LEVELS, *RATIOS, "c3_per_c2b", "c2_per_c1",
-    "paid_any", "cohort_revenue", "collected_revenue", "unattributed_revenue", "pl_pct", "business_roas",
+    "paid_any", "cohort_revenue", "collected_revenue", "attributed_revenue", "unattributed_revenue", "pl_pct", "business_roas",
     "arpu_paid", "arpu_full", "arpu_c3", "cost_per_c2b", "cost_per_c3",
     *(f"cost_per_{key}" for key in LEVELS),
 }
@@ -54,6 +57,7 @@ EXPORT_COLUMN_LABELS = {
     "c1": "C1 (Reach)", "c2": "C2 (Click)", "c2b": "C2B (Tin nhắn)", "c3": "C3 (Contact Marketing)",
     **{key: key.upper() for key in LEVELS},
     "paid_any": "Khách đã thanh toán", "collected_revenue": "Doanh thu theo ngày thanh toán",
+    "attributed_revenue": "Doanh thu gán kênh Marketing Ads",
     "unattributed_revenue": "Doanh thu chưa ánh xạ Ads",
     "cohort_revenue": "Doanh thu cohort", "spend": "Chi phí quảng cáo", "business_roas": "ROAS kinh doanh",
     "pl_pct": "PL", "arpu_paid": "ARPU trên khách đã thanh toán",
@@ -690,8 +694,20 @@ def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms,
     metrics["c3_per_c2b"] = _ratio(metrics["c3"], metrics["c2b"])
     metrics["c2_per_c1"] = _ratio(metrics["c2"], metrics["c1"])
     attributed_cash = _money_total(bucket.paid_period) if ads_currency in bucket.paid_period else None
+    metrics["attributed_revenue"] = attributed_cash
     metrics["pl_pct"] = _ratio(metrics["spend"], attributed_cash)
     metrics["business_roas"] = _ratio(attributed_cash, metrics["spend"])
+    metrics["metricMeta"] = {
+        "plDenominator": attributed_cash,
+        "collectedRevenue": metrics["collected_revenue"],
+        "plBasis": "provider_spend_over_marketing_ads_channel_cash_receipts",
+        "intersections": {
+            "l8_per_l6": {"numerator": bucket.intersections["l8_per_l6"], "denominator": metrics["l6"]},
+            "l6_per_l4": {"numerator": bucket.intersections["l6_per_l4"], "denominator": metrics["l4"]},
+            "l5_per_l4": {"numerator": bucket.intersections["l5_per_l4"], "denominator": metrics["l4"]},
+            "l8_per_l4": {"numerator": bucket.intersections["l8_per_l4"], "denominator": metrics["l4"]},
+        },
+    }
     for field in ("c2b", "c3", *LEVELS):
         metrics[f"cost_per_{field}"] = _ratio(metrics["spend"], metrics[field])
     ads_classifiable = marketing and all(dims.get(key) != "unknown" for key in ("marketer", "page") if key in dims)
@@ -822,6 +838,7 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
         raise ValueError("Cấp chi tiết cần là tài khoản, chiến dịch, nhóm quảng cáo hoặc quảng cáo.")
     dim_filter = _conditions(req.get("conditions"), DIMENSIONS)
     metric_filter = _conditions(req.get("metricConditions"), METRICS, metric=True)
+    kpi_filter_spec = _parse_kpi_filter(req.get("kpiFilter"))
     condition_fields = set()
 
     def collect_fields(condition):
@@ -890,7 +907,7 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
         for key, bucket in sorted(buckets.items()):
             dims = dict(zip(groups, key))
             values = presentation(bucket, write_scope, dims, sub_dates, ads_supported=ads_supported)
-            if (comparison_membership is None or key in comparison_membership) and metric_filter(values):
+            if (comparison_membership is None or key in comparison_membership) and metric_filter(values) and _matches_kpi_filter(values, kpi_filter_spec):
                 retained.add(key)
                 rows.append({
                     "key": json.dumps(key, ensure_ascii=False, separators=(",", ":")),
@@ -1008,17 +1025,21 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
     return {
         **result, "view": "performance", "dateRange": dates, "scope": scope, "groupBy": group_by, "asOfDate": cutoff,
         "columns": columns or list(group_by) + list(DEFAULT_COLUMNS),
+        "kpiFilter": kpi_filter_spec,
         "sections": {
             key: aggregate(write_scope, groups, dates, ordered=False)[0] for key, (write_scope, groups) in section_specs.items()
         },
         "filterOptions": filter_options,
         "filterLabels": filter_labels,
+        "countUnit": "facts",
         "coverage": coverage,
         "snapshot": snapshot,
         "cacheHit": cache_hit,
         "queryEngine": "v6_v81_cached" if cache_hit else "v6_v81_windowed",
         "capabilities": {
             "dimensions": DIMENSIONS,
+            "providerHierarchy": list(PROVIDER_HIERARCHY),
+            "businessFacets": list(BUSINESS_FACETS),
             "metrics": sorted(METRICS),
             "adsDimensions": sorted(AD_DIMENSIONS),
             "timePerspectives": {"revenue": "payment_date", "funnel": "marketing_cohort" if scope == "marketing" else "sale_cohort", "spend": "provider_date"},
@@ -1027,6 +1048,7 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
             "definitions": {
                 "c1": "C1 (Reach) lấy Reach ngày từ Meta/TikTok theo quy ước ADR-0013 (cộng theo ngày khi xem nhiều ngày, chưa loại trùng người xem).",
                 "c2": "C2 (Click) lấy tổng lượt nhấp theo nền tảng theo quy ước ADR-0013; lượt click liên kết vẫn chọn xem độc lập.",
+                "pl_pct": "PL = Chi tiêu quảng cáo / Doanh thu thực thu gán kênh Marketing Ads (tách riêng với Tổng học phí toàn kỳ gồm cả nguồn ngoài Marketing hoặc chưa gán kênh).",
                 "l4": "Số contact có bằng chứng T2.1–T3 hoặc lịch test. Ánh xạ trạng thái vẫn cần xác nhận.",
                 "l8_per_l6": "Tỷ lệ giao nhau các contact có bằng chứng đồng thời cả L6 và L8 trong kỳ (không suy diễn mốc L6 bị thiếu từ snapshot L8).",
                 "c3_per_c2b": "Tỷ số giữa số C3 duy nhất và số lượt nhắn trong kỳ, hai phép đếm độc lập.",
@@ -1036,8 +1058,58 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
     }
 
 
+def _parse_kpi_filter(raw):
+    """Validates V8.3 KPI quick filter spec without overwriting custom metricConditions."""
+    if raw in (None, "", "all"):
+        return None
+    valid_modes = {"any_bad", "warning_only", "all_good", "insufficient"}
+    valid_statuses = {"GOOD", "WARNING", "BAD", "INSUFFICIENT_DATA", "UNAVAILABLE"}
+    if isinstance(raw, str):
+        if raw in valid_modes:
+            return {"mode": raw}
+        raise ValueError("Bộ lọc nhanh trạng thái KPI không hợp lệ.")
+    if isinstance(raw, dict):
+        mode = raw.get("mode")
+        if mode in (None, "", "all"):
+            return None
+        if mode in valid_modes:
+            return {"mode": mode}
+        if mode == "metric":
+            metric = raw.get("metric")
+            status = raw.get("status")
+            if metric not in KPI_METRIC_KEYS or status not in valid_statuses:
+                raise ValueError("Chỉ số hoặc trạng thái KPI không hợp lệ.")
+            return {"mode": "metric", "metric": metric, "status": status}
+    raise ValueError("Bộ lọc nhanh trạng thái KPI không hợp lệ.")
+
+
+def _matches_kpi_filter(values: dict, spec: dict | None) -> bool:
+    """Canonical post-aggregation KPI status evaluator (V8.3 Section 16.2)."""
+    if not spec:
+        return True
+    kpi_map = values.get("kpi") or {}
+    mode = spec["mode"]
+    if mode == "metric":
+        entry = kpi_map.get(spec["metric"])
+        return isinstance(entry, dict) and entry.get("status") == spec["status"]
+    applicable = [
+        kpi_map[m].get("status")
+        for m in KPI_METRIC_KEYS
+        if isinstance(kpi_map.get(m), dict) and kpi_map[m].get("status") != "NOT_APPLICABLE"
+    ]
+    if mode == "any_bad":
+        return any(st == "BAD" for st in applicable)
+    if mode == "warning_only":
+        return any(st == "WARNING" for st in applicable) and not any(st == "BAD" for st in applicable)
+    if mode == "all_good":
+        return len(applicable) > 0 and all(st == "GOOD" for st in applicable)
+    if mode == "insufficient":
+        return any(st in ("INSUFFICIENT_DATA", "UNAVAILABLE") for st in applicable)
+    return True
+
+
 def query_v81_facets(token, tenant, req, fetcher=None):
-    """Ultra-fast cascading facet options & conflict auto-guard backed by the shared window snapshot."""
+    """V8.3 provider-hierarchy vs relational-business facets with self-excluding counts and conflict hints."""
     now = datetime.now(timezone.utc).date()
     dates = req.get("dateRange") or {}
     if not isinstance(dates, dict):
@@ -1052,51 +1124,84 @@ def query_v81_facets(token, tenant, req, fetcher=None):
         raise ValueError("Phạm vi Marketing hoặc Sale chưa hợp lệ.")
     filters = _read_filters(req.get("filters"))
     dim_filter = _conditions(req.get("conditions"), DIMENSIONS)
+    auto_prune_hierarchy = bool(req.get("autoPruneHierarchy", False))
     fetch = fetcher or fetch_paginated
     bundle, cache_hit = _load_prepared_window(fetch, token, tenant, start, end, cutoff)
     inputs = bundle["inputs"]
     labels = bundle["labels"]
 
-    # Validate & sanitize filters top-down along the business hierarchy so an invalid child
-    # (e.g. page=P132 when marketer changed to xuandt) is cleanly pruned without invalidating its parent.
-    hierarchy = ("platform", "account", "product", "market", "source", "marketer", "sale", "page", "campaign", "adset", "ad")
-    active_filters: dict[str, set[str]] = {}
-    dropped_invalid = []
-    sanitized_filters: dict[str, list[str]] = {}
-
     def matches_dict(dims, flt, *, omit=None):
         return all(field == omit or (dims.get(field) or "unknown") in values for field, values in flt.items()) and dim_filter(dims)
 
-    for field in hierarchy:
+    # 1. Validate ONLY true provider hierarchy children (account -> campaign -> adset -> ad) against active parent(s)
+    provider_active: dict[str, set[str]] = {}
+    invalid_provider_children = []
+    sanitized_filters: dict[str, list[str]] = {}
+    for idx, field in enumerate(PROVIDER_HIERARCHY):
         if field not in filters:
+            continue
+        if idx == 0 or not provider_active:
+            provider_active[field] = set(filters[field])
+            sanitized_filters[field] = sorted(filters[field])
             continue
         available_vals = {
             event[2][field]
             for event in inputs[scope]
-            if field in event[2] and matches_dict(event[2], active_filters)
+            if field in event[2] and matches_dict(event[2], provider_active)
         }
         valid_here = []
         for selected in sorted(filters[field]):
             if selected in available_vals:
                 valid_here.append(selected)
             else:
-                dropped_invalid.append({
+                invalid_provider_children.append({
                     "field": field,
                     "fieldLabel": DIMENSIONS[field],
                     "value": selected,
                     "label": _display(field, selected, labels),
-                    "reason": "Không còn dữ liệu khớp với bộ lọc cha đang chọn",
+                    "reason": "Không thuộc phạm vi cấp cha quảng cáo đang chọn",
                 })
-        if valid_here:
-            active_filters[field] = set(valid_here)
-            sanitized_filters[field] = valid_here
+        if auto_prune_hierarchy:
+            if valid_here:
+                provider_active[field] = set(valid_here)
+                sanitized_filters[field] = valid_here
+        else:
+            provider_active[field] = set(filters[field])
+            sanitized_filters[field] = sorted(filters[field])
 
+    # 2. Preserve ALL deliberate relational business facets (never silently dropped!)
+    active_filters: dict[str, set[str]] = dict(provider_active)
+    for field in BUSINESS_FACETS:
+        if field in filters:
+            active_filters[field] = set(filters[field])
+            sanitized_filters[field] = sorted(filters[field])
+
+    # 3. Compute self-excluding facet counts and total matched facts
     options_counts: dict[str, dict[str, int]] = {field: defaultdict(int) for field in DIMENSIONS}
+    matched_facts = 0
     for event in inputs[scope]:
         dims = event[2]
+        if matches_dict(dims, active_filters):
+            matched_facts += 1
         for option in DIMENSIONS:
             if option in dims and matches_dict(dims, active_filters, omit=option):
                 options_counts[option][dims[option]] += 1
+
+    # 4. If deliberate intersection is empty, surface explicit conflict hints (without deleting user selections)
+    conflict_hints = []
+    if matched_facts == 0 and active_filters:
+        for field in (*PROVIDER_HIERARCHY, *BUSINESS_FACETS):
+            if field not in active_filters:
+                continue
+            without_count = sum(1 for event in inputs[scope] if matches_dict(event[2], active_filters, omit=field))
+            if without_count > 0:
+                conflict_hints.append({
+                    "field": field,
+                    "fieldLabel": DIMENSIONS[field],
+                    "selectedValues": sorted(active_filters[field]),
+                    "selectedLabels": [_display(field, v, labels) for v in sorted(active_filters[field])],
+                    "matchesIfCleared": without_count,
+                })
 
     filter_options = {}
     filter_labels = {}
@@ -1111,8 +1216,14 @@ def query_v81_facets(token, tenant, req, fetcher=None):
         "scope": scope,
         "snapshot": bundle["snapshot"],
         "cacheHit": cache_hit,
+        "countUnit": "facts",
+        "matchedFacts": matched_facts,
+        "providerHierarchy": list(PROVIDER_HIERARCHY),
+        "businessFacets": list(BUSINESS_FACETS),
         "filterOptions": filter_options,
         "filterLabels": filter_labels,
         "sanitizedFilters": sanitized_filters,
-        "droppedInvalid": dropped_invalid,
+        "invalidProviderChildren": invalid_provider_children,
+        "droppedInvalid": invalid_provider_children if auto_prune_hierarchy else [],
+        "conflictHints": conflict_hints,
     }

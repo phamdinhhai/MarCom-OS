@@ -22,18 +22,22 @@ import {
   PRESETS,
   LEVELS,
   SALE_RATIOS,
+  buildReportHref,
+  dimensionLabel,
   type BusinessContext,
   type ConditionGroup,
   type Dimension,
   type FilterValues,
+  type KpiFilterSpec,
   type Scope,
   type Selection,
 } from '@/lib/cloud/business-report';
 import { BusinessMetricPicker, BusinessGroups, BusinessTable, conditionPayload } from '@/components/v5/business-report-controls';
 import { BusinessTrend, DEFAULT_TREND, canCompareReportRanges, reportDay } from '@/components/v5/business-trend';
-import { BusinessCoverage, BusinessSummary, SaleScopeSelect, overviewSections, useBusinessReport } from '@/components/v5/business-workspace';
+import { BusinessCoverage, BusinessSummary, EmbeddedAds, SaleScopeSelect, overviewSections, useBusinessReport } from '@/components/v5/business-workspace';
 import { UnifiedFilterBar } from '@/components/v5/unified-filter-bar';
-import { AdsDetailDrawer } from '@/components/v5/ads-detail-drawer';
+import { SelectionActionBar } from '@/components/v5/selection-action-bar';
+import { AdQuickPreview, type QuickPreviewAd } from '@/components/v5/ad-quick-preview';
 
 const MARKETER_METRICS = [...OVERVIEW_METRICS, 'cost_per_l4', 'cost_per_l8'];
 const MARKETER_GROUPS: Dimension[] = ['platform', 'page', 'product', 'market', 'campaign', 'ad', 'sale'];
@@ -55,12 +59,13 @@ export function OverviewClient({
   initialFrom: string;
   initialTo: string;
 }) {
-  const { state: globalState, updateState: updateGlobalState } = useGlobalAnalysis();
+  const { state: globalState, updateState: updateGlobalState, askCopilot } = useGlobalAnalysis();
   const [filters, setFilters] = useState<FilterValues>(() =>
     globalState.platforms.length === 1 ? { platform: globalState.platforms } : {},
   );
   const [conditions, setConditions] = useState<ConditionGroup | undefined>();
   const [metricConditions, setMetricConditions] = useState<ConditionGroup | undefined>();
+  const [kpiFilter, setKpiFilter] = useState<KpiFilterSpec | null>(null);
   const [datePreset, setDatePreset] = useState<DatePresetKey>('30d');
   const [dateFrom, setDateFrom] = useState(initialFrom);
   const [dateTo, setDateTo] = useState(initialTo);
@@ -75,7 +80,8 @@ export function OverviewClient({
   const [trend, setTrend] = useState(DEFAULT_TREND);
   const [businessRevision, setBusinessRevision] = useState(0);
   const [detail, setDetail] = useState<{ section: string; groups: Dimension[]; scope: Scope; rows: Selection[] }>();
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [inlineAdsOpen, setInlineAdsOpen] = useState(false);
+  const [quickPreviewAd, setQuickPreviewAd] = useState<QuickPreviewAd | null>(null);
   const { locale } = useLocale();
 
   // Sync Copilot UI patches live onto Overview
@@ -120,6 +126,7 @@ export function OverviewClient({
     filters,
     conditions: conditionPayload(conditions),
     metricConditions: conditionPayload(metricConditions, true),
+    kpiFilter,
   };
 
   const sectionRequests = overviewSections(saleScope, ['marketer', ...marketerExtra], ['sale', ...saleExtra]);
@@ -155,7 +162,7 @@ export function OverviewClient({
   const contextKey = JSON.stringify(businessContext);
   useEffect(() => {
     setDetail(undefined);
-    setDrawerOpen(false);
+    setInlineAdsOpen(false);
   }, [contextKey, marketerExtra, saleExtra, saleScope]);
 
   const [sectionSort, setSectionSort] = useState<Record<string, { field: string; direction: 'asc' | 'desc' }>>({});
@@ -223,8 +230,16 @@ export function OverviewClient({
 
   const explorerLink = (extra: Record<string, string>) => {
     const qs = new URLSearchParams({ from: dateFrom, to: dateTo, ...extra });
+    for (const [k, vals] of Object.entries(filters)) {
+      if (vals?.length && !qs.has(k)) qs.set(`f_${k}`, vals.join(','));
+    }
     return `/dashboard/marcom/explorer?${qs.toString()}`;
   };
+
+  const activeBusinessOnlyFilters = useMemo(
+    () => (['marketer', 'page', 'product', 'market', 'sale', 'source'] as Dimension[]).filter((k) => (filters[k]?.length ?? 0) > 0),
+    [filters],
+  );
 
   return (
     <div className="v5-page">
@@ -261,6 +276,8 @@ export function OverviewClient({
           setConditions(rows);
           setMetricConditions(metricConds);
         }}
+        kpiFilter={kpiFilter}
+        onKpiFilterChange={setKpiFilter}
         options={business.options}
         quickFields={OVERVIEW_QUICK_FIELDS}
         showKpiQuickFilter
@@ -322,19 +339,23 @@ export function OverviewClient({
               }
             : block;
 
+        const drillHref =
+          section.key === 'channels'
+            ? buildReportHref('marketing', { from: dateFrom, to: dateTo, groupBy: ['platform'], filters, kpiFilter })
+            : section.key === 'marketers'
+              ? buildReportHref('marketing', { from: dateFrom, to: dateTo, groupBy: ['marketer', ...marketerExtra], filters, kpiFilter })
+              : buildReportHref('sale', { from: dateFrom, to: dateTo, scope: saleScope, groupBy: ['sale', ...saleExtra], filters });
+
         return (
           <section className={business.loading ? 'business-panel is-fetching' : 'business-panel'} key={section.key}>
             <div className="business-section-head">
               <div>
                 <h2>{config.title}</h2>
-                <p className="business-section-hint">Tích chọn dòng để mở Ngăn trượt Chi tiết quảng cáo bên phải</p>
               </div>
               <div className="business-inline">
-                {activeRows.length > 0 && (
-                  <button type="button" className="btn btn-sm btn-primary" onClick={() => setDrawerOpen(true)}>
-                    Xem Chi tiết Ads ({activeRows.length}) →
-                  </button>
-                )}
+                <Link href={drillHref} className="btn btn-sm btn-ghost">
+                  Xem báo cáo →
+                </Link>
                 {section.key === 'channels' ? (
                   <BusinessMetricPicker label="⚙ Tùy chỉnh" value={config.metrics} change={config.change} defaults={config.defaults} />
                 ) : (
@@ -365,6 +386,30 @@ export function OverviewClient({
                 )}
               </div>
             </div>
+
+            {/* V8.3 Section 14: Checkbox selects only; explicit Contextual Action Bar appears on selection */}
+            <SelectionActionBar
+              selection={activeRows}
+              groupBy={section.groupBy}
+              onClear={() => {
+                setDetail(undefined);
+                setInlineAdsOpen(false);
+              }}
+              onViewAds={
+                section.key !== 'sales'
+                  ? () => setInlineAdsOpen((v) => !v)
+                  : undefined
+              }
+              adsExpanded={inlineAdsOpen && detail?.section === section.key}
+              secondaryLink={{ href: drillHref, label: section.key === 'sales' ? 'Mở Báo cáo Sale' : 'Mở Báo cáo Marketing' }}
+              onAskAi={() => {
+                const desc = activeRows.map((r) => section.groupBy.map((g) => dimensionLabel(g, r)).join(' / ')).join(', ');
+                askCopilot(`Phân tích hiệu suất và đề xuất hành động cho các mục đang chọn (${config.title}): ${desc}`, {
+                  activeReport: 'overview',
+                });
+              }}
+            />
+
             <BusinessTable
               block={ordered}
               groupBy={section.groupBy}
@@ -384,17 +429,33 @@ export function OverviewClient({
                   : [...activeRows, row];
                 if (rows.length) {
                   setDetail({ section: section.key, groups: section.groupBy, scope: section.scope, rows });
-                  setDrawerOpen(true);
                 } else {
                   setDetail(undefined);
-                  setDrawerOpen(false);
+                  setInlineAdsOpen(false);
                 }
               }}
             />
+
+            {/* Inline scoped Ads detail only when explicitly requested via "Xem Ads chi tiết" */}
+            {inlineAdsOpen && detail?.section === section.key && detail.rows.length > 0 && (
+              <div style={{ marginTop: 12 }}>
+                <EmbeddedAds
+                  context={{ ...businessContext, groupBy: detail.groups, scope: detail.scope }}
+                  selection={detail.rows}
+                  compareRange={compareRange}
+                  onClear={() => {
+                    setDetail(undefined);
+                    setInlineAdsOpen(false);
+                  }}
+                  onCollapse={() => setInlineAdsOpen(false)}
+                />
+              </div>
+            )}
+
             {block?.pagination && block.pagination.totalRows > block.rows.length && (
               <div style={{ marginTop: 8 }}>
-                <Link href="/dashboard/marcom/bi" style={{ fontSize: '0.78rem', color: '#2563eb' }}>
-                  Xem tất cả nhóm trong Báo cáo kinh doanh →
+                <Link href={drillHref} style={{ fontSize: '0.78rem', color: '#2563eb' }}>
+                  Xem tất cả nhóm trong báo cáo chi tiết →
                 </Link>
               </div>
             )}
@@ -411,8 +472,18 @@ export function OverviewClient({
         comparison={comparison}
       />
 
-      {/* 6–9. Four Preserved Final Overview Sections (Exact V8.1 Requirement 7.6) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
+      {/* 6–9. Four Preserved Final Overview Sections (Exact V8.1 Requirement 7.6 + V8.3 Scope Disclosure) */}
+      {activeBusinessOnlyFilters.length > 0 && (
+        <div className="ufb-guard-notice" role="status">
+          <span>
+            Lưu ý phạm vi: 4 khối dữ liệu nền tảng bên dưới lọc theo Ngày, Kênh và Tài khoản quảng cáo (chưa áp dụng bộ lọc nghiệp vụ cấp contact/tracking: {activeBusinessOnlyFilters.join(', ')}). Để xem Ads theo bộ lọc nghiệp vụ, mở{' '}
+            <Link href={buildReportHref('marketing', { from: dateFrom, to: dateTo, filters, kpiFilter })} style={{ fontWeight: 600, color: '#92400e', textDecoration: 'underline' }}>
+              Hiệu quả Marketing →
+            </Link>
+          </span>
+        </div>
+      )}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(360px, 100%), 1fr))', gap: 16 }}>
         <section className="business-panel">
           <div className="business-section-head">
             <h2>So sánh Meta Ads &amp; TikTok Ads</h2>
@@ -488,7 +559,7 @@ export function OverviewClient({
         </section>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 16 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 16 }}>
         <section className="business-panel">
           <div className="business-section-head">
             <h2>Chiến dịch chi tiêu cao nhất</h2>
@@ -579,16 +650,31 @@ export function OverviewClient({
                   topAds.map((ad) => (
                     <tr key={`${ad.provider}:${ad.entity_id}`}>
                       <td>
-                        <Link
-                          href={explorerLink({
-                            level: 'ad',
-                            platform: String(ad.provider ?? ''),
-                            accountId: String(ad.account_id ?? ''),
-                          })}
-                          style={{ fontWeight: 600, color: '#0f172a', textDecoration: 'none' }}
+                        <button
+                          type="button"
+                          className="v5-link-btn"
+                          style={{ fontWeight: 600, color: '#0f172a', textAlign: 'left', background: 'none', border: 0, padding: 0, cursor: 'pointer' }}
+                          onClick={() =>
+                            setQuickPreviewAd({
+                              provider: String(ad.provider ?? ''),
+                              entityLevel: 'ad',
+                              entityId: String(ad.entity_id ?? ''),
+                              name: String(ad.name ?? ''),
+                              accountName: ad.account_name ? String(ad.account_name) : null,
+                              campaignName: ad.parent_campaign_name ? String(ad.parent_campaign_name) : null,
+                              spend: typeof ad.spend === 'number' ? ad.spend : null,
+                              reach: typeof ad.reach === 'number' ? ad.reach : null,
+                              clicks: typeof ad.clicks === 'number' ? ad.clicks : null,
+                              impressions: typeof ad.impressions === 'number' ? ad.impressions : null,
+                              ctr: typeof ad.ctr === 'number' ? ad.ctr : null,
+                              cpc: typeof ad.cpc === 'number' ? ad.cpc : null,
+                              cpm: typeof ad.cpm === 'number' ? ad.cpm : null,
+                              currency: ad.currency,
+                            })
+                          }
                         >
                           {ad.name}
-                        </Link>
+                        </button>
                         <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
                           {ad.provider === 'meta' ? 'Meta' : 'TikTok'} · {ad.parent_campaign_name ?? ad.account_name}
                         </div>
@@ -607,16 +693,12 @@ export function OverviewClient({
         </section>
       </div>
 
-      {/* Right Slide-Over Side Drawer for Detailed Ads when selecting rows in Channel / Marketing / Sale */}
-      {detail && (
-        <AdsDetailDrawer
-          open={drawerOpen}
-          context={{ ...businessContext, groupBy: detail.groups, scope: detail.scope }}
-          selection={detail.rows}
-          compareRange={compareRange}
-          onClose={() => setDrawerOpen(false)}
-        />
-      )}
+      {/* Compact Non-Blocking Single-Ad Quick Preview (V8.3 Section 13 & 14) */}
+      <AdQuickPreview
+        ad={quickPreviewAd}
+        dateRange={{ from: dateFrom, to: dateTo }}
+        onClose={() => setQuickPreviewAd(null)}
+      />
     </div>
   );
 }

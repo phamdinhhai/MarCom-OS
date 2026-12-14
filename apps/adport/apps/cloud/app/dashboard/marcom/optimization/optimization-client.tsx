@@ -504,22 +504,22 @@ export function OptimizationClient({
         </span>
       </div>
 
-      {/* Tabs */}
+      {/* Tabs (V8.3 Section 19: 4 canonical Optimization subpages + contextual KPI Policy link to Settings) */}
       <div className="v5-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'queue'} className={`v5-tab ${tab === 'queue' ? 'is-active' : ''}`} onClick={() => setTab('queue')}>
-          Hàng đợi quyết định ({decisionQueue.length + recommendations.length})
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'rules'} className={`v5-tab ${tab === 'rules' ? 'is-active' : ''}`} onClick={() => setTab('rules')}>
-          Quy tắc tự động &amp; Backtest ({rules.length})
+          Việc cần xử lý ({decisionQueue.length + recommendations.length})
         </button>
         <button type="button" role="tab" aria-selected={tab === 'budget'} className={`v5-tab ${tab === 'budget' ? 'is-active' : ''}`} onClick={() => setTab('budget')}>
-          Kế hoạch ngân sách
+          Kế hoạch tối ưu
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'rules'} className={`v5-tab ${tab === 'rules' ? 'is-active' : ''}`} onClick={() => setTab('rules')}>
+          Quy tắc tự động ({rules.length})
         </button>
         <button type="button" role="tab" aria-selected={tab === 'actions'} className={`v5-tab ${tab === 'actions' ? 'is-active' : ''}`} onClick={() => setTab('actions')}>
-          Thực thi bán tự động &amp; Đánh giá D1/D3/D7 ({actions.length})
+          Lịch sử hành động ({actions.length})
         </button>
         <button type="button" role="tab" aria-selected={tab === 'kpi'} className={`v5-tab ${tab === 'kpi' ? 'is-active' : ''}`} onClick={() => setTab('kpi')}>
-          Mục tiêu KPI ({kpis.length})
+          Chính sách KPI ({kpis.length})
         </button>
       </div>
 

@@ -57,11 +57,17 @@ interface HubProfileLite {
 
 const REPORT_LABELS_VI: Record<string, string> = {
   overview: 'Tổng quan',
-  ads_explorer: 'Quảng cáo',
+  marketing: 'Hiệu quả Marketing',
+  sale: 'Hiệu quả Sale',
+  cohort: 'Cohort & chuyển đổi',
+  revenue: 'Báo cáo Doanh thu',
+  saved_reports: 'Báo cáo của tôi',
+  ads_explorer: 'Quản lý quảng cáo',
   creatives: 'Nội dung quảng cáo',
-  bi_hub: 'Báo cáo kinh doanh',
+  bi_hub: 'Hiệu quả Marketing',
   optimization_center: 'Trung tâm tối ưu',
   data_sources: 'Dữ liệu & Kết nối',
+  settings: 'Cài đặt',
 };
 
 const CONTEXT_PROMPTS: Record<string, string[]> = {
@@ -69,6 +75,23 @@ const CONTEXT_PROMPTS: Record<string, string[]> = {
     'Tóm tắt hiệu quả Meta & TikTok Ads và doanh thu thực thu trong kỳ.',
     'Tại sao Giá C3 thay đổi và chiến dịch nào cần xem xét ưu tiên?',
     'Kiểm tra độ sẵn sàng dữ liệu và tỷ lệ đối soát Tracking hiện tại.',
+  ],
+  marketing: [
+    'So sánh PL và Giá C3 theo từng nhân sự Marketing và Page.',
+    'Tìm các nhóm Marketer / Page có KPI vượt ngưỡng cần rà soát Ads.',
+    'Đối chiếu sự khác biệt giữa Doanh thu gán kênh Ads và Tổng học phí toàn kỳ.',
+  ],
+  sale: [
+    'Đánh giá hiệu quả chăm sóc Sale theo L1, L4, L6/L4 và L8.',
+    'So sánh chất lượng contact từ Marketing so với nguồn ngoài Marketing.',
+  ],
+  cohort: [
+    'Phân tích tốc độ chuyển đổi D7/D14/D30 giữa các tuần cohort gần nhất.',
+    'So sánh tỷ lệ khách đã trả tiền (Paid-any) và khách đóng đủ (L8).',
+  ],
+  revenue: [
+    'Đối soát 3 góc nhìn doanh thu: Ngày thanh toán, Cohort C3 và Ads xác thực.',
+    'Phân tích phần doanh thu chưa gán Ads và nguyên nhân thiếu liên kết.',
   ],
   ads_explorer: [
     'Phân tích các chiến dịch có Business ROAS và L2/C3 tốt nhất.',
@@ -78,7 +101,6 @@ const CONTEXT_PROMPTS: Record<string, string[]> = {
   bi_hub: [
     'So sánh học phí thực thu Kaiwa và JLPT theo Marketer.',
     'Đánh giá hiệu quả chăm sóc Sale theo L1, L4, L5/L4 và L8.',
-    'Phân tích chất lượng nhóm khách dưới 3 tháng và chuyển đổi Cohort.',
   ],
   optimization_center: [
     'Đề xuất kịch bản phân bổ ngân sách dựa trên hiệu quả thực thu.',

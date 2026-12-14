@@ -1,5 +1,13 @@
 # Resume checkpoint — update each session
 
+## Checkpoint 2026-12-14 · V83-01..07 · REVIEW
+
+- Phiên 14/12 (Master Instruction V8.3 — Product IA, Business Workflows & SaaS Experience, [ADR-0017](../adr/0017-v83-information-architecture-workflows-and-filter-semantics.md)):
+  - **Backend (`v81_performance.py`, `v6_bi_engine.py`):** Hỗ trợ lọc đa giá trị end-to-end cho Cohort & Doanh thu kèm `unsupportedFilters`; tách cấp nền tảng (`platform→account→campaign→adset→ad`) khỏi Facets nghiệp vụ quan hệ (giữ nguyên điều kiện giao rỗng + `conflictHints`, không tự xóa); ngữ nghĩa `kpiFilter` (`any_bad`/`warning_only`/`all_good`/`insufficient`) kết hợp độc lập với `metricConditions`; công bố tường minh `attributed_revenue` và `metricMeta` (`PL 27,48%` trên `822,8M đ` gán Ads vs `1,154B đ` tổng; `L8∩L6 = 6/287`).
+  - **Frontend & Sitemap:** Chuẩn hóa 4 nhóm / 6 đích đến với 5 trang báo cáo chuyên biệt `/reports/{marketing,sale,cohort,revenue,saved}` + tương thích ngược `/bi?tab=...`; ngày Việt Nam tường minh `DD/MM/YYYY` (`ViDateInput`); thay tự mở modal khi tích checkbox bằng `SelectionActionBar` + Ads nội tuyến có thu gọn + `AdQuickPreview` gọn nhẹ; Cohort Heatmap tách `Đã trả tiền` vs `Đóng đủ (L8)` + kẹp ngày; Doanh thu 3 góc nhìn đối soát cân bằng (`Δ = 0 đ`); Trung tâm tối ưu 4 phân mục chuẩn; đồng bộ `activeReport` thực tế vào `MarCom AI Agent`.
+- Kiểm thử: Python `84/84` PASS (`6.63s`), `tsc` `0` lỗi, Vitest `46/46` PASS, `next build` PASS (`63/63`), Benchmark `perf` lạnh `3.237,9ms` / ấm `206,0ms`, `facets` `53,4ms`, Playwright Chromium E2E `J01–J07` `0` lỗi với 8 ảnh kiểm chứng trực quan tại `docs/evidence/V8-3/v83-01..08-*.png`.
+- Việc chờ Owner: Nghiệm thu UAT chính thức (`V83-07`) tại `http://localhost:3110/dashboard/marcom`, kích hoạt AI Provider Key trong `/dashboard/marcom/settings`, và cấp quyền ghi Ads (`V7-07` vẫn giữ Read-Only).
+
 ## Checkpoint 2026-12-14 · V82-01 · REVIEW
 
 - Phiên 14/12 (V8.2 UX & Performance Redesign theo 4 quyết định Owner, [ADR-0016](../adr/0016-v82-unified-ux-recharts-and-snapshot-cache.md)):

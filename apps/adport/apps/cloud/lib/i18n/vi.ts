@@ -5,17 +5,25 @@ import { createContext, createElement, useContext, useEffect, useState } from 'r
 export type Locale = 'vi' | 'en';
 
 export const VI_DICT: Record<string, string> = {
-  // Navigation Groups
+  // Navigation Groups (V8.3 Canonical IA)
+  'nav.group.executive': 'Điều hành',
+  'nav.group.analytics': 'Phân tích',
   'nav.group.workspace': 'Không gian làm việc',
-  'nav.group.optimization': 'Tối ưu hiệu suất',
-  'nav.group.data': 'Quản lý dữ liệu',
+  'nav.group.optimization': 'Tối ưu',
+  'nav.group.system': 'Hệ thống',
+  'nav.group.data': 'Hệ thống',
 
   // Navigation Items
   'nav.overview': 'Tổng quan',
-  'nav.ads': 'Quảng cáo',
+  'nav.reportMarketing': 'Hiệu quả Marketing',
+  'nav.reportSale': 'Hiệu quả Sale',
+  'nav.reportCohort': 'Cohort & chuyển đổi',
+  'nav.reportRevenue': 'Doanh thu',
+  'nav.reportSaved': 'Báo cáo của tôi',
+  'nav.ads': 'Quản lý quảng cáo',
   'nav.creatives': 'Nội dung quảng cáo',
-  'nav.bi': 'Báo cáo kinh doanh',
-  'nav.reports': 'Báo cáo đã lưu',
+  'nav.bi': 'Hiệu quả Marketing',
+  'nav.reports': 'Báo cáo của tôi',
   'nav.optimization': 'Trung tâm tối ưu',
   'nav.rules': 'Quy tắc tự động',
   'nav.actions': 'Lịch sử hành động',
@@ -25,7 +33,7 @@ export const VI_DICT: Record<string, string> = {
   'nav.settings': 'Cài đặt',
 
   // Shell & Common
-  'shell.copilot': 'MarCom Copilot',
+  'shell.copilot': 'MarCom AI Agent',
   'shell.syncReady': 'Sẵn sàng đồng bộ',
   'shell.lastSync': 'Đồng bộ gần nhất',
   'shell.accountSettings': 'Cài đặt tài khoản',
@@ -73,7 +81,7 @@ export const VI_DICT: Record<string, string> = {
   'level.creative': 'Nội dung quảng cáo',
 
   // Copilot
-  'copilot.title': 'MarCom Copilot · Trợ lý AI Marketing',
+  'copilot.title': 'MarCom AI Agent · Trợ lý phân tích Marketing',
   'copilot.subtitle': 'Hiểu ngữ cảnh trang hiện tại · Chỉ gọi tool dữ liệu thật · Không gửi PII khách hàng',
   'copilot.placeholder': 'Hỏi về Giá C3, chất lượng L2/C3, doanh thu thực thu, so sánh Meta/TikTok hoặc yêu cầu lọc báo cáo...',
   'copilot.send': 'Gửi',
@@ -84,22 +92,30 @@ export const VI_DICT: Record<string, string> = {
 };
 
 export const EN_DICT: Record<string, string> = {
+  'nav.group.executive': 'Executive',
+  'nav.group.analytics': 'Analytics',
   'nav.group.workspace': 'Workspace',
-  'nav.group.optimization': 'Performance Optimization',
-  'nav.group.data': 'Data Management',
+  'nav.group.optimization': 'Optimization',
+  'nav.group.system': 'System',
+  'nav.group.data': 'System',
   'nav.overview': 'Overview',
-  'nav.ads': 'Ads Explorer',
+  'nav.reportMarketing': 'Marketing Report',
+  'nav.reportSale': 'Sale Report',
+  'nav.reportCohort': 'Cohort & Conversion',
+  'nav.reportRevenue': 'Revenue',
+  'nav.reportSaved': 'My Reports',
+  'nav.ads': 'Ads Manager',
   'nav.creatives': 'Creatives',
-  'nav.bi': 'Business Intelligence',
-  'nav.reports': 'Saved Reports',
+  'nav.bi': 'Marketing Report',
+  'nav.reports': 'My Reports',
   'nav.optimization': 'Optimization Center',
   'nav.rules': 'Automation Rules',
   'nav.actions': 'Action History',
-  'nav.sources': 'Data Sources',
+  'nav.sources': 'Data & Connections',
   'nav.connections': 'Connections',
   'nav.sync': 'Sync & Reconciliation',
   'nav.settings': 'Settings',
-  'shell.copilot': 'MarCom Copilot',
+  'shell.copilot': 'MarCom AI Agent',
   'shell.syncReady': 'Ready to sync',
   'shell.lastSync': 'Last sync',
   'shell.accountSettings': 'Account settings',

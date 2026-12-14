@@ -17,13 +17,15 @@ import {
   type ConditionGroup,
   type Dimension,
   type FilterValues,
+  type KpiFilterSpec,
   type Scope,
 } from '@/lib/cloud/business-report';
 import { ConditionEditor, validGroup } from './business-report-controls';
+import { ViDateInput } from './vi-date-input';
 
 type FacetOption = { value: string; label: string; count?: number };
-type DroppedItem = { field: string; fieldLabel: string; value: string; label: string; reason: string };
-type KpiQuickStatus = '' | 'BAD' | 'WARNING' | 'GOOD';
+type InvalidProviderItem = { field: string; fieldLabel: string; value: string; label: string; reason: string };
+type ConflictHint = { field: string; fieldLabel: string; selectedValues: string[]; selectedLabels: string[]; matchesIfCleared: number };
 
 const ALL_DIM_KEYS = Object.keys(DIMENSIONS) as Dimension[];
 
@@ -39,34 +41,16 @@ function normalizeOptions(
   );
 }
 
-function readKpiQuickStatus(metricConditions?: ConditionGroup): KpiQuickStatus {
-  if (!metricConditions || metricConditions.logic !== 'OR') return '';
-  const items = metricConditions.conditions;
-  if (items.length !== 3) return '';
-  const fields = new Set<string>();
-  let status: string | null = null;
-  for (const item of items) {
-    if ('conditions' in item || item.operator !== 'status' || typeof item.value !== 'string') return '';
-    fields.add(item.field);
-    if (status === null) status = item.value;
-    else if (status !== item.value) return '';
-  }
-  if (fields.size === 3 && fields.has('pl_pct') && fields.has('cost_per_c2b') && fields.has('cost_per_c3')) {
-    if (status === 'BAD' || status === 'WARNING' || status === 'GOOD') return status;
-  }
-  return '';
-}
-
-function buildKpiQuickCondition(status: KpiQuickStatus): ConditionGroup | undefined {
-  if (!status) return undefined;
-  return {
-    logic: 'OR',
-    conditions: [
-      { field: 'pl_pct', operator: 'status', value: status },
-      { field: 'cost_per_c2b', operator: 'status', value: status },
-      { field: 'cost_per_c3', operator: 'status', value: status },
-    ],
-  };
+function kpiFilterLabel(spec?: KpiFilterSpec | null): string | null {
+  if (!spec) return null;
+  if (spec.mode === 'any_bad') return 'KPI · Có vượt ngưỡng (Đỏ)';
+  if (spec.mode === 'warning_only') return 'KPI · Cần theo dõi (Vàng)';
+  if (spec.mode === 'all_good') return 'KPI · Đạt toàn bộ (Xanh)';
+  if (spec.mode === 'insufficient') return 'KPI · Chưa đủ dữ liệu';
+  if (spec.mode !== 'metric') return null;
+  const metricLbl = businessMetricLabel(spec.metric);
+  const stMap: Record<string, string> = { GOOD: 'Đạt', WARNING: 'Theo dõi', BAD: 'Vượt ngưỡng', INSUFFICIENT_DATA: 'Chưa đủ DL', UNAVAILABLE: 'Chưa có' };
+  return `${metricLbl} · ${stMap[spec.status] ?? spec.status}`;
 }
 
 export function UnifiedFilterBar({
@@ -82,11 +66,14 @@ export function UnifiedFilterBar({
   conditions,
   metricConditions,
   onConditionsChange,
+  kpiFilter,
+  onKpiFilterChange,
   options,
   quickFields,
   allowedFields = ALL_DIM_KEYS,
   showKpiQuickFilter = true,
   enableCascadingFacets = true,
+  unsupportedFilters,
   rightSlot,
 }: {
   dateRange: { from: string; to: string };
@@ -101,11 +88,14 @@ export function UnifiedFilterBar({
   conditions?: ConditionGroup;
   metricConditions?: ConditionGroup;
   onConditionsChange?: (rows: ConditionGroup | undefined, metrics: ConditionGroup | undefined) => void;
+  kpiFilter?: KpiFilterSpec | null;
+  onKpiFilterChange?: (next: KpiFilterSpec | null) => void;
   options?: BusinessReport['filterOptions'];
   quickFields: Dimension[];
   allowedFields?: Dimension[];
   showKpiQuickFilter?: boolean;
   enableCascadingFacets?: boolean;
+  unsupportedFilters?: { field: string; label: string; reason: string }[];
   rightSlot?: ReactNode;
 }) {
   const [localPreset, setLocalPreset] = useState<DatePresetKey>(datePreset ?? '30d');
@@ -113,7 +103,9 @@ export function UnifiedFilterBar({
   const [openFacet, setOpenFacet] = useState<Dimension | null>(null);
   const [facetSearch, setFacetSearch] = useState('');
   const [liveOptions, setLiveOptions] = useState<BusinessReport['filterOptions'] | undefined>(options);
-  const [droppedNotice, setDroppedNotice] = useState<DroppedItem[]>([]);
+  const [invalidProvider, setInvalidProvider] = useState<InvalidProviderItem[]>([]);
+  const [conflictHints, setConflictHints] = useState<ConflictHint[]>([]);
+  const [matchedFacts, setMatchedFacts] = useState<number | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [rowDraft, setRowDraft] = useState<ConditionGroup | undefined>(conditions);
   const [metricDraft, setMetricDraft] = useState<ConditionGroup | undefined>(metricConditions);
@@ -126,7 +118,7 @@ export function UnifiedFilterBar({
     if (options) setLiveOptions(options);
   }, [options]);
 
-  // Close open facet popover on outside click or Escape
+  // Close open facet popover or drawer on outside click or Escape
   useEffect(() => {
     if (!openFacet && !drawerOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -149,13 +141,15 @@ export function UnifiedFilterBar({
   }, [openFacet, drawerOpen]);
 
   const facetAbortRef = useRef<AbortController | null>(null);
+  const facetSeqRef = useRef(0);
 
-  // Trigger real-time cascading facets + Conflict Auto-Guard strictly on user filter interactions
-  const runCascadingFacets = (nextFilters: FilterValues) => {
-    if (!enableCascadingFacets || !dateRange.from || !dateRange.to) return;
+  // V8.3 Relational Facets & True Provider Hierarchy Validator (sequence-guarded, never auto-deletes business filters!)
+  const runRelationalFacets = (nextFilters: FilterValues, nextDateRange = dateRange, nextScope = scope) => {
+    if (!enableCascadingFacets || !nextDateRange.from || !nextDateRange.to) return;
     facetAbortRef.current?.abort();
     const controller = new AbortController();
     facetAbortRef.current = controller;
+    const seq = ++facetSeqRef.current;
     fetch('/api/marcom/v6/bi', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -163,26 +157,24 @@ export function UnifiedFilterBar({
       body: JSON.stringify({
         mode: 'bi',
         view: 'facets',
-        dateRange,
-        scope,
+        dateRange: nextDateRange,
+        scope: nextScope,
         filters: nextFilters,
         conditions: conditions ?? undefined,
       }),
     })
       .then(async (res) => {
-        if (!res.ok || controller.signal.aborted) return;
+        if (!res.ok || controller.signal.aborted || seq !== facetSeqRef.current) return;
         const body = (await res.json()) as {
           filterOptions?: BusinessReport['filterOptions'];
-          sanitizedFilters?: FilterValues;
-          droppedInvalid?: DroppedItem[];
+          invalidProviderChildren?: InvalidProviderItem[];
+          conflictHints?: ConflictHint[];
+          matchedFacts?: number;
         };
         if (body.filterOptions) setLiveOptions(body.filterOptions);
-        if (Array.isArray(body.droppedInvalid) && body.droppedInvalid.length > 0 && body.sanitizedFilters) {
-          setDroppedNotice(body.droppedInvalid);
-          if (JSON.stringify(body.sanitizedFilters) !== JSON.stringify(nextFilters)) {
-            onFiltersChange(body.sanitizedFilters);
-          }
-        }
+        setInvalidProvider(Array.isArray(body.invalidProviderChildren) ? body.invalidProviderChildren : []);
+        setConflictHints(Array.isArray(body.conflictHints) ? body.conflictHints : []);
+        setMatchedFacts(typeof body.matchedFacts === 'number' ? body.matchedFacts : null);
       })
       .catch(() => {});
   };
@@ -190,11 +182,10 @@ export function UnifiedFilterBar({
   useEffect(() => () => { facetAbortRef.current?.abort(); }, []);
 
   const effectiveOptions = liveOptions ?? options;
-  const kpiQuick = useMemo(() => readKpiQuickStatus(metricConditions), [metricConditions]);
-
+  const activeKpiMode = kpiFilter?.mode ?? 'all';
   const advancedCount =
     (conditions?.conditions.length ?? 0) +
-    (metricConditions && !kpiQuick ? metricConditions.conditions.length : 0);
+    (metricConditions?.conditions.length ?? 0);
 
   const activeChips = useMemo(() => {
     const chips: { key: string; field: Dimension; value: string; label: string }[] = [];
@@ -214,7 +205,8 @@ export function UnifiedFilterBar({
     return chips;
   }, [filters, effectiveOptions]);
 
-  const hasAnyActive = activeChips.length > 0 || Boolean(conditions?.conditions.length) || Boolean(metricConditions?.conditions.length);
+  const kpiChipText = kpiFilterLabel(kpiFilter);
+  const hasAnyActive = activeChips.length > 0 || Boolean(kpiChipText) || Boolean(conditions?.conditions.length) || Boolean(metricConditions?.conditions.length);
 
   const toggleFacetValue = (field: Dimension, val: string) => {
     const prev = filters[field] ?? [];
@@ -222,24 +214,38 @@ export function UnifiedFilterBar({
     const next: FilterValues = { ...filters };
     if (nextVals.length) next[field] = nextVals;
     else delete next[field];
-    setDroppedNotice([]);
     onFiltersChange(next);
-    runCascadingFacets(next);
+    runRelationalFacets(next);
   };
 
   const clearFacetField = (field: Dimension) => {
     const next: FilterValues = { ...filters };
     delete next[field];
-    setDroppedNotice([]);
     onFiltersChange(next);
-    runCascadingFacets(next);
+    runRelationalFacets(next);
+  };
+
+  const pruneInvalidProviderChildren = () => {
+    if (!invalidProvider.length) return;
+    const next: FilterValues = { ...filters };
+    for (const item of invalidProvider) {
+      const f = item.field as Dimension;
+      const remaining = (next[f] ?? []).filter((v) => v !== item.value);
+      if (remaining.length) next[f] = remaining;
+      else delete next[f];
+    }
+    setInvalidProvider([]);
+    onFiltersChange(next);
+    runRelationalFacets(next);
   };
 
   const handlePresetSelect = (preset: DatePresetKey) => {
     setLocalPreset(preset);
     onDatePresetChange?.(preset);
     if (preset !== 'custom') {
-      onDateRangeChange(resolveDatePreset(preset));
+      const nextRange = resolveDatePreset(preset);
+      onDateRangeChange(nextRange);
+      if (Object.keys(filters).length > 0) runRelationalFacets(filters, nextRange);
     }
   };
 
@@ -256,7 +262,7 @@ export function UnifiedFilterBar({
     <div ref={barRef} className="ufb-wrap">
       {/* Row 1: Single Unified Sticky Control Bar */}
       <div className="ufb-bar">
-        {/* Date Controls */}
+        {/* Date Controls (Explicit DD/MM/YYYY Vietnamese display) */}
         <div className="ufb-group">
           <select
             aria-label="Khoảng ngày"
@@ -269,25 +275,27 @@ export function UnifiedFilterBar({
             ))}
           </select>
           <div className="v5-date-pair">
-            <input
-              type="date"
-              aria-label="Từ ngày"
+            <ViDateInput
+              ariaLabel="Từ ngày"
               value={dateRange.from}
-              onChange={(e) => {
+              onChange={(iso) => {
                 setLocalPreset('custom');
                 onDatePresetChange?.('custom');
-                onDateRangeChange({ ...dateRange, from: e.target.value });
+                const nextRange = { ...dateRange, from: iso };
+                onDateRangeChange(nextRange);
+                if (Object.keys(filters).length > 0) runRelationalFacets(filters, nextRange);
               }}
             />
             <span className="ufb-arrow">→</span>
-            <input
-              type="date"
-              aria-label="Đến ngày"
+            <ViDateInput
+              ariaLabel="Đến ngày"
               value={dateRange.to}
-              onChange={(e) => {
+              onChange={(iso) => {
                 setLocalPreset('custom');
                 onDatePresetChange?.('custom');
-                onDateRangeChange({ ...dateRange, to: e.target.value });
+                const nextRange = { ...dateRange, to: iso };
+                onDateRangeChange(nextRange);
+                if (Object.keys(filters).length > 0) runRelationalFacets(filters, nextRange);
               }}
             />
           </div>
@@ -329,7 +337,7 @@ export function UnifiedFilterBar({
               ...opts,
               ...selected
                 .filter((v) => !known.has(v))
-                .map((v): FacetOption => ({ value: v, label: dimensionLabel(field, { [field]: v }) })),
+                .map((v): FacetOption => ({ value: v, label: dimensionLabel(field, { [field]: v }), count: 0 })),
             ];
             const filtered = merged.filter((o) =>
               o.label.toLocaleLowerCase('vi').includes(facetSearch.trim().toLocaleLowerCase('vi')),
@@ -365,6 +373,7 @@ export function UnifiedFilterBar({
                         </button>
                       )}
                     </div>
+                    <div className="ufb-popover-unit">Số bên phải là số bản ghi dữ liệu khớp trong kỳ</div>
                     <div className="ufb-popover-list">
                       {filtered.length === 0 ? (
                         <div className="ufb-empty">Không có giá trị phù hợp</div>
@@ -390,23 +399,24 @@ export function UnifiedFilterBar({
             );
           })}
 
-          {/* 1-Click KPI Color Filter */}
-          {showKpiQuickFilter && onConditionsChange && (
-            <div className="ufb-kpi-quick" role="group" aria-label="Lọc nhanh theo màu KPI">
+          {/* V8.3 Exact 1-Click KPI Filter (independent of custom metricConditions!) */}
+          {showKpiQuickFilter && onKpiFilterChange && (
+            <div className="ufb-kpi-quick" role="group" aria-label="Lọc nhanh theo trạng thái KPI">
               {([
-                ['', 'Mọi KPI', ''],
-                ['BAD', 'Vượt ngưỡng', 'is-bad'],
-                ['WARNING', 'Theo dõi', 'is-warn'],
-                ['GOOD', 'Đạt', 'is-good'],
-              ] as const).map(([st, lbl, cls]) => (
+                ['all', 'Mọi KPI', '', 'Hiển thị tất cả các dòng'],
+                ['any_bad', 'Vượt ngưỡng', 'is-bad', 'Có ít nhất 1 chỉ số KPI vượt ngưỡng (Đỏ)'],
+                ['warning_only', 'Theo dõi', 'is-warn', 'Có chỉ số ở mức theo dõi (Vàng) và không có chỉ số vượt ngưỡng'],
+                ['all_good', 'Đạt toàn bộ', 'is-good', 'Tất cả chỉ số KPI áp dụng đều Đạt (Xanh); không tính nhóm chưa đủ dữ liệu'],
+              ] as const).map(([mode, lbl, cls, tip]) => (
                 <button
-                  key={st || 'all'}
+                  key={mode}
                   type="button"
-                  className={kpiQuick === st ? `ufb-kpi-btn is-active ${cls}` : `ufb-kpi-btn ${cls}`}
-                  aria-pressed={kpiQuick === st}
-                  onClick={() => onConditionsChange(conditions, buildKpiQuickCondition(st))}
+                  title={tip}
+                  className={activeKpiMode === mode ? `ufb-kpi-btn is-active ${cls}` : `ufb-kpi-btn ${cls}`}
+                  aria-pressed={activeKpiMode === mode}
+                  onClick={() => onKpiFilterChange(mode === 'all' ? null : { mode })}
                 >
-                  {st && <i className={`ufb-dot ${cls}`}>●</i>}
+                  {mode !== 'all' && <i className={`ufb-dot ${cls}`}>●</i>}
                   {lbl}
                 </button>
               ))}
@@ -414,13 +424,14 @@ export function UnifiedFilterBar({
           )}
 
           {/* Advanced Slide-Over Drawer Trigger */}
-          {onConditionsChange && (
+          {(onConditionsChange || allowedFields.length > quickFields.length) && (
             <button
               type="button"
+              aria-label="Bộ lọc nâng cao"
               className={advancedCount > 0 ? 'ufb-pill is-active' : 'ufb-pill'}
               onClick={openAdvancedDrawer}
             >
-              Bộ lọc nâng cao{advancedCount > 0 ? ` (${advancedCount})` : ''}
+              + Bộ lọc{advancedCount > 0 ? ` (${advancedCount})` : ''}
             </button>
           )}
         </div>
@@ -428,7 +439,7 @@ export function UnifiedFilterBar({
         {rightSlot && <div className="ufb-right">{rightSlot}</div>}
       </div>
 
-      {/* Row 2: Active Chips Strip (only visible when filters exist) */}
+      {/* Row 2: Active Chips Strip */}
       {hasAnyActive && (
         <div className="ufb-chips-bar">
           <span className="ufb-chips-title">Đang lọc:</span>
@@ -443,13 +454,13 @@ export function UnifiedFilterBar({
               {chip.label} ×
             </button>
           ))}
-          {kpiQuick && onConditionsChange && (
+          {kpiChipText && onKpiFilterChange && (
             <button
               type="button"
               className="business-chip is-active"
-              onClick={() => onConditionsChange(conditions, undefined)}
+              onClick={() => onKpiFilterChange(null)}
             >
-              KPI · {kpiQuick === 'BAD' ? 'Vượt ngưỡng (Đỏ)' : kpiQuick === 'WARNING' ? 'Theo dõi (Vàng)' : 'Đạt (Xanh)'} ×
+              {kpiChipText} ×
             </button>
           )}
           {advancedCount > 0 && (
@@ -461,8 +472,11 @@ export function UnifiedFilterBar({
             type="button"
             className="btn btn-sm btn-ghost"
             onClick={() => {
-              setDroppedNotice([]);
+              setInvalidProvider([]);
+              setConflictHints([]);
+              setMatchedFacts(null);
               onFiltersChange({});
+              onKpiFilterChange?.(null);
               onConditionsChange?.(undefined, undefined);
             }}
           >
@@ -471,20 +485,55 @@ export function UnifiedFilterBar({
         </div>
       )}
 
-      {/* Conflict Auto-Guard Toast */}
-      {droppedNotice.length > 0 && (
+      {/* True Provider Hierarchy Mismatch Banner (explicit opt-in prune, never silent!) */}
+      {invalidProvider.length > 0 && (
         <div className="ufb-guard-notice" role="status">
           <span>
-            Đã tự động bỏ {droppedNotice.map((d) => `${d.fieldLabel} "${d.label}"`).join(', ')} vì không còn dữ liệu phù hợp với bộ lọc cha mới chọn.
+            Cấp con quảng cáo không thuộc cấp cha đang chọn: {invalidProvider.map((d) => `${d.fieldLabel} "${d.label}"`).join(', ')}.
           </span>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setDroppedNotice([])}>
-            Đóng
-          </button>
+          <div className="business-inline">
+            <button type="button" className="btn btn-sm btn-primary" onClick={pruneInvalidProviderChildren}>
+              Bỏ cấp con không khớp
+            </button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setInvalidProvider([])}>
+              Giữ nguyên
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Slide-Over Advanced Filter Drawer (Portaled to document.body to stay above topbar/sticky shells) */}
-      {drawerOpen && onConditionsChange && typeof document !== 'undefined' && createPortal(
+      {/* Honest Zero-Match Relational Conflict Banner (preserves deliberate business filters!) */}
+      {matchedFacts === 0 && conflictHints.length > 0 && (
+        <div className="ufb-guard-notice" role="status">
+          <span>
+            Không có dữ liệu khớp đồng thời tất cả bộ lọc đang chọn (giữ nguyên điều kiện của bạn). Gợi ý gỡ xung đột:
+          </span>
+          <div className="business-inline">
+            {conflictHints.slice(0, 3).map((h) => (
+              <button
+                key={h.field}
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => clearFacetField(h.field as Dimension)}
+              >
+                Bỏ lọc {h.fieldLabel} ({h.matchesIfCleared.toLocaleString('vi-VN')} bản ghi)
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Unsupported Filter Disclosure (e.g. Cohort / Revenue explicit compatibility) */}
+      {unsupportedFilters && unsupportedFilters.length > 0 && (
+        <div className="ufb-guard-notice" role="status">
+          <span>
+            Lưu ý phạm vi lọc: {unsupportedFilters.map((u) => `${u.label} (${u.reason})`).join(' · ')}. Các lựa chọn vẫn được giữ lại khi quay về báo cáo trước.
+          </span>
+        </div>
+      )}
+
+      {/* Slide-Over Advanced Filter Drawer (Portaled to document.body above topbar) */}
+      {drawerOpen && typeof document !== 'undefined' && createPortal(
         <div className="ufb-drawer-backdrop" onClick={() => setDrawerOpen(false)}>
           <aside
             className="ufb-drawer"
@@ -558,26 +607,30 @@ export function UnifiedFilterBar({
                 </div>
               </section>
 
-              {/* Section B: Row-level Dimension Rules */}
-              <section className="ufb-drawer-sec">
-                <h4>2. Điều kiện thuộc tính nguồn (VÀ / HOẶC)</h4>
-                <ConditionEditor
-                  group={rowDraft}
-                  change={setRowDraft}
-                  fields={allowedFields.map((key) => [key, DIMENSIONS[key]])}
-                />
-              </section>
+              {onConditionsChange && (
+                <>
+                  {/* Section B: Row-level Dimension Rules */}
+                  <section className="ufb-drawer-sec">
+                    <h4>2. Điều kiện thuộc tính nguồn (VÀ / HOẶC)</h4>
+                    <ConditionEditor
+                      group={rowDraft}
+                      change={setRowDraft}
+                      fields={allowedFields.map((key) => [key, DIMENSIONS[key]])}
+                    />
+                  </section>
 
-              {/* Section C: Post-Aggregation Metric Rules */}
-              <section className="ufb-drawer-sec">
-                <h4>3. Điều kiện chỉ số sau tổng hợp (VD: Giá C3 &gt; 200.000 HOẶC PL &gt; 30%)</h4>
-                <ConditionEditor
-                  group={metricDraft}
-                  change={setMetricDraft}
-                  fields={Object.values(METRIC_CATEGORIES).flat().map((key) => [key, businessMetricLabel(key)])}
-                  numeric
-                />
-              </section>
+                  {/* Section C: Post-Aggregation Metric Rules */}
+                  <section className="ufb-drawer-sec">
+                    <h4>3. Điều kiện chỉ số sau tổng hợp (VD: Giá C3 &gt; 200.000 HOẶC PL &gt; 30%)</h4>
+                    <ConditionEditor
+                      group={metricDraft}
+                      change={setMetricDraft}
+                      fields={Object.values(METRIC_CATEGORIES).flat().map((key) => [key, businessMetricLabel(key)])}
+                      numeric
+                    />
+                  </section>
+                </>
+              )}
             </div>
 
             <div className="ufb-drawer-foot">
@@ -601,10 +654,9 @@ export function UnifiedFilterBar({
                   className="btn btn-sm btn-primary"
                   disabled={!validGroup(rowDraft) || !validGroup(metricDraft, true)}
                   onClick={() => {
-                    setDroppedNotice([]);
                     onFiltersChange(filterDraft);
-                    runCascadingFacets(filterDraft);
-                    onConditionsChange(
+                    runRelationalFacets(filterDraft);
+                    onConditionsChange?.(
                       rowDraft?.conditions.length ? rowDraft : undefined,
                       metricDraft?.conditions.length ? metricDraft : undefined,
                     );
