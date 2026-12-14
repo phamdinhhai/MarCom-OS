@@ -55,7 +55,7 @@ export function AiSettingsClient({ initialHub }: { initialHub: AiHubClientData }
   const [modelId, setModelId] = useState(initialHub.providerCatalog.openai.suggestedModels[0]?.id ?? 'gpt-4o-mini');
   const [timeoutMs, setTimeoutMs] = useState(45000);
   const [maxOutputTokens, setMaxOutputTokens] = useState(1600);
-  const [showAddForm, setShowAddForm] = useState(initialHub.profiles.length === 0);
+  const [showAddForm, setShowAddForm] = useState(false);
 
   // Per-profile transient state
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
@@ -239,7 +239,7 @@ export function AiSettingsClient({ initialHub }: { initialHub: AiHubClientData }
       if (!res.ok || !body.hub || !body.check) throw new Error(body.error || 'Kiểm tra kết nối thất bại.');
       setHub(body.hub);
       if (body.check.agentCapable) {
-        setStatusMsg(`Xác minh thành công (${body.check.latencyMs}ms): Đạt Xác thực + Sinh văn bản + Gọi công cụ (Sẵn sàng cho Copilot).`);
+        setStatusMsg(`Xác minh thành công (${body.check.latencyMs}ms): Đạt Xác thực + Sinh văn bản + Gọi công cụ (Sẵn sàng cho MarCom AI Agent).`);
       } else {
         setErrMsg(`Kiểm tra chưa đạt đủ năng lực Agent: ${body.check.errorMessage || 'Không rõ lỗi'}${body.check.remediation ? ` — ${body.check.remediation}` : ''}`);
       }
@@ -328,7 +328,7 @@ export function AiSettingsClient({ initialHub }: { initialHub: AiHubClientData }
           </div>
           <button
             type="button"
-            className="v5-btn-primary"
+            className="btn btn-sm btn-primary"
             onClick={() => {
               resetForm();
               setShowAddForm((v) => !v);
@@ -360,7 +360,7 @@ export function AiSettingsClient({ initialHub }: { initialHub: AiHubClientData }
                 <button
                   key={c.envVarName}
                   type="button"
-                  className="v5-btn-secondary"
+                  className="btn btn-sm btn-ghost"
                   disabled={busy}
                   onClick={() => void activateEnvProfile(c)}
                 >
@@ -448,10 +448,10 @@ export function AiSettingsClient({ initialHub }: { initialHub: AiHubClientData }
             </div>
             <p style={{ margin: '8px 0 10px', fontSize: '0.76rem', color: '#64748b' }}>{cat.notes}</p>
             <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" className="v5-btn-primary" disabled={busy} onClick={() => void saveProfile()}>
+              <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => void saveProfile()}>
                 {busy ? 'Đang lưu...' : editingId ? 'Lưu cập nhật' : 'Lưu vào kho mã hóa'}
               </button>
-              <button type="button" className="v5-btn-secondary" onClick={() => { resetForm(); setShowAddForm(false); }}>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => { resetForm(); setShowAddForm(false); }}>
                 Hủy
               </button>
             </div>
@@ -462,7 +462,7 @@ export function AiSettingsClient({ initialHub }: { initialHub: AiHubClientData }
         <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
           {hub.profiles.length === 0 ? (
             <div style={{ padding: '14px 16px', borderRadius: 10, background: '#fffbeb', border: '1px solid #fde68a', fontSize: '0.82rem', color: '#92400e' }}>
-              Chưa có hồ sơ AI nào được lưu. Thêm API Key của bạn (hoặc kích hoạt khóa môi trường phía trên) để mở khóa MarCom Copilot.
+              Chưa có hồ sơ AI nào được lưu. Bấm <strong>+ Thêm nhà cung cấp AI</strong> (hoặc kích hoạt khóa môi trường phía trên) để mở khóa MarCom AI Agent.
             </div>
           ) : (
             hub.profiles.map((p) => {
@@ -502,22 +502,22 @@ export function AiSettingsClient({ initialHub }: { initialHub: AiHubClientData }
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <button
                         type="button"
-                        className="v5-btn-secondary"
+                        className="btn btn-sm btn-ghost"
                         disabled={verifyingId === p.id || busy}
                         onClick={() => void verifyProfile(p.id)}
                       >
                         {verifyingId === p.id ? 'Đang kiểm tra...' : 'Kiểm tra kết nối'}
                       </button>
-                      <button type="button" className="v5-btn-secondary" disabled={busy} onClick={() => void discoverModels(p.id)}>
+                      <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void discoverModels(p.id)}>
                         Tải model
                       </button>
-                      <button type="button" className="v5-btn-secondary" disabled={busy} onClick={() => startEdit(p)}>
+                      <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => startEdit(p)}>
                         Sửa
                       </button>
-                      <button type="button" className="v5-btn-secondary" disabled={busy} onClick={() => void toggleProfileEnabled(p)}>
+                      <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void toggleProfileEnabled(p)}>
                         {p.enabled ? 'Tạm tắt' : 'Bật lại'}
                       </button>
-                      <button type="button" className="v5-btn-secondary" style={{ color: '#b91c1c' }} disabled={busy} onClick={() => void removeProfile(p.id)}>
+                      <button type="button" className="btn btn-sm btn-ghost" style={{ color: '#b91c1c' }} disabled={busy} onClick={() => void removeProfile(p.id)}>
                         Xóa
                       </button>
                     </div>
@@ -544,7 +544,7 @@ export function AiSettingsClient({ initialHub }: { initialHub: AiHubClientData }
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
           {(
             [
-              ['fastCopilot', 'Copilot phản hồi nhanh'],
+              ['fastCopilot', 'AI Agent phản hồi nhanh'],
               ['deepAnalysis', 'Phân tích chuyên sâu'],
               ['optimization', 'Đề xuất tối ưu quảng cáo'],
               ['creativeAnalysis', 'Phân tích nội dung Creative'],
@@ -592,7 +592,7 @@ export function AiSettingsClient({ initialHub }: { initialHub: AiHubClientData }
         </label>
 
         <div style={{ marginTop: 14 }}>
-          <button type="button" className="v5-btn-primary" disabled={busy} onClick={() => void saveRouting()}>
+          <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => void saveRouting()}>
             {busy ? 'Đang lưu...' : 'Lưu phân bổ AI & Tùy chọn'}
           </button>
         </div>

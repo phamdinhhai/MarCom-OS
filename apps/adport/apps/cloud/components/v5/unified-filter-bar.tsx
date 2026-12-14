@@ -13,6 +13,7 @@ import {
   METRIC_CATEGORIES,
   businessMetricLabel,
   dimensionLabel,
+  viDate,
   type BusinessReport,
   type ConditionGroup,
   type Dimension,
@@ -74,6 +75,7 @@ export function UnifiedFilterBar({
   showKpiQuickFilter = false,
   enableCascadingFacets = true,
   unsupportedFilters,
+  leftSlot,
   rightSlot,
 }: {
   dateRange: { from: string; to: string };
@@ -96,6 +98,7 @@ export function UnifiedFilterBar({
   showKpiQuickFilter?: boolean;
   enableCascadingFacets?: boolean;
   unsupportedFilters?: { field: string; label: string; reason: string }[];
+  leftSlot?: ReactNode;
   rightSlot?: ReactNode;
 }) {
   const [localPreset, setLocalPreset] = useState<DatePresetKey>(datePreset ?? '30d');
@@ -262,7 +265,8 @@ export function UnifiedFilterBar({
     <div ref={barRef} className="ufb-wrap">
       {/* Row 1: Single Unified Sticky Control Bar */}
       <div className="ufb-bar">
-        {/* Date Controls (Explicit DD/MM/YYYY Vietnamese display) */}
+        {leftSlot && <div className="ufb-group">{leftSlot}</div>}
+        {/* Date Controls: Preset dropdown ONLY by default; reveal DD/MM/YYYY range pickers ONLY when 'custom' is chosen */}
         <div className="ufb-group">
           <select
             aria-label="Khoảng ngày"
@@ -274,31 +278,41 @@ export function UnifiedFilterBar({
               <option key={p.key} value={p.key}>{p.label}</option>
             ))}
           </select>
-          <div className="v5-date-pair">
-            <ViDateInput
-              ariaLabel="Từ ngày"
-              value={dateRange.from}
-              onChange={(iso) => {
+          {activePreset === 'custom' ? (
+            <div className="v5-date-pair">
+              <ViDateInput
+                ariaLabel="Từ ngày"
+                value={dateRange.from}
+                onChange={(iso) => {
+                  const nextRange = { ...dateRange, from: iso };
+                  onDateRangeChange(nextRange);
+                  if (Object.keys(filters).length > 0) runRelationalFacets(filters, nextRange);
+                }}
+              />
+              <span className="ufb-arrow">→</span>
+              <ViDateInput
+                ariaLabel="Đến ngày"
+                value={dateRange.to}
+                onChange={(iso) => {
+                  const nextRange = { ...dateRange, to: iso };
+                  onDateRangeChange(nextRange);
+                  if (Object.keys(filters).length > 0) runRelationalFacets(filters, nextRange);
+                }}
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="ufb-date-caption"
+              title="Bấm để chuyển sang Tùy chọn ngày"
+              onClick={() => {
                 setLocalPreset('custom');
                 onDatePresetChange?.('custom');
-                const nextRange = { ...dateRange, from: iso };
-                onDateRangeChange(nextRange);
-                if (Object.keys(filters).length > 0) runRelationalFacets(filters, nextRange);
               }}
-            />
-            <span className="ufb-arrow">→</span>
-            <ViDateInput
-              ariaLabel="Đến ngày"
-              value={dateRange.to}
-              onChange={(iso) => {
-                setLocalPreset('custom');
-                onDatePresetChange?.('custom');
-                const nextRange = { ...dateRange, to: iso };
-                onDateRangeChange(nextRange);
-                if (Object.keys(filters).length > 0) runRelationalFacets(filters, nextRange);
-              }}
-            />
-          </div>
+            >
+              {viDate(dateRange.from)} – {viDate(dateRange.to)}
+            </button>
+          )}
           {onCompareModeChange && compareMode !== undefined && (
             <select
               aria-label="Kỳ so sánh"

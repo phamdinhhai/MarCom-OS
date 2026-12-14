@@ -182,7 +182,7 @@ export function BreakdownPicker({
       <details className="business-picker">
         <summary aria-label="Tách thêm tầng phân tích">
           {extras.length === 0 ? (
-            <span>+ Tách theo…</span>
+            <span>+ Tách thêm tầng</span>
           ) : (
             <span>
               <span style={{ color: '#64748b', fontWeight: 500 }}>Tách thêm: </span>
@@ -400,6 +400,11 @@ export function BusinessTable({ block, metrics, groupBy, selection, toggle, sort
   sort?: { field: string; direction: 'asc' | 'desc' }; sortBy?: (key: string) => void; showTotal?: boolean;
 }) {
   if (!block) return null;
+  // Hide rows with zero observed metric values across all displayed columns (e.g. inactive marketer in period)
+  const visibleRows = block.rows.filter((row) =>
+    metrics.some((m) => typeof row[m] === 'number' && Number.isFinite(row[m])),
+  );
+  const rowsToRender = visibleRows.length > 0 ? visibleRows : block.rows;
   return <div className="v5-table-wrap business-table"><table className="v5-table">
     <thead><tr>
       {toggle && groupBy.length > 0 && <th aria-label="Chọn dòng" />}
@@ -408,7 +413,7 @@ export function BusinessTable({ block, metrics, groupBy, selection, toggle, sort
         {sortBy ? <button type="button" onClick={() => sortBy(key)}>{businessMetricLabel(key)} {sort?.field === key ? (sort.direction === 'asc' ? '↑' : '↓') : ''}</button> : businessMetricLabel(key)}
       </th>)}
     </tr></thead>
-    <tbody>{block.rows.map((row, index) => {
+    <tbody>{rowsToRender.map((row, index) => {
       const key = Object.fromEntries(groupBy.map((field) => [field, String(row[field] ?? 'unknown')])) as Selection;
       const checked = selection?.some((item) => groupBy.every((field) => item[field] === key[field])) ?? false;
       return <tr key={row.key ?? `${JSON.stringify(key)}-${index}`} className={checked ? 'is-selected' : undefined}>
@@ -419,5 +424,5 @@ export function BusinessTable({ block, metrics, groupBy, selection, toggle, sort
     })}</tbody>
     {showTotal && <tfoot><tr><th scope="row" colSpan={Math.max(1, groupBy.length) + (toggle && groupBy.length ? 1 : 0)}>Tất cả kết quả</th>
       {metrics.map((metric) => <td className="is-num" key={metric}><BusinessValue row={block.summary} metric={metric} /></td>)}</tr></tfoot>}
-  </table>{!block.rows.length && <p className="empty">Không có nhóm nào trong phạm vi đã chọn.</p>}</div>;
+  </table>{!rowsToRender.length && <p className="empty">Không có nhóm nào trong phạm vi đã chọn.</p>}</div>;
 }

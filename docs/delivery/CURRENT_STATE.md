@@ -1,5 +1,27 @@
 # Current state — handoff snapshot
 
+## 2026-12-14 · V8.3/V8.4 Full 11-Screen SaaS UX Polish, Single-Layer Surface System, 4-Viewport Responsive & MarCom AI Agent Upgrade · REVIEW
+
+- Nền `b0114cc` (V8.3 Table Identity). Thực hiện trọn bộ đợt kiểm toán & tối ưu 11 màn hình theo phản hồi trực tiếp của Chủ sở hữu:
+  1. **Sửa 2 yêu cầu trực tiếp & toàn bộ P0/P1 trên 11 màn hình:**
+     - Đổi nhãn `+ Tách theo…` → **`+ Tách thêm tầng`** (`business-report-controls.tsx`), lọc ẩn dòng trống 100% giá trị null/0.
+     - **Bộ chọn ngày theo Preset duy nhất trên toàn hệ thống (`unified-filter-bar.tsx`, `reports-builder-client.tsx`, `creatives-client.tsx`):** Mặc định chỉ hiển thị dropdown preset (`30 ngày qua`, …) + chú thích bấm được `DD/MM/YYYY – DD/MM/YYYY`; chỉ bung cặp ô `Từ ngày → Đến ngày` (`ViDateInput`) khi chọn `Tùy chọn ngày`.
+     - **Quản lý quảng cáo (`/explorer`):** Hợp nhất thành 1 `UnifiedFilterBar` duy nhất + dải KPI 1 hàng gọn (`.v5-kpi-strip-compact`).
+     - **Dữ liệu & Kết nối (`/sources`):** Việt hóa 100% (bỏ toàn bộ chuỗi kỹ thuật tiếng Anh), thu gọn khung JSON Service Account sau nút `Cập nhật khóa JSON` khi đã cấu hình, dùng `ufb-select` không chạm mũi tên.
+     - **Báo cáo của tôi (`/reports/saved`) & Nội dung quảng cáo (`/creatives`):** Việt hóa 3 chế độ hiển thị (`Bảng dữ liệu / Biểu đồ xu hướng / So sánh cột`), thay khung xám trống 180px bằng dải trạng thái gọn `.creative-no-thumb-bar`, kẹp 3 dòng ad copy.
+     - **Cài đặt (`/settings`) & Trung tâm tối ưu (`/optimization`):** Thay toàn bộ class nút lỗi `v5-btn-*` bằng `.btn .btn-sm .btn-primary`/`.btn-ghost`, thu gọn biểu mẫu thêm AI mặc định, gom tiêu đề Trung tâm tối ưu về 1 dải trạng thái + gắn mốc giờ bản tin rõ ràng.
+  2. **Hệ thống bề mặt 1 tầng sạch (Single-Layer SaaS Elevation) & Responsive 4 kích thước (`globals.css`, `shell.tsx`):**
+     - Nền canvas trung tính nhẹ `#f4f5f7`, chỉ giữ **1 tầng thẻ trắng duy nhất** với viền mảnh `#d6dbe3` + bóng nhẹ `0 1px 2px rgba(15,23,42,0.04)`, bỏ hoàn toàn tình trạng hộp lồng trong hộp bên trong thẻ (phân cách các nhóm chỉ số bằng đường kẻ ngang phẳng `#e6e9ef`).
+     - Bổ sung thẻ ngữ nghĩa `<main>`, sửa đệm phải `2.25rem` cho `<select>`, tối ưu responsive toàn diện **Desktop (`1440px`) · Laptop (`1280px`) · Tablet (`768px`) · Mobile (`390px`)** đạt **`0px` tràn ngang** trên cả 11 màn hình (mobile `390px` gọn thanh header + nút menu chuẩn).
+  3. **Hỗ trợ nhân sự mới & Nâng cấp toàn diện MarCom AI Agent (`global-copilot.tsx`, `v6-ai-agent.ts`):**
+     - Bổ sung nút **`Từ điển chỉ số`** trên thanh đầu trang (popover giải thích chuẩn EDURA `C1–C3`, `L1–L8`, `Paid-any vs L8`, `PL`, `ARPU`, `ROAS thực thu` + luồng 3 bước cho nhân sự mới).
+     - Nâng cấp backend AI Agent: thêm công cụ chẩn đoán nhanh **`diagnose_kpi_anomaly`** (so sánh kỳ này vs kỳ liền trước trong 1 lần gọi), mở rộng `ALLOWED_UI_PATHS` cho toàn bộ trang báo cáo V8.3, trả về gợi ý câu hỏi đào sâu tiếp theo (`followUpPrompts`).
+     - Nâng cấp giao diện AI Agent: phím tắt toàn cục **`Ctrl+K`**, 6 **Kịch bản phân tích 1 chạm (Playbooks)**, chuyển chế độ **`Nhanh` / `Chuyên sâu`** (`fastCopilot` / `deepAnalysis`), lưu lịch sử phiên (`+ Phiên mới`), nút sao chép, chip công cụ tiếng Việt và ô nhập đa dòng (`Enter` gửi, `Shift+Enter` xuống dòng).
+- **Kiểm thử & Bằng chứng (`docs/evidence/V8-3/v84-*.png`):**
+  - `tsc --noEmit`: **0 lỗi**; Cloud Vitest (`7` files): **46/46 pass**; `next build`: **0 lỗi (63/63 routes)**.
+  - Playwright 4-viewport audit (`Desktop 1440×900` 11/11 trang + `Laptop 1280×800` + `Tablet 768×1024` + `Mobile 390×844`): **`overflow_px=0` trên 100% màn hình & kích thước, `console_errors=0`, `page_errors=0`**, xác minh live Preset-only Date, Từ điển chỉ số, AI Agent (`Ctrl+K` + 6 Playbooks), `/sources` và `/settings`.
+- **Hạng mục chờ Owner:** Nghiệm thu UAT chính thức (`V83-07`), cấu hình AI Provider Key tại `/dashboard/marcom/settings`, và cấp quyền ghi Ads (`V7-07` vẫn giữ Read-Only `BLOCKED_EXTERNAL`).
+
 ## 2026-12-14 · V8.3 Product Information Architecture, Business Workflows & SaaS Experience · REVIEW
 
 - Nền `648f9b2` (V8.2). Triển khai toàn diện Master Instruction V8.3 ([ADR-0017](../adr/0017-v83-information-architecture-workflows-and-filter-semantics.md)) trên dữ liệu thật (`marcom-engine-pgdata`), bảo toàn 100% kết nối Meta/TikTok MCP, EDURA Google Sheets, lịch sử dữ liệu, quy tắc tối ưu và ranh giới Read-Only mặc định:

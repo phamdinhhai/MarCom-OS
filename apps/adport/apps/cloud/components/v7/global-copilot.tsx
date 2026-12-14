@@ -7,7 +7,11 @@ import {
   PiArrowCounterClockwise,
   PiArrowsOutSimple,
   PiArrowsInSimple,
+  PiBookOpenText,
+  PiCheck,
+  PiCopy,
   PiPaperPlaneTilt,
+  PiPlus,
   PiSparkle,
   PiX,
 } from 'react-icons/pi';
@@ -44,6 +48,7 @@ interface CopilotTurn {
   tokensUsed?: { totalTokens: number; estimatedCostUsd?: number | null } | null;
   toolCalls?: CopilotToolTrace[];
   uiActions?: CopilotUiAction[];
+  followUpPrompts?: string[];
   fallbackReason?: string | null;
 }
 
@@ -54,6 +59,8 @@ interface HubProfileLite {
   modelId: string;
   enabled: boolean;
 }
+
+const SESSION_STORAGE_KEY = 'marcom_ai_agent_turns_v84';
 
 const REPORT_LABELS_VI: Record<string, string> = {
   overview: 'Tổng quan',
@@ -70,15 +77,71 @@ const REPORT_LABELS_VI: Record<string, string> = {
   settings: 'Cài đặt',
 };
 
+const TOOL_LABELS_VI: Record<string, string> = {
+  query_business_performance: 'Báo cáo kinh doanh',
+  diagnose_kpi_anomaly: 'Chẩn đoán biến động KPI',
+  query_ads_performance: 'Hiệu suất Quảng cáo',
+  compare_entities: 'So sánh Chiến dịch/Ads',
+  query_marketing_funnel: 'Phễu Marketing',
+  query_sale_funnel: 'Phễu Sale',
+  query_contact_quality: 'Chất lượng Contact',
+  query_cohort_performance: 'Phân tích Cohort',
+  query_revenue: 'Doanh thu thực thu',
+  query_kpi_targets: 'Ngưỡng KPI & Quy tắc',
+  check_data_quality: 'Chất lượng Google Sheets',
+  query_tracking_coverage: 'Độ phủ Tracking',
+  evaluate_rule: 'Chạy thử Quy tắc',
+  create_recommendation: 'Tạo Đề xuất tối ưu',
+  query_optimization_diagnosis: 'Chẩn đoán Tối ưu đa lớp',
+  query_budget_plan: 'Kế hoạch Ngân sách',
+  ui_set_filters: 'Cập nhật Bộ lọc',
+  ui_set_columns: 'Cập nhật Cột chỉ số',
+  ui_navigate: 'Điều hướng trang',
+  ui_draft_rule: 'Soạn Quy tắc nháp',
+  ui_preview_action: 'Xem trước Hành động',
+};
+
+const ANALYTICAL_PLAYBOOKS: Array<{ title: string; subtitle: string; prompt: string; mode?: 'fastCopilot' | 'deepAnalysis' }> = [
+  {
+    title: 'Chẩn đoán biến động KPI',
+    subtitle: 'So sánh kỳ này vs kỳ trước, chỉ rõ nguyên nhân tăng/giảm Giá C3 & PL',
+    prompt: 'Chẩn đoán nguyên nhân biến động Giá C3, PL và Doanh thu thực thu kỳ hiện tại so với kỳ liền trước theo Marketer và Kênh.',
+    mode: 'deepAnalysis',
+  },
+  {
+    title: 'Tìm Ads đốt tiền',
+    subtitle: 'Lọc chiến dịch chi tiêu cao nhưng ít C3 hoặc vượt ngưỡng KPI',
+    prompt: 'Tìm các chiến dịch và quảng cáo đang chi tiêu cao nhưng Giá C3 vượt ngưỡng hoặc chưa tạo C3/L8, đề xuất bước xử lý an toàn.',
+  },
+  {
+    title: 'Xếp hạng Marketer & Page',
+    subtitle: 'Đánh giá nhóm đạt KPI tốt nhất và nhóm cần rà soát ngay',
+    prompt: 'So sánh PL, Giá C3, L4 và học phí thực thu theo từng nhân sự Marketing và Page trong kỳ đang chọn.',
+  },
+  {
+    title: 'Hiệu suất chuyển đổi Sale',
+    subtitle: 'Phân tích L1 → L4 → L6/L4 → L8 và chênh lệch nguồn contact',
+    prompt: 'Đánh giá hiệu quả chăm sóc Sale theo L1, L4, L6/L4, L8 và so sánh chất lượng contact từ Marketing với nguồn ngoài.',
+  },
+  {
+    title: 'Kiểm tra Tracking & Dữ liệu',
+    subtitle: 'Đo độ phủ phân bổ Ads và cảnh báo lệch số liệu Google Sheets',
+    prompt: 'Kiểm tra tỷ lệ Tracking Coverage theo nền tảng, sản phẩm và giải thích phần doanh thu chưa gán Ads.',
+  },
+  {
+    title: 'Soạn quy tắc cảnh báo',
+    subtitle: 'Tạo bản nháp quy tắc tự động cảnh báo khi Giá C3 vượt ngưỡng',
+    prompt: 'Soạn giúp tôi một quy tắc tự động ở chế độ đề xuất: cảnh báo khi Giá C3 vượt 180.000 ₫ và chi tiêu trên 500.000 ₫ trong 7 ngày.',
+  },
+];
+
 const CONTEXT_PROMPTS: Record<string, string[]> = {
   overview: [
     'Tóm tắt hiệu quả Meta & TikTok Ads và doanh thu thực thu trong kỳ.',
     'Tại sao Giá C3 thay đổi và chiến dịch nào cần xem xét ưu tiên?',
-    'Kiểm tra độ sẵn sàng dữ liệu và tỷ lệ đối soát Tracking hiện tại.',
   ],
   marketing: [
     'So sánh PL và Giá C3 theo từng nhân sự Marketing và Page.',
-    'Tìm các nhóm Marketer / Page có KPI vượt ngưỡng cần rà soát Ads.',
     'Đối chiếu sự khác biệt giữa Doanh thu gán kênh Ads và Tổng học phí toàn kỳ.',
   ],
   sale: [
@@ -95,16 +158,10 @@ const CONTEXT_PROMPTS: Record<string, string[]> = {
   ],
   ads_explorer: [
     'Phân tích các chiến dịch có Business ROAS và L2/C3 tốt nhất.',
-    'Tìm quảng cáo chi tiêu cao nhưng chưa mang về C3 hoặc chất lượng thấp.',
     'Hiển thị các cột C3, Giá C3, L2/C3, L4/C3, L8 và Business ROAS.',
-  ],
-  bi_hub: [
-    'So sánh học phí thực thu Kaiwa và JLPT theo Marketer.',
-    'Đánh giá hiệu quả chăm sóc Sale theo L1, L4, L5/L4 và L8.',
   ],
   optimization_center: [
     'Đề xuất kịch bản phân bổ ngân sách dựa trên hiệu quả thực thu.',
-    'Soạn quy tắc cảnh báo khi Giá C3 vượt 180.000 ₫ và chi tiêu > 500.000 ₫.',
     'Liệt kê 3 quyết định tối ưu quan trọng nhất cần xử lý hôm nay.',
   ],
   data_sources: [
@@ -113,7 +170,20 @@ const CONTEXT_PROMPTS: Record<string, string[]> = {
   ],
 };
 
-/** Reusable embedded contextual AI button that opens Global Copilot with pre-populated context & prompt. */
+const EDURA_GLOSSARY: Array<{ code: string; meaning: string }> = [
+  { code: 'C1 (Reach)', meaning: 'Số người tiếp cận quảng cáo từ Meta / TikTok.' },
+  { code: 'C2 (Click)', meaning: 'Lượt nhấp quảng cáo theo chỉ số nghiệp vụ đã chốt.' },
+  { code: 'C2B', meaning: 'Lượt nhắn tin thực tế từ Google Sheets Marketing.' },
+  { code: 'C3', meaning: 'Contact Marketing hợp lệ đã lọc trùng.' },
+  { code: 'L1 → L3', meaning: 'L1: Sale nhận chăm · L2: Đúng đối tượng · L3: Quan tâm.' },
+  { code: 'L4 → L6', meaning: 'L4: Hẹn test · L5: Đã test · L6: Đã tư vấn lộ trình.' },
+  { code: 'L7 vs L8', meaning: 'L7: Đóng 1 phần học phí · L8: Đóng đủ 100% học phí.' },
+  { code: 'Paid-any', meaning: 'Tổng khách đã phát sinh thanh toán (L7 + L8), khác L8.' },
+  { code: 'PL (%)', meaning: 'Tỷ lệ Chi phí quảng cáo / Doanh thu (càng thấp càng tốt).' },
+  { code: 'ARPU & ROAS', meaning: 'ARPU: Doanh thu / L8 · ROAS thực thu: Thực thu / Chi phí.' },
+];
+
+/** Reusable embedded contextual AI button that opens Global AI Agent with pre-populated context & prompt. */
 export function AskAiButton({
   prompt,
   label,
@@ -144,10 +214,25 @@ export function AskAiButton({
   );
 }
 
-/** Persistent global Copilot toggle & Vietnamese/English switcher bar for the dashboard shell. */
+/** Persistent global topbar: Undo, EDURA Metric Glossary (for new staff), VI/EN switcher & AI Agent toggle (Ctrl+K). */
 export function GlobalCopilotBar() {
   const { copilotOpen, setCopilotOpen, canUndo, undoLastPatch, lastPatchLabel } = useGlobalAnalysis();
   const { locale, setLocale, t } = useLocale();
+  const [glossaryOpen, setGlossaryOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCopilotOpen(!copilotOpen);
+      } else if (e.key === 'Escape' && glossaryOpen) {
+        setGlossaryOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [copilotOpen, setCopilotOpen, glossaryOpen]);
+
   return (
     <div className="v7-global-bar">
       {canUndo && (
@@ -155,12 +240,56 @@ export function GlobalCopilotBar() {
           type="button"
           className="btn btn-sm btn-ghost"
           onClick={undoLastPatch}
-          title={lastPatchLabel ?? 'Hoàn tác thay đổi Copilot'}
+          title={lastPatchLabel ?? 'Hoàn tác thay đổi AI Agent'}
         >
           <PiArrowCounterClockwise aria-hidden="true" />
           <span>{t('common.undo')}</span>
         </button>
       )}
+      <div className="v8-glossary-anchor">
+        <button
+          type="button"
+          className="v8-glossary-trigger"
+          aria-expanded={glossaryOpen}
+          onClick={() => setGlossaryOpen((v) => !v)}
+          title="Tra cứu nhanh ý nghĩa chỉ số C1–L8, PL, ARPU và hướng dẫn cho nhân sự mới"
+        >
+          <PiBookOpenText aria-hidden="true" />
+          <span>Từ điển chỉ số</span>
+        </button>
+        {glossaryOpen && (
+          <div className="v8-glossary-popover" role="dialog" aria-label="Từ điển chỉ số EDURA">
+            <div className="v8-glossary-head">
+              <div>
+                <strong style={{ fontSize: '0.88rem', color: '#0f172a' }}>Từ điển chỉ số chuẩn EDURA</strong>
+                <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                  Áp dụng thống nhất trên toàn bộ báo cáo, bảng Ads &amp; AI Agent
+                </div>
+              </div>
+              <button type="button" className="btn btn-sm btn-ghost" aria-label="Đóng từ điển" onClick={() => setGlossaryOpen(false)}>
+                <PiX aria-hidden="true" />
+              </button>
+            </div>
+            <div className="v8-glossary-grid">
+              {EDURA_GLOSSARY.map((item) => (
+                <div key={item.code} className="v8-glossary-item">
+                  <strong>{item.code}</strong>
+                  <span>{item.meaning}</span>
+                </div>
+              ))}
+            </div>
+            <div className="v8-glossary-steps">
+              <strong>Luồng làm việc nhanh cho nhân sự mới:</strong>
+              <br />
+              1. Xem <strong>Tổng quan</strong> để nắm Doanh thu, Chi phí, PL và điểm nóng cần chú ý.
+              <br />
+              2. Vào <strong>Hiệu quả Marketing / Sale</strong> để lọc theo nhân sự, Page, sản phẩm và tách thêm tầng nếu cần.
+              <br />
+              3. Mở <strong>MarCom AI Agent (Ctrl+K)</strong> để chẩn đoán nguyên nhân tăng/giảm KPI hoặc kiểm tra Ads chi tiêu kém.
+            </div>
+          </div>
+        )}
+      </div>
       <div className="v7-locale-switch" role="group" aria-label="Ngôn ngữ hiển thị">
         <button type="button" className={locale === 'vi' ? 'is-active' : ''} onClick={() => setLocale('vi')}>
           VI
@@ -202,13 +331,53 @@ export function GlobalCopilotPanel() {
   const [turns, setTurns] = useState<CopilotTurn[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [thinkingStep, setThinkingStep] = useState(0);
+  const [analysisMode, setAnalysisMode] = useState<'fastCopilot' | 'deepAnalysis'>('fastCopilot');
   const [expanded, setExpanded] = useState(false);
   const [profiles, setProfiles] = useState<HubProfileLite[]>([]);
   const [hubConfigured, setHubConfigured] = useState<boolean | null>(null);
   const [selectedProfileId, setSelectedProfileId] = useState<string>('');
   const [appliedIds, setAppliedIds] = useState<Record<string, boolean>>({});
+  const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const [actionToast, setActionToast] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Restore recent conversation session from localStorage
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SESSION_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as CopilotTurn[];
+        if (Array.isArray(parsed) && parsed.length > 0) setTurns(parsed.slice(-16));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (turns.length === 0) {
+        window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(turns.slice(-16)));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [turns]);
+
+  // Animate thinking status steps while waiting for live tool-calling LLM
+  useEffect(() => {
+    if (!busy) {
+      setThinkingStep(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setThinkingStep((s) => (s + 1) % 3);
+    }, 2400);
+    return () => window.clearInterval(timer);
+  }, [busy]);
 
   // Load owner-configured AI profiles whenever panel opens
   useEffect(() => {
@@ -233,9 +402,10 @@ export function GlobalCopilotPanel() {
   }, [copilotOpen]);
 
   const sendMessage = useCallback(
-    async (text: string) => {
+    async (text: string, overrideSlot?: 'fastCopilot' | 'deepAnalysis') => {
       const q = text.trim();
       if (!q || busy) return;
+      const slot = overrideSlot ?? analysisMode;
       const userTurn: CopilotTurn = { id: `u_${Date.now()}`, role: 'user', content: q };
       const historyPayload = turns.slice(-6).map((tr) => ({ role: tr.role, content: tr.content }));
       setTurns((prev) => [...prev, userTurn]);
@@ -248,6 +418,8 @@ export function GlobalCopilotPanel() {
           body: JSON.stringify({
             mode: 'agent',
             question: q,
+            taskSlot: slot,
+            taskTier: slot === 'deepAnalysis' ? 'reasoning' : 'fast',
             dateFrom: state.dateRange.from,
             dateTo: state.dateRange.to,
             profileId: selectedProfileId || null,
@@ -272,7 +444,7 @@ export function GlobalCopilotPanel() {
           }),
         });
         const data = (await res.json()) as Record<string, unknown> & { error?: string };
-        if (!res.ok) throw new Error(data.error ?? `Lỗi Copilot (HTTP ${res.status})`);
+        if (!res.ok) throw new Error(data.error ?? `Lỗi AI Agent (HTTP ${res.status})`);
         const aiTurn: CopilotTurn = {
           id: `a_${Date.now()}`,
           role: 'assistant',
@@ -287,6 +459,7 @@ export function GlobalCopilotPanel() {
           tokensUsed: (data.tokensUsed as CopilotTurn['tokensUsed']) ?? null,
           toolCalls: (data.toolCalls as CopilotToolTrace[]) ?? [],
           uiActions: (data.uiActions as CopilotUiAction[]) ?? [],
+          followUpPrompts: Array.isArray(data.followUpPrompts) ? (data.followUpPrompts as string[]) : [],
           fallbackReason: typeof data.fallbackReason === 'string' ? data.fallbackReason : null,
         };
         setTurns((prev) => [...prev, aiTurn]);
@@ -304,7 +477,7 @@ export function GlobalCopilotPanel() {
         setBusy(false);
       }
     },
-    [busy, turns, state, selectedProfileId],
+    [busy, turns, state, selectedProfileId, analysisMode],
   );
 
   useEffect(() => {
@@ -365,41 +538,60 @@ export function GlobalCopilotPanel() {
 
   const suggestions = CONTEXT_PROMPTS[state.activeReport] ?? CONTEXT_PROMPTS.overview!;
   const reportLabel = REPORT_LABELS_VI[state.activeReport] ?? state.activeReport;
+  const thinkingMessages = [
+    'Đang truy vấn dữ liệu thực Meta Ads, TikTok Ads & Google Sheets…',
+    'Đang đối chiếu KPI, tỷ lệ chuyển đổi và độ phủ Tracking…',
+    'Đang tổng hợp nguyên nhân cốt lõi và đề xuất hành động ưu tiên…',
+  ];
 
   return (
     <aside
       id="marcom-global-copilot"
       className="v7-copilot-panel"
       data-expanded={expanded}
-      aria-label="MarCom Copilot"
+      aria-label="MarCom AI Agent"
     >
       <div className="v7-copilot-head">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.92rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.94rem' }}>
             <PiSparkle aria-hidden="true" style={{ color: 'var(--signal)' }} />
             <span>{t('copilot.title')}</span>
           </div>
           <div style={{ fontSize: '0.72rem', color: 'var(--muted)', marginTop: 2 }}>
-            Trợ lý AI theo ngữ cảnh trang · Không gửi PII khách hàng
+            Trợ lý phân tích dữ liệu thật · Đã ẩn PII khách hàng
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 4 }}>
+        <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+          {turns.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              title="Bắt đầu cuộc trò chuyện mới"
+              onClick={() => {
+                setTurns([]);
+                setActionToast(null);
+              }}
+            >
+              <PiPlus aria-hidden="true" />
+              <span>Phiên mới</span>
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-sm btn-ghost"
-            aria-label={expanded ? 'Thu gọn khung Copilot' : 'Mở rộng khung Copilot'}
+            aria-label={expanded ? 'Thu gọn khung AI Agent' : 'Mở rộng khung AI Agent'}
             title={expanded ? 'Thu gọn về thanh bên' : 'Mở rộng khung phân tích'}
             onClick={() => setExpanded((v) => !v)}
           >
             {expanded ? <PiArrowsInSimple aria-hidden="true" /> : <PiArrowsOutSimple aria-hidden="true" />}
           </button>
-          <button type="button" className="btn btn-sm btn-ghost" aria-label="Đóng Copilot" onClick={() => setCopilotOpen(false)}>
+          <button type="button" className="btn btn-sm btn-ghost" aria-label="Đóng AI Agent" onClick={() => setCopilotOpen(false)}>
             <PiX aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      {/* Active Context Chips & Owner AI Profile Selector */}
+      {/* Active Context Chips, Mode Switcher & Owner AI Profile Selector */}
       <div className="v7-copilot-ctx">
         <span className="v7-ctx-label">{t('copilot.contextLabel')}:</span>
         <span className="v7-ctx-chip">{reportLabel}</span>
@@ -417,19 +609,39 @@ export function GlobalCopilotPanel() {
             Đã chọn: {state.selectedEntities.length} mục ×
           </button>
         )}
-        <select
-          aria-label="Chọn hồ sơ AI"
-          value={selectedProfileId}
-          onChange={(e) => setSelectedProfileId(e.target.value)}
-          style={{ marginLeft: 'auto', fontSize: '0.72rem', padding: '2px 6px', borderRadius: 6, border: '1px solid var(--line)', maxWidth: 185 }}
-        >
-          <option value="">{profiles.length > 0 ? 'Theo định tuyến mặc định' : 'Chưa cấu hình AI'}</option>
-          {profiles.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.displayName} ({p.modelId})
-            </option>
-          ))}
-        </select>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%', marginTop: 4, flexWrap: 'wrap' }}>
+          <div className="v8-ai-mode-bar" role="group" aria-label="Chế độ phân tích AI">
+            <button
+              type="button"
+              className={`v8-ai-mode-btn ${analysisMode === 'fastCopilot' ? 'is-active' : ''}`}
+              onClick={() => setAnalysisMode('fastCopilot')}
+              title="Trả lời nhanh, kiểm tra số liệu trực tiếp"
+            >
+              Nhanh
+            </button>
+            <button
+              type="button"
+              className={`v8-ai-mode-btn ${analysisMode === 'deepAnalysis' ? 'is-active' : ''}`}
+              onClick={() => setAnalysisMode('deepAnalysis')}
+              title="Phân tích chuyên sâu đa bước & so sánh kỳ trước"
+            >
+              Chuyên sâu
+            </button>
+          </div>
+          <select
+            aria-label="Chọn hồ sơ AI"
+            value={selectedProfileId}
+            onChange={(e) => setSelectedProfileId(e.target.value)}
+            style={{ marginLeft: 'auto', fontSize: '0.72rem', padding: '3px 26px 3px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', maxWidth: 210 }}
+          >
+            <option value="">{profiles.length > 0 ? 'Tự động theo phân bổ' : 'Chưa cấu hình AI'}</option>
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.displayName} ({p.modelId})
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Truthful unconfigured AI banner */}
@@ -456,81 +668,146 @@ export function GlobalCopilotPanel() {
       {/* Conversation Body */}
       <div ref={scrollRef} className="v7-copilot-body">
         {turns.length === 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
-              Gợi ý câu hỏi theo trang <strong>{reportLabel}</strong>:
-            </div>
-            {suggestions.map((prompt) => (
-              <button key={prompt} type="button" className="v7-prompt-chip" onClick={() => void sendMessage(prompt)}>
-                <PiSparkle aria-hidden="true" style={{ flex: 'none', color: 'var(--signal)' }} />
-                <span>{prompt}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {turns.map((turn) => (
-          <div key={turn.id} className={`v7-turn is-${turn.role}`}>
-            {turn.role === 'assistant' && turn.llmMode && (
-              <div className="v7-turn-meta">
-                <span className={`v7-mode-dot ${turn.llmMode === 'live_llm_tool_calling' ? 'is-live' : ''}`} />
-                <strong>
-                  {turn.llmMode === 'live_llm_tool_calling'
-                    ? `${turn.providerLabel ?? turn.provider} · ${turn.model}`
-                    : turn.llmMode === 'not_configured'
-                      ? 'Chưa cấu hình AI'
-                      : 'Lỗi nhà cung cấp AI'}
-                </strong>
-                {turn.latencyMs ? <span>· {(turn.latencyMs / 1000).toFixed(1)}s</span> : null}
-                {turn.tokensUsed && (
-                  <span>
-                    · {turn.tokensUsed.totalTokens.toLocaleString('vi-VN')} token
-                    {turn.tokensUsed.estimatedCostUsd ? ` (~$${turn.tokensUsed.estimatedCostUsd.toFixed(4)})` : ''}
-                  </span>
-                )}
-                {turn.fallbackUsed && <span style={{ color: '#b45309' }}>· Dự phòng</span>}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div>
+              <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.03em', marginBottom: 6 }}>
+                Kịch bản phân tích 1 chạm
               </div>
-            )}
-            {turn.toolCalls && turn.toolCalls.length > 0 && (
-              <details className="v7-tool-trace">
-                <summary>Đã gọi {turn.toolCalls.length} công cụ dữ liệu thực</summary>
-                <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 3 }}>
-                  {turn.toolCalls.map((tc, i) => (
-                    <div key={`${tc.toolName}_${i}`} style={{ fontSize: '0.7rem', color: '#475569' }}>
-                      <code>{tc.toolName}</code> ({tc.durationMs}ms) — {tc.summary}
-                    </div>
-                  ))}
-                </div>
-              </details>
-            )}
-            <div className="v7-turn-text">
-              {turn.role === 'assistant' ? <MarkdownView content={turn.content} compact /> : turn.content}
-            </div>
-            {turn.uiActions && turn.uiActions.length > 0 && (
-              <div className="v7-ui-actions">
-                {turn.uiActions.map((act) => (
+              <div className="v8-playbook-grid">
+                {ANALYTICAL_PLAYBOOKS.map((pb) => (
                   <button
-                    key={act.id}
+                    key={pb.title}
                     type="button"
-                    className={`btn btn-sm ${appliedIds[act.id] ? 'btn-ghost' : 'btn-primary'}`}
-                    onClick={() => void executeUiAction(act)}
+                    className="v8-playbook-card"
+                    onClick={() => void sendMessage(pb.prompt, pb.mode)}
                   >
-                    {appliedIds[act.id] ? `✓ ${t('copilot.applied')}` : act.label}
+                    <strong>{pb.title}</strong>
+                    <span>{pb.subtitle}</span>
                   </button>
                 ))}
               </div>
-            )}
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                Gợi ý theo trang {reportLabel}
+              </div>
+              {suggestions.map((prompt) => (
+                <button key={prompt} type="button" className="v7-prompt-chip" onClick={() => void sendMessage(prompt)}>
+                  <PiSparkle aria-hidden="true" style={{ flex: 'none', color: 'var(--signal)', marginTop: 2 }} />
+                  <span>{prompt}</span>
+                </button>
+              ))}
+            </div>
           </div>
-        ))}
+        )}
+
+        {turns.map((turn, idx) => {
+          const isLastAssistant = turn.role === 'assistant' && idx === turns.length - 1;
+          return (
+            <div key={turn.id} className={`v7-turn is-${turn.role}`}>
+              {turn.role === 'assistant' && turn.llmMode && (
+                <div className="v7-turn-meta">
+                  <span className={`v7-mode-dot ${turn.llmMode === 'live_llm_tool_calling' ? 'is-live' : ''}`} />
+                  <strong>
+                    {turn.llmMode === 'live_llm_tool_calling'
+                      ? `${turn.providerLabel ?? turn.provider} · ${turn.model}`
+                      : turn.llmMode === 'not_configured'
+                        ? 'Chưa cấu hình AI'
+                        : 'Lỗi nhà cung cấp AI'}
+                  </strong>
+                  {turn.latencyMs ? <span>· {(turn.latencyMs / 1000).toFixed(1)}s</span> : null}
+                  {turn.tokensUsed && (
+                    <span>
+                      · {turn.tokensUsed.totalTokens.toLocaleString('vi-VN')} token
+                      {turn.tokensUsed.estimatedCostUsd ? ` (~$${turn.tokensUsed.estimatedCostUsd.toFixed(4)})` : ''}
+                    </span>
+                  )}
+                  {turn.fallbackUsed && <span style={{ color: '#b45309' }}>· Dự phòng</span>}
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    style={{ marginLeft: 'auto', padding: '1px 6px', fontSize: '0.68rem', minHeight: 22 }}
+                    title="Sao chép nội dung phân tích"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(turn.content);
+                      setCopiedTurnId(turn.id);
+                      window.setTimeout(() => setCopiedTurnId((cur) => (cur === turn.id ? null : cur)), 1800);
+                    }}
+                  >
+                    {copiedTurnId === turn.id ? <PiCheck aria-hidden="true" /> : <PiCopy aria-hidden="true" />}
+                    <span>{copiedTurnId === turn.id ? 'Đã chép' : 'Chép'}</span>
+                  </button>
+                </div>
+              )}
+
+              {turn.toolCalls && turn.toolCalls.length > 0 && (
+                <div>
+                  <div className="v8-tool-pills">
+                    {turn.toolCalls.map((tc, i) => (
+                      <span
+                        key={`${tc.toolName}_${i}`}
+                        className={`v8-tool-pill ${tc.ok ? 'is-ok' : 'is-err'}`}
+                        title={`${tc.toolName} (${tc.durationMs}ms): ${tc.summary}`}
+                      >
+                        {TOOL_LABELS_VI[tc.toolName] ?? tc.toolName} · {tc.durationMs}ms
+                      </span>
+                    ))}
+                  </div>
+                  <details className="v7-tool-trace">
+                    <summary>Chi tiết {turn.toolCalls.length} truy vấn dữ liệu thực</summary>
+                    <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      {turn.toolCalls.map((tc, i) => (
+                        <div key={`${tc.toolName}_detail_${i}`} style={{ fontSize: '0.7rem', color: '#475569' }}>
+                          <code>{tc.toolName}</code> ({tc.durationMs}ms) — {tc.summary}
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                </div>
+              )}
+
+              <div className="v7-turn-text">
+                {turn.role === 'assistant' ? <MarkdownView content={turn.content} compact /> : turn.content}
+              </div>
+
+              {turn.uiActions && turn.uiActions.length > 0 && (
+                <div className="v7-ui-actions">
+                  {turn.uiActions.map((act) => (
+                    <button
+                      key={act.id}
+                      type="button"
+                      className={`btn btn-sm ${appliedIds[act.id] ? 'btn-ghost' : 'btn-primary'}`}
+                      onClick={() => void executeUiAction(act)}
+                    >
+                      {appliedIds[act.id] ? `✓ ${t('copilot.applied')}` : act.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {isLastAssistant && turn.followUpPrompts && turn.followUpPrompts.length > 0 && !busy && (
+                <div className="v8-followups">
+                  <span className="v8-followup-label">Đào sâu tiếp theo</span>
+                  {turn.followUpPrompts.map((fp) => (
+                    <button key={fp} type="button" className="v8-followup-chip" onClick={() => void sendMessage(fp)}>
+                      → {fp}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
 
         {busy && (
-          <div className="v7-turn is-assistant">
-            <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>{t('copilot.thinking')}</div>
+          <div className="v8-ai-thinking" role="status">
+            <span className="v8-ai-pulse" aria-hidden="true" />
+            <span>{thinkingMessages[thinkingStep]}</span>
           </div>
         )}
       </div>
 
-      {/* Input Composer */}
+      {/* Multiline Input Composer */}
       <form
         className="v7-copilot-form"
         onSubmit={(e) => {
@@ -538,11 +815,17 @@ export function GlobalCopilotPanel() {
           void sendMessage(input);
         }}
       >
-        <input
-          type="text"
+        <textarea
+          rows={2}
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={t('copilot.placeholder')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              void sendMessage(input);
+            }
+          }}
+          placeholder="Hỏi về Giá C3, PL, Ads hoặc gõ yêu cầu… (Enter gửi)"
           disabled={busy}
         />
         <button type="submit" className="btn btn-sm btn-primary" disabled={busy || !input.trim()} aria-label={t('copilot.send')}>

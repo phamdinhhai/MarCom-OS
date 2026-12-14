@@ -465,43 +465,26 @@ export function OptimizationClient({
           <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>
             Trung tâm tối ưu &amp; Ra quyết định Quảng cáo
           </h1>
-          <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
-            Không gian tối ưu hợp nhất · Ranh giới Read-Only mặc định · Mọi thao tác ghi nền tảng đều cần xác nhận Chủ sở hữu
-          </p>
+          <div style={{ margin: '4px 0 0', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: '0.76rem', color: '#475569' }}>
+            {dataReadiness?.label && (
+              <span className={`v7-readiness-badge is-${dataReadiness.level ?? 'partial'}`}>
+                Độ sẵn sàng: {dataReadiness.label}
+              </span>
+            )}
+            <span>· Dữ liệu thật (Ads &amp; Sheets)</span>
+            <span>· Attribution C3: <strong>{((dataReadiness?.contactMappingRate ?? 0) * 100).toFixed(1)}%</strong></span>
+            <span>· Quyền ghi Ads: <strong>Chỉ đọc</strong></span>
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          {dataReadiness?.label && (
-            <span className={`v7-readiness-badge is-${dataReadiness.level ?? 'partial'}`}>
-              Độ sẵn sàng dữ liệu: {dataReadiness.label}
-            </span>
-          )}
-          <AskAiButton
-            label="Hỏi Copilot tối ưu hôm nay"
-            prompt="Phân tích hàng đợi quyết định tối ưu hiện tại, chỉ ra 3 hành động quan trọng nhất kèm rủi ro và tỷ lệ Tracking Coverage."
-          />
-          <button
-            type="button"
-            className="btn btn-sm btn-ghost"
-            style={{ borderColor: '#fca5a5', color: '#b91c1c', fontWeight: 700 }}
-            disabled={busy !== null}
-            onClick={() => void disableAllAutomation()}
-          >
-            Tắt toàn bộ tự động (Kill Switch)
-          </button>
-        </div>
-      </div>
-
-      {/* Multi-Dimensional Readiness Strip (separate independent states — never one misleading green badge) */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: '0.76rem' }}>
-        <span style={{ padding: '4px 10px', borderRadius: 999, background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', fontWeight: 600 }}>
-          Ads &amp; Sheets: Dữ liệu thật
-        </span>
-        <span style={{ padding: '4px 10px', borderRadius: 999, background: (dataReadiness?.contactMappingRate ?? 0) >= 0.4 ? '#ecfdf5' : '#fffbeb', color: (dataReadiness?.contactMappingRate ?? 0) >= 0.4 ? '#047857' : '#b45309', border: `1px solid ${(dataReadiness?.contactMappingRate ?? 0) >= 0.4 ? '#a7f3d0' : '#fde68a'}`, fontWeight: 600 }}>
-          Attribution C3: {((dataReadiness?.contactMappingRate ?? 0) * 100).toFixed(1)}%
-        </span>
-        <span style={{ padding: '4px 10px', borderRadius: 999, background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', fontWeight: 600 }}>
-          Ghi nền tảng Ads: Chỉ đọc (Chờ cấp quyền)
-        </span>
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          style={{ borderColor: '#fca5a5', color: '#b91c1c', fontWeight: 700 }}
+          disabled={busy !== null}
+          onClick={() => void disableAllAutomation()}
+        >
+          Tắt toàn bộ tự động
+        </button>
       </div>
 
       {/* Tabs (V8.3 Section 19: 4 canonical Optimization subpages + contextual KPI Policy link to Settings) */}
@@ -558,7 +541,7 @@ export function OptimizationClient({
             {briefing ? (
               <div style={{ padding: 12, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                 <div style={{ fontSize: '0.72rem', color: '#64748b', marginBottom: 6 }}>
-                  Chế độ tổng hợp: <strong>Tất định (Không dùng LLM)</strong> · Cập nhật theo dữ liệu thực
+                  Bản tin gần nhất ({briefing.created_at ? String(briefing.created_at).slice(0, 16).replace('T', ' ') : 'hôm nay'}) · Chế độ: <strong>Tất định</strong> · Bấm &ldquo;Tạo bản tin ngay&rdquo; để đồng bộ với hàng đợi hiện tại ({decisionQueue.length} mục)
                 </div>
                 <MarkdownView content={String(briefing.summary_md ?? '')} compact />
               </div>
@@ -631,7 +614,7 @@ export function OptimizationClient({
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                           <AskAiButton
                             size="xs"
-                            label="Hỏi Copilot"
+                            label="Hỏi AI"
                             prompt={`Phân tích chi tiết và đề xuất hành động cho chiến dịch "${ent?.name ?? ''}" (ID: ${ent?.entityId ?? ''}, nền tảng ${String(item.platform ?? '')}): ${String(item.title)}.`}
                           />
                           {ent?.entityId && (item.proposedActionType === 'pause' || item.proposedActionType === 'adjust_budget') && (
@@ -721,7 +704,7 @@ export function OptimizationClient({
           {/* Persisted Rule/AI Recommendations with full V7 status lifecycle */}
           {recommendations.length > 0 && (
             <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <h2 style={{ margin: 0, fontSize: '0.96rem' }}>Đề xuất đã lưu từ Quy tắc &amp; Copilot ({recommendations.length})</h2>
+              <h2 style={{ margin: 0, fontSize: '0.96rem' }}>Đề xuất đã lưu từ Quy tắc &amp; AI Agent ({recommendations.length})</h2>
               {recommendations.slice(0, 15).map((rec) => (
                 <div
                   key={String(rec.id)}

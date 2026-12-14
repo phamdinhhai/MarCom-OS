@@ -1,5 +1,13 @@
 # Resume checkpoint — update each session
 
+## Checkpoint 2026-12-14 · V84-UX-POLISH & AI-AGENT-UPGRADE · REVIEW
+
+- Phiên 14/12 (Audit & Tối ưu toàn diện 11 màn hình + Single-Layer Surface System + Responsive 4 kích thước + Từ điển chỉ số EDURA + Nâng cấp MarCom AI Agent):
+  - **Giao diện & Bề mặt (`globals.css`, `shell.tsx`, 8 màn hình MarCom):** Sửa `+ Tách thêm tầng`, áp dụng bộ chọn ngày theo Preset duy nhất trên mọi trang (chỉ mở `ViDateInput` khi chọn `Tùy chọn ngày`), hợp nhất Ads Explorer về 1 thanh lọc + dải KPI gọn, Việt hóa 100% & thu gọn JSON trên `/sources`, sửa toàn bộ nút `.btn` trên `/settings`, tinh gọn `/creatives`, `/reports/saved`, `/optimization`; chuyển sang hệ bề mặt 1 tầng sạch (canvas `#f4f5f7`, viền `#d6dbe3`, không hộp lồng hộp); đạt **`0px` tràn ngang** trên cả 4 viewport (`1440px`, `1280px`, `768px`, `390px`).
+  - **Nhân sự mới & MarCom AI Agent (`global-copilot.tsx`, `v6-ai-agent.ts`):** Bổ sung popover **Từ điển chỉ số EDURA (C1–L8)** ngay trên thanh đầu trang; nâng cấp AI Agent với công cụ `diagnose_kpi_anomaly` so sánh kỳ trước 1 chạm, điều hướng chuẩn V8.3, `followUpPrompts`, phím tắt `Ctrl+K`, 6 Playbooks, chế độ `Nhanh / Chuyên sâu`, lưu lịch sử phiên (`+ Phiên mới`), sao chép và chip công cụ tiếng Việt.
+- Kiểm thử: `tsc` `0` lỗi, Cloud Vitest `46/46` PASS, `next build` PASS (`63/63`), Playwright 4-viewport audit `0` lỗi (`overflow_px=0` trên 11/11 màn hình Desktop + Laptop/Tablet/Mobile), 12 ảnh kiểm chứng tại `docs/evidence/V8-3/v84-*.png`. Runtime thật đang chạy tại `http://localhost:3110` và `http://127.0.0.1:4173/healthz`.
+- Việc chờ Owner: Nghiệm thu UAT chính thức (`V83-07`), kích hoạt AI Provider Key trong `/dashboard/marcom/settings`, và cấp quyền ghi Ads (`V7-07` vẫn giữ Read-Only).
+
 ## Checkpoint 2026-12-14 · V83-01..07 · REVIEW
 
 - Phiên 14/12 (Master Instruction V8.3 — Product IA, Business Workflows & SaaS Experience, [ADR-0017](../adr/0017-v83-information-architecture-workflows-and-filter-semantics.md)):

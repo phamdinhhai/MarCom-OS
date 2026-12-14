@@ -85,11 +85,11 @@ export function Shell({ tenant, pendingApprovals = 0, analyticsUrl, singleUserMo
           </form>
         </div>
       </SidebarFrame>
-      <div className="main">
+      <main className="main">
         {singleUserMode ? <GlobalCopilotBar /> : null}
         <ContextNav canManage={['owner', 'admin'].includes(tenant.role)} singleUserMode={singleUserMode} />
         <DashboardContent>{children}</DashboardContent>
-      </div>
+      </main>
       {singleUserMode ? <GlobalCopilotPanel /> : <SupportWidget />}
     </div></DashboardNavigation></GlobalAnalysisProvider></LocaleProvider>
   );

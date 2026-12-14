@@ -63,13 +63,13 @@ export default async function MarcomSettingsPage() {
             Quản lý kết nối Meta/TikTok Ads, Google Sheets Marketing &amp; Sale, lịch đồng bộ và đối soát tracking.
           </p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <Link href="/dashboard/marcom/sources" className="v5-btn-secondary" style={{ textDecoration: 'none' }}>
+            <Link href="/dashboard/marcom/sources" className="btn btn-sm btn-ghost" style={{ textDecoration: 'none' }}>
               Dữ liệu &amp; Google Sheets
             </Link>
-            <Link href="/dashboard/connections" className="v5-btn-secondary" style={{ textDecoration: 'none' }}>
+            <Link href="/dashboard/connections" className="btn btn-sm btn-ghost" style={{ textDecoration: 'none' }}>
               Kết nối Meta &amp; TikTok
             </Link>
-            <Link href="/dashboard/marcom/sync" className="v5-btn-secondary" style={{ textDecoration: 'none' }}>
+            <Link href="/dashboard/marcom/sync" className="btn btn-sm btn-ghost" style={{ textDecoration: 'none' }}>
               Đồng bộ &amp; Đối soát
             </Link>
           </div>

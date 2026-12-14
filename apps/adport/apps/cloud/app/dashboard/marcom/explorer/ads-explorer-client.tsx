@@ -539,136 +539,8 @@ export function AdsExplorerClient({
         </div>
       </div>
 
-      {/* Top Toolbar */}
-      {!embedded && <div className="v5-toolbar">
-        {!embedded && <div className="v5-toolbar-group">
-          <select
-            aria-label={tx("Nền tảng", "Platform filter")}
-            value={platform}
-            onChange={(e) => {
-              setPlatform(e.target.value as 'all' | AdsPlatform);
-              setAccountId('');
-              setBreadcrumbs({});
-              clearBusinessFilters();
-              setPage(1);
-            }}
-            style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
-          >
-            <option value="all">Tất cả nền tảng (Meta + TikTok)</option>
-            <option value="meta">Meta Ads</option>
-            <option value="tiktok">TikTok Ads</option>
-          </select>
-
-          <select
-            aria-label={tx("Tài khoản quảng cáo", "Account filter")}
-            value={accountId}
-            onChange={(e) => {
-              setAccountId(e.target.value);
-              setBreadcrumbs({});
-              clearBusinessFilters();
-              setPage(1);
-            }}
-            style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff', maxWidth: 220 }}
-          >
-            <option value="">Tất cả tài khoản ({accounts.length})</option>
-            {accounts
-              .filter((a) => platform === 'all' || a.provider === platform)
-              .map((a) => (
-                <option key={`${a.provider}:${a.account_id}`} value={a.account_id}>
-                  [{a.provider === 'meta' ? 'Meta' : 'TikTok'}] {a.name}
-                </option>
-              ))}
-          </select>
-
-          <select
-            aria-label={tx("Khoảng ngày", "Date range preset")}
-            value={datePreset}
-            onChange={(e) => handlePresetChange(e.target.value as DatePresetKey)}
-            style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
-          >
-            {DATE_PRESETS.map((dp) => (
-              <option key={dp.key} value={dp.key}>{t('date.' + dp.key, dp.label)}</option>
-            ))}
-          </select>
-
-          <div className="v5-date-pair">
-            <input
-              type="date"
-              aria-label={tx("Từ ngày", "Date from")}
-              value={dateFrom}
-              onChange={(e) => {
-                setDatePreset('custom');
-                setDateFrom(e.target.value);
-                setPage(1);
-              }}
-              style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-            />
-            <span style={{ fontSize: '0.78rem', color: '#64748b' }}>→</span>
-            <input
-              type="date"
-              aria-label={tx("Đến ngày", "Date to")}
-              value={dateTo}
-              onChange={(e) => {
-                setDatePreset('custom');
-                setDateTo(e.target.value);
-                setPage(1);
-              }}
-              style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-            />
-          </div>
-
-          <select
-            aria-label={tx("Kỳ so sánh", "Comparison period")}
-            disabled={scoped}
-            aria-describedby={scoped ? comparisonNoticeId : undefined}
-            value={scoped ? 'none' : compareMode}
-            onChange={(e) => setCompareMode(e.target.value as ComparisonMode)}
-            style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
-          >
-            <option value="none">{tx("Tắt so sánh", "Compare: Off")}</option>
-            <option value="prev_period">{tx("So với kỳ trước", "vs Previous period")}</option>
-            <option value="prev_week">{tx("So với tuần trước", "vs Previous week")}</option>
-            <option value="prev_month">{tx("So với tháng trước", "vs Previous month")}</option>
-            <option value="prev_year">{tx("So với năm trước", "vs Previous year")}</option>
-          </select>
-        </div>}
-
-        <div className="v5-toolbar-group" style={{ marginLeft: 'auto' }}>
-          {!embedded && <select
-            aria-label={tx("Phân nhóm", "Breakdown")}
-            disabled={hasBusinessFilters}
-            value={breakdown}
-            onChange={(e) => {
-              setBreakdown(e.target.value as BreakdownKey);
-              setPage(1);
-            }}
-            style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
-          >
-            {BREAKDOWN_CATALOG.map((b) => (
-              <option key={b.key} value={b.key}>{adsBreakdownLabel(b.key, locale)}</option>
-            ))}
-          </select>}
-
-          <input
-            type="search"
-            placeholder={tx("Tìm tên, mã hoặc chiến dịch…", "Search name, ID, campaign...")}
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-            }}
-            style={{ minWidth: 210, padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
-          />
-        </div>
-      </div>}
-      {scoped && <p id={comparisonNoticeId} className="business-inline-note" role="status">{tx('Chưa hỗ trợ so sánh kỳ cho quảng cáo trong phạm vi báo cáo.', 'Period comparison is not supported for scoped Ads yet.')}</p>}
-      {!validRange && <p role="alert">Chọn khoảng ngày hợp lệ (tối đa 367 ngày).</p>}
-      {validRange && !scoped && compareMode !== 'none' && !compareRange && <p role="status">Kỳ so sánh phải đứng trước kỳ hiện tại và có cùng số ngày.</p>}
-      {compareRange && data?.compareRange?.from === compareRange.from && data.compareRange.to === compareRange.to && !showComparisonDeltas && <p role="status">
-        {comparisonCoverage ? `Kỳ hiện tại: ${comparisonCoverage.currentDays}/${daySpan} ngày; kỳ trước: ${comparisonCoverage.priorDays}/${daySpan} ngày. ` : 'Chưa xác minh độ phủ dữ liệu. '}
-        Không hiển thị % thay đổi.
-      </p>}
-      {!embedded && breakdown === 'none' && (
+      {/* ONE Single Unified Filter Bar (No duplicate date pickers or stacked toolbars!) */}
+      {!embedded && (
         <UnifiedFilterBar
           key={optionScopeKey}
           dateRange={{ from: dateFrom, to: dateTo }}
@@ -680,6 +552,8 @@ export function AdsExplorerClient({
           }}
           datePreset={datePreset}
           onDatePresetChange={handlePresetChange}
+          compareMode={scoped ? 'none' : compareMode}
+          onCompareModeChange={scoped ? undefined : (mode) => setCompareMode(mode)}
           scope="marketing"
           filters={businessFilters}
           onFiltersChange={(next) => {
@@ -689,12 +563,88 @@ export function AdsExplorerClient({
             setSelectedIds([]);
           }}
           options={businessOptions}
-          quickFields={['marketer', 'page', 'product', 'market']}
+          quickFields={breakdown === 'none' ? ['marketer', 'page'] : []}
           allowedFields={ADS_BUSINESS_FIELDS}
           showKpiQuickFilter={false}
-          enableCascadingFacets
+          enableCascadingFacets={breakdown === 'none'}
+          leftSlot={
+            <>
+              <select
+                aria-label={tx("Nền tảng", "Platform filter")}
+                className="ufb-select"
+                value={platform}
+                onChange={(e) => {
+                  setPlatform(e.target.value as 'all' | AdsPlatform);
+                  setAccountId('');
+                  setBreadcrumbs({});
+                  clearBusinessFilters();
+                  setPage(1);
+                }}
+              >
+                <option value="all">Meta &amp; TikTok</option>
+                <option value="meta">Meta Ads</option>
+                <option value="tiktok">TikTok Ads</option>
+              </select>
+              <select
+                aria-label={tx("Tài khoản quảng cáo", "Account filter")}
+                className="ufb-select"
+                value={accountId}
+                onChange={(e) => {
+                  setAccountId(e.target.value);
+                  setBreadcrumbs({});
+                  clearBusinessFilters();
+                  setPage(1);
+                }}
+                style={{ maxWidth: 200 }}
+              >
+                <option value="">Tất cả tài khoản ({accounts.length})</option>
+                {accounts
+                  .filter((a) => platform === 'all' || a.provider === platform)
+                  .map((a) => (
+                    <option key={`${a.provider}:${a.account_id}`} value={a.account_id}>
+                      [{a.provider === 'meta' ? 'Meta' : 'TikTok'}] {a.name}
+                    </option>
+                  ))}
+              </select>
+            </>
+          }
+          rightSlot={
+            <div className="business-inline">
+              <select
+                aria-label={tx("Phân nhóm", "Breakdown")}
+                className="ufb-select"
+                disabled={hasBusinessFilters}
+                value={breakdown}
+                onChange={(e) => {
+                  setBreakdown(e.target.value as BreakdownKey);
+                  setPage(1);
+                }}
+              >
+                {BREAKDOWN_CATALOG.map((b) => (
+                  <option key={b.key} value={b.key}>{adsBreakdownLabel(b.key, locale)}</option>
+                ))}
+              </select>
+              <input
+                type="search"
+                placeholder={tx("Tìm tên, mã hoặc chiến dịch…", "Search name, ID, campaign...")}
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                style={{ minWidth: 190, padding: '5px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem', background: '#fff' }}
+              />
+            </div>
+          }
         />
       )}
+      {scoped && <p id={comparisonNoticeId} className="business-inline-note" role="status">{tx('Chưa hỗ trợ so sánh kỳ cho quảng cáo trong phạm vi báo cáo.', 'Period comparison is not supported for scoped Ads yet.')}</p>}
+      {!validRange && <p role="alert">Chọn khoảng ngày hợp lệ (tối đa 367 ngày).</p>}
+      {validRange && !scoped && compareMode !== 'none' && !compareRange && <p role="status">Kỳ so sánh phải đứng trước kỳ hiện tại và có cùng số ngày.</p>}
+      {compareRange && data?.compareRange?.from === compareRange.from && data.compareRange.to === compareRange.to && !showComparisonDeltas && <p role="status">
+        {comparisonCoverage ? `Kỳ hiện tại: ${comparisonCoverage.currentDays}/${daySpan} ngày; kỳ trước: ${comparisonCoverage.priorDays}/${daySpan} ngày. ` : 'Chưa xác minh độ phủ dữ liệu. '}
+        Không hiển thị % thay đổi.
+      </p>}
 
       {/* Filter Builder Panel */}
       {showFilters && (
@@ -736,16 +686,16 @@ export function AdsExplorerClient({
         </div>
       )}
 
-      {/* KPI Strip */}
-      {!embedded && <div className="v5-kpi-strip v5-kpi-strip-ads">
+      {/* Compact 1-Row KPI Strip */}
+      {!embedded && <div className="v5-kpi-strip-compact">
         {([...REQUIRED_ADS_METRICS, 'impressions', 'ctr', 'conversions', 'cpa', 'roas'] as const).map((k) => {
           const def = METRIC_MAP[k];
           const val = totals[k] as number | null | undefined;
           const d = deltas[k];
           return (
-            <div key={k} className="v5-kpi">
-              <div className="v5-kpi-label">{adsMetricLabel(k, locale)}</div>
-              <div className="v5-kpi-value">{formatMetricValue(k, val, totalCurrency, locale)}</div>
+            <div key={k}>
+              <span className="v5-kpi-label">{adsMetricLabel(k, locale)}</span>
+              <strong className="v5-kpi-value">{formatMetricValue(k, val, totalCurrency, locale)}</strong>
               {showComparisonDeltas && <DeltaBadge deltaPct={d?.deltaPct} higherIsBetter={def?.higherIsBetter ?? true} />}
             </div>
           );

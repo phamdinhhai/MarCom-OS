@@ -5,7 +5,6 @@ import { useCallback, useState } from 'react';
 import Link from 'next/link';
 import type { BusinessTemplateCode, GoogleSheetsConfigSummary } from '@/lib/cloud/google-sheets-vault';
 import { PlatformBadge, StatusBadge } from '@/components/v5/ads-ui-primitives';
-import { AskAiButton } from '@/components/v7/global-copilot';
 import { formatViDate, formatViVnd } from '@/lib/i18n/vi';
 
 interface SourcesDbPayload {
@@ -109,6 +108,7 @@ export function DataSourcesClient({
   const [db, setDb] = useState<SourcesDbPayload | null>(initialDb);
 
   const [saJsonInput, setSaJsonInput] = useState('');
+  const [showJsonEditor, setShowJsonEditor] = useState(!initialVault.hasServiceAccount);
   const [mktUrl, setMktUrl] = useState(
     initialVault.sources.find((s) => s.templateCode === 'EDURA_MARKETING_V1')?.spreadsheetUrl ?? '',
   );
@@ -218,10 +218,6 @@ export function DataSourcesClient({
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <Link href="/dashboard/connections" className="btn btn-sm btn-ghost">Kết nối Meta &amp; TikTok</Link>
           <Link href="/dashboard/marcom/sync" className="btn btn-sm btn-ghost">Lịch đồng bộ Ads</Link>
-          <AskAiButton
-            label="Hỏi AI kiểm tra dữ liệu"
-            prompt="Kiểm tra tỷ lệ Tracking Coverage theo nền tảng, sản phẩm, thị trường và giải thích lý do độ phủ phân bổ doanh thu hiện tại."
-          />
         </div>
       </div>
 
@@ -266,11 +262,11 @@ export function DataSourcesClient({
             {vault.hasServiceAccount && vault.clientEmail && (
               <div style={{ padding: '10px 12px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <div style={{ fontSize: '0.82rem', color: '#1e3a8a' }}>
-                  <strong>Share both Google Sheets (Viewer / Read-only) with:</strong>{' '}
+                  <strong>{tx('Chia sẻ quyền Xem (chỉ đọc) cả 2 file Google Sheets cho:', 'Share both Google Sheets (Viewer / Read-only) with:')}</strong>{' '}
                   <code style={{ background: '#fff', padding: '2px 6px', borderRadius: 4 }}>{vault.clientEmail}</code>
-                  {vault.projectId ? <span style={{ marginLeft: 8, color: '#475569' }}>(Project: {vault.projectId})</span> : null}
+                  {vault.projectId ? <span style={{ marginLeft: 8, color: '#475569' }}>({tx('Dự án', 'Project')}: {vault.projectId})</span> : null}
                 </div>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="btn btn-sm btn-ghost"
@@ -280,74 +276,95 @@ export function DataSourcesClient({
                       setTimeout(() => setCopiedEmail(false), 2000);
                     }}
                   >
-                    {copiedEmail ? 'Copied!' : 'Copy Email'}
+                    {copiedEmail ? tx('Đã sao chép', 'Copied!') : tx('Sao chép Email', 'Copy Email')}
                   </button>
                   <button
                     type="button"
                     className="btn btn-sm btn-ghost"
-                    disabled={busy !== null}
-                    onClick={() => void callSourcesApi('clear_sa', { action: 'clear_service_account' }, 'Removed Service Account JSON from vault.')}
+                    onClick={() => setShowJsonEditor((v) => !v)}
                   >
-                    {tx("Gỡ khóa", "Remove Key")}
+                    {showJsonEditor ? tx('Ẩn khung nhập JSON', 'Hide JSON Editor') : tx('Cập nhật khóa JSON', 'Update JSON Key')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    style={{ color: '#b91c1c' }}
+                    disabled={busy !== null}
+                    onClick={async () => {
+                      const res = await callSourcesApi('clear_sa', { action: 'clear_service_account' }, tx('Đã gỡ khóa tài khoản dịch vụ khỏi kho mã hóa.', 'Removed Service Account JSON from vault.'));
+                      if (res) setShowJsonEditor(true);
+                    }}
+                  >
+                    {tx('Gỡ khóa', 'Remove Key')}
                   </button>
                 </div>
               </div>
             )}
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <label htmlFor="sa-json-input" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                  Paste Service Account JSON or upload `.json` key file:
-                </label>
-                <input
-                  type="file"
-                  accept=".json,application/json"
-                  onChange={(e) => handleFileUpload(e.target.files?.[0] ?? null)}
-                  style={{ fontSize: '0.78rem' }}
+            {showJsonEditor && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <label htmlFor="sa-json-input" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                    {tx('Dán tệp JSON Tài khoản dịch vụ hoặc tải lên file .json:', 'Paste Service Account JSON or upload .json key file:')}
+                  </label>
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={(e) => handleFileUpload(e.target.files?.[0] ?? null)}
+                    style={{ fontSize: '0.78rem' }}
+                  />
+                </div>
+                <textarea
+                  id="sa-json-input"
+                  rows={4}
+                  placeholder='{"type": "service_account", "project_id": "...", "client_email": "...@....iam.gserviceaccount.com", "private_key": "-----BEGIN PRIVATE KEY-----\n..."}'
+                  value={saJsonInput}
+                  onChange={(e) => setSaJsonInput(e.target.value)}
+                  style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid #cbd5e1', fontFamily: 'var(--font-mono), monospace', fontSize: '0.76rem' }}
                 />
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    disabled={!saJsonInput.trim() || busy !== null}
+                    onClick={async () => {
+                      const res = await callSourcesApi(
+                        'save_sa',
+                        { action: 'save_service_account', serviceAccountJson: saJsonInput },
+                        tx('Đã xác thực và lưu khóa JSON vào kho mã hóa máy chủ.', 'Service Account JSON validated and saved in encrypted server vault.'),
+                      );
+                      if (res) {
+                        setSaJsonInput('');
+                        setShowJsonEditor(false);
+                      }
+                    }}
+                  >
+                    {busy === 'save_sa' ? tx('Đang mã hóa & lưu...', 'Encrypting & Saving...') : tx('Lưu khóa vào kho mã hóa', 'Save Service Account JSON')}
+                  </button>
+                  {vault.hasServiceAccount && (
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowJsonEditor(false)}>
+                      {tx('Hủy', 'Cancel')}
+                    </button>
+                  )}
+                </div>
               </div>
-              <textarea
-                id="sa-json-input"
-                rows={4}
-                placeholder='{"type": "service_account", "project_id": "...", "client_email": "...@....iam.gserviceaccount.com", "private_key": "-----BEGIN PRIVATE KEY-----\n..."}'
-                value={saJsonInput}
-                onChange={(e) => setSaJsonInput(e.target.value)}
-                style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid #cbd5e1', fontFamily: 'var(--font-mono), monospace', fontSize: '0.76rem' }}
-              />
-              <div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  disabled={!saJsonInput.trim() || busy !== null}
-                  onClick={async () => {
-                    const res = await callSourcesApi(
-                      'save_sa',
-                      { action: 'save_service_account', serviceAccountJson: saJsonInput },
-                      'Service Account JSON validated and saved in encrypted server vault.',
-                    );
-                    if (res) setSaJsonInput('');
-                  }}
-                >
-                  {busy === 'save_sa' ? 'Encrypting & Saving...' : 'Save Service Account JSON'}
-                </button>
-              </div>
-            </div>
+            )}
           </section>
 
           {/* Step 2: Marketing & Sale Sheet URLs + Instant Local XLSX Sync */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: 14 }}>
             {([
               {
                 code: 'EDURA_MARKETING_V1' as BusinessTemplateCode,
-                title: 'Marketing Data — Template EDURA_MARKETING_V1',
-                subtitle: 'Reads raw source sheets: C3 K, C2B, L8, L8_JLPT, Data dưới 3 tháng, Tên ads (skips broken derived reports)',
+                title: tx('Dữ liệu Marketing (EDURA_MARKETING_V1)', 'Marketing Data — Template EDURA_MARKETING_V1'),
+                subtitle: tx('Đọc trực tiếp các sheet nguồn: C3 K, C2B, L8, L8_JLPT, Data dưới 3 tháng, Tên ads (bỏ qua bảng tổng hợp công thức).', 'Reads raw source sheets: C3 K, C2B, L8, L8_JLPT, Data dưới 3 tháng, Tên ads'),
                 urlValue: mktUrl,
                 setUrl: setMktUrl,
               },
               {
                 code: 'EDURA_SALE_V1' as BusinessTemplateCode,
-                title: 'Sale Data — Template EDURA_SALE_V1',
-                subtitle: 'Reads raw source sheets: Total, C3, Tên sale, L4, L8new (fixes thompt omission, L8 double-count & AE/AF shift)',
+                title: tx('Dữ liệu Sale (EDURA_SALE_V1)', 'Sale Data — Template EDURA_SALE_V1'),
+                subtitle: tx('Đọc trực tiếp các sheet nguồn: Total, C3, Tên sale, L4, L8new và tự động lọc trùng giao dịch học phí.', 'Reads raw source sheets: Total, C3, Tên sale, L4, L8new with payment deduplication'),
                 urlValue: saleUrl,
                 setUrl: setSaleUrl,
               },
@@ -365,7 +382,7 @@ export function DataSourcesClient({
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <label style={{ fontSize: '0.78rem', fontWeight: 600 }}>Google Sheets URL (Read-only):</label>
+                    <label style={{ fontSize: '0.78rem', fontWeight: 600 }}>{tx('Đường dẫn Google Sheets (Chỉ đọc):', 'Google Sheets URL (Read-only):')}</label>
                     <input
                       type="url"
                       placeholder="https://docs.google.com/spreadsheets/d/..."
@@ -377,29 +394,29 @@ export function DataSourcesClient({
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <label style={{ fontSize: '0.76rem', color: '#475569', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      Auto-sync:
+                      {tx('Tự động đồng bộ:', 'Auto-sync:')}
                       <select
+                        className="ufb-select"
                         value={syncInterval}
                         onChange={(e) => setSyncInterval(Number(e.target.value))}
-                        style={{ padding: '4px 6px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.78rem' }}
                       >
-                        <option value={1}>{tx("Mỗi phút", "Every 1 min")}</option>
-                        <option value={3}>{tx("Mỗi 3 phút", "Every 3 min")}</option>
-                        <option value={5}>{tx("Mỗi 5 phút", "Every 5 min")}</option>
-                        <option value={15}>{tx("Mỗi 15 phút", "Every 15 min")}</option>
+                        <option value={1}>{tx('Mỗi phút', 'Every 1 min')}</option>
+                        <option value={3}>{tx('Mỗi 3 phút', 'Every 3 min')}</option>
+                        <option value={5}>{tx('Mỗi 5 phút', 'Every 5 min')}</option>
+                        <option value={15}>{tx('Mỗi 15 phút', 'Every 15 min')}</option>
                       </select>
                     </label>
                     <label style={{ fontSize: '0.76rem', color: '#475569', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      History:
+                      {tx('Lịch sử:', 'History:')}
                       <select
+                        className="ufb-select"
                         value={importCutoff}
                         onChange={(e) => setImportCutoff(e.target.value)}
-                        style={{ padding: '4px 6px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.78rem' }}
                       >
-                        <option value="all">{tx("Toàn bộ lịch sử", "Full History (All rows)")}</option>
-                        <option value="2026-09-01">{tx("Từ 01/09/2026", "Since 2026-09-01")}</option>
-                        <option value="180d">{tx("180 ngày qua", "Last 180 days")}</option>
-                        <option value="90d">{tx("90 ngày qua", "Last 90 days")}</option>
+                        <option value="all">{tx('Toàn bộ lịch sử', 'Full History (All rows)')}</option>
+                        <option value="2026-09-01">{tx('Từ 01/09/2026', 'Since 2026-09-01')}</option>
+                        <option value="180d">{tx('180 ngày qua', 'Last 180 days')}</option>
+                        <option value="90d">{tx('90 ngày qua', 'Last 90 days')}</option>
                       </select>
                     </label>
                     <button
@@ -416,11 +433,11 @@ export function DataSourcesClient({
                             syncIntervalMinutes: syncInterval,
                             minDateCutoff: resolveMinDateCutoff(),
                           },
-                          `Synced live Google Sheet (${tpl.code}) into PostgreSQL.`,
+                          tx(`Đã đồng bộ trực tiếp Google Sheet (${tpl.code}) vào hệ thống.`, `Synced live Google Sheet (${tpl.code}) into PostgreSQL.`),
                         )
                       }
                     >
-                      {busy === `live:${tpl.code}` ? 'Syncing Google Sheet...' : 'Verify & Sync Live URL'}
+                      {busy === `live:${tpl.code}` ? tx('Đang đồng bộ...', 'Syncing Google Sheet...') : tx('Xác minh & Đồng bộ URL', 'Verify & Sync Live URL')}
                     </button>
                     {localAvail[tpl.code] && (
                       <button
@@ -435,11 +452,11 @@ export function DataSourcesClient({
                               templateCode: tpl.code,
                               minDateCutoff: resolveMinDateCutoff(),
                             },
-                            `Imported & normalized local EDURA workbook (${tpl.code}) into PostgreSQL.`,
+                            tx(`Đã nhập và chuẩn hóa dữ liệu từ file Excel nội bộ (${tpl.code}).`, `Imported & normalized local EDURA workbook (${tpl.code}).`),
                           )
                         }
                       >
-                        {busy === `xlsx:${tpl.code}` ? 'Importing XLSX...' : 'Sync Local EDURA XLSX'}
+                        {busy === `xlsx:${tpl.code}` ? tx('Đang nhập Excel...', 'Importing XLSX...') : tx('Đồng bộ từ file Excel nội bộ', 'Sync Local EDURA XLSX')}
                       </button>
                     )}
                   </div>
@@ -447,13 +464,13 @@ export function DataSourcesClient({
                   {dbRow && (
                     <div style={{ padding: '8px 10px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: '0.76rem', color: '#334155' }}>
                       <div>
-                        <strong>Persisted in PostgreSQL:</strong>{' '}
+                        <strong>{tx('Đã lưu trong hệ thống:', 'Persisted in DB:')}</strong>{' '}
                         {Object.entries(dbRow.row_counts ?? {})
-                          .map(([k, v]) => `${k}: ${Number(v).toLocaleString()}`)
+                          .map(([k, v]) => `${k}: ${Number(v).toLocaleString('vi-VN')}`)
                           .join(' · ')}
                       </div>
                       <div style={{ color: '#64748b', marginTop: 2 }}>
-                        Source: <code>{dbRow.source_kind}</code> · Max date: <strong>{dbRow.source_max_date ?? '—'}</strong> · Last synced: {dbRow.last_synced_at?.slice(0, 19).replace('T', ' ') ?? '—'} UTC
+                        {tx('Nguồn:', 'Source:')} <code>{dbRow.source_kind}</code> · {tx('Dữ liệu đến ngày:', 'Max date:')} <strong>{formatViDate(dbRow.source_max_date)}</strong> · {tx('Đồng bộ lúc:', 'Last synced:')} {dbRow.last_synced_at?.slice(0, 19).replace('T', ' ') ?? '—'} UTC
                       </div>
                     </div>
                   )}
@@ -524,7 +541,7 @@ export function DataSourcesClient({
                     {formatViVnd(coverage.payments.unallocatedAmount)}
                   </div>
                   <div style={{ fontSize: '0.72rem', color: coverage.payments.balanced ? '#047857' : '#b91c1c' }}>
-                    Tổng: {formatViVnd(coverage.payments.totalAmount)} · Delta: {coverage.payments.reconciliationDelta} ₫ ({coverage.payments.balanced ? 'BALANCED' : 'MISMATCH'})
+                    Tổng: {formatViVnd(coverage.payments.totalAmount)} · Độ lệch: {coverage.payments.reconciliationDelta} ₫ ({coverage.payments.balanced ? tx('Cân bằng', 'BALANCED') : tx('Có độ lệch', 'MISMATCH')})
                   </div>
                 </div>
               </div>
@@ -559,7 +576,7 @@ export function DataSourcesClient({
           <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
             <h2 style={{ margin: '0 0 8px', fontSize: '1rem' }}>{tx('Đối chiếu mã theo dõi và phân loại kinh doanh', 'Ad Tracking & Business Classification Map')}</h2>
           <p style={{ margin: '0 0 12px', fontSize: '0.8rem', color: '#64748b' }}>
-            Tier 1/3 exact matches auto-verify. Tier 5/6 suggestions never allocate revenue until confirmed by Owner below.
+            {tx('Các mã khớp chính xác (Bậc 1–3) tự động xác thực. Các gợi ý mơ hồ (Bậc 5–6) chỉ được phân bổ doanh thu sau khi bạn xác nhận bên dưới.', 'Tier 1/3 exact matches auto-verify. Tier 5/6 suggestions never allocate revenue until confirmed by Owner below.')}
           </p>
           <div className="v5-table-wrap">
             <table className="v5-table">
@@ -589,9 +606,9 @@ export function DataSourcesClient({
                       </td>
                       <td><PlatformBadge platform={row.provider} /></td>
                       <td style={{ fontSize: '0.78rem' }}>
-                        {row.ad_name ?? row.ad_id ?? row.campaign_id ?? <span style={{ color: '#94a3b8' }}>Unlinked</span>}
+                        {row.ad_name ?? row.ad_id ?? row.campaign_id ?? <span style={{ color: '#94a3b8' }}>{tx('Chưa liên kết', 'Unlinked')}</span>}
                       </td>
-                      <td>Tier {row.match_tier} ({Math.round((row.confidence ?? 0) * 100)}%)</td>
+                      <td>{tx('Bậc', 'Tier')} {row.match_tier} ({Math.round((row.confidence ?? 0) * 100)}%)</td>
                       <td style={{ fontSize: '0.78rem' }}>
                         {row.product_code.toUpperCase()} · {row.market_code.toUpperCase()} · {row.marketer_code ?? '—'}
                       </td>

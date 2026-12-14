@@ -20,6 +20,8 @@ import {
 import { useLocale } from '@/lib/i18n/vi';
 import { adsMetricLabel, adsBreakdownLabel } from '@/lib/i18n/ads';
 import type { V5QueryResponse, V5SavedReport } from '@/lib/marcom-v5';
+import { viDate } from '@/lib/cloud/business-report';
+import { ViDateInput } from '@/components/v5/vi-date-input';
 import {
   ColumnSelectorModal,
   ComparisonBarChart,
@@ -558,22 +560,30 @@ export function ReportsBuilderClient({
                 ))}
               </select>
 
-              <div className="v5-date-pair">
-                <input
-                  type="date"
-                  aria-label={tx("Từ ngày", "Report date from")}
-                  value={cfg.dateFrom}
-                  onChange={(e) => updateCfg((p) => ({ ...p, datePreset: 'custom', dateFrom: e.target.value }))}
-                  style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-                />
-                <input
-                  type="date"
-                  aria-label={tx("Đến ngày", "Report date to")}
-                  value={cfg.dateTo}
-                  onChange={(e) => updateCfg((p) => ({ ...p, datePreset: 'custom', dateTo: e.target.value }))}
-                  style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-                />
-              </div>
+              {cfg.datePreset === 'custom' ? (
+                <div className="v5-date-pair">
+                  <ViDateInput
+                    ariaLabel={tx("Từ ngày", "Report date from")}
+                    value={cfg.dateFrom}
+                    onChange={(iso) => updateCfg((p) => ({ ...p, datePreset: 'custom', dateFrom: iso }))}
+                  />
+                  <span style={{ fontSize: '0.78rem', color: '#64748b' }}>→</span>
+                  <ViDateInput
+                    ariaLabel={tx("Đến ngày", "Report date to")}
+                    value={cfg.dateTo}
+                    onChange={(iso) => updateCfg((p) => ({ ...p, datePreset: 'custom', dateTo: iso }))}
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="ufb-date-caption"
+                  title="Bấm để chuyển sang Tùy chọn ngày"
+                  onClick={() => updateCfg((p) => ({ ...p, datePreset: 'custom' }))}
+                >
+                  {viDate(cfg.dateFrom)} – {viDate(cfg.dateTo)}
+                </button>
+              )}
 
               <select
                 aria-label={tx("Kỳ so sánh", "Report comparison period")}
@@ -606,7 +616,7 @@ export function ReportsBuilderClient({
                     className={`btn btn-sm ${cfg.viz === v ? 'btn-primary' : 'btn-ghost'}`}
                     onClick={() => setCfg((p) => ({ ...p, viz: v }))}
                   >
-                    {v === 'table' ? 'Table' : v === 'line' ? 'Time-Series Chart' : 'Bar Comparison'}
+                    {v === 'table' ? tx('Bảng dữ liệu', 'Table') : v === 'line' ? tx('Biểu đồ xu hướng', 'Time-Series Chart') : tx('So sánh cột', 'Bar Comparison')}
                   </button>
                 ))}
               </div>

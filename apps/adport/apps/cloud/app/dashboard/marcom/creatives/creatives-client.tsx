@@ -14,7 +14,8 @@ import { useLocale } from '@/lib/i18n/vi';
 import { adsMetricLabel } from '@/lib/i18n/ads';
 import type { V5AdsRow, V5QueryResponse } from '@/lib/marcom-v5';
 import { PlatformBadge, StatusBadge } from '@/components/v5/ads-ui-primitives';
-import { AskAiButton } from '@/components/v7/global-copilot';
+import { viDate } from '@/lib/cloud/business-report';
+import { ViDateInput } from '@/components/v5/vi-date-input';
 
 const COMPARE_METRICS = [
   ...REQUIRED_ADS_METRICS, 'impressions', 'ctr', 'cpc', 'cpm',
@@ -108,10 +109,6 @@ export function CreativesClient({
           </p>
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-          <AskAiButton
-            label={tx('Hỏi AI về mẫu quảng cáo', 'Ask AI about creatives')}
-            prompt={`Phân tích hiệu quả của các mẫu quảng cáo hàng đầu và nhận diện dấu hiệu giảm CTR hoặc tỷ lệ xem đoạn mở đầu trong khoảng ${dateFrom} đến ${dateTo}.`}
-          />
           <button type="button" className={`btn btn-sm ${viewMode === 'grid' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setViewMode('grid')}>
             Dạng lưới
           </button>
@@ -185,30 +182,16 @@ export function CreativesClient({
             ))}
           </select>
 
-          {datePreset === 'custom' && (
-            <>
-              <input
-                type="date"
-                aria-label={tx("Ngày bắt đầu", "Creative date from")}
-                value={dateFrom}
-                onChange={(e) => {
-                  setDatePreset('custom');
-                  setDateFrom(e.target.value);
-                }}
-                style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-              />
+          {datePreset === 'custom' ? (
+            <div className="v5-date-pair">
+              <ViDateInput ariaLabel={tx("Ngày bắt đầu", "Creative date from")} value={dateFrom} onChange={(iso) => { setDatePreset('custom'); setDateFrom(iso); }} />
               <span style={{ fontSize: '0.78rem', color: '#64748b' }}>→</span>
-              <input
-                type="date"
-                aria-label={tx("Ngày kết thúc", "Creative date to")}
-                value={dateTo}
-                onChange={(e) => {
-                  setDatePreset('custom');
-                  setDateTo(e.target.value);
-                }}
-                style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-              />
-            </>
+              <ViDateInput ariaLabel={tx("Ngày kết thúc", "Creative date to")} value={dateTo} onChange={(iso) => { setDatePreset('custom'); setDateTo(iso); }} />
+            </div>
+          ) : (
+            <button type="button" className="ufb-date-caption" title="Bấm để chuyển sang Tùy chọn ngày" onClick={() => setDatePreset('custom')}>
+              {viDate(dateFrom)} – {viDate(dateTo)}
+            </button>
           )}
 
           <select
@@ -296,22 +279,22 @@ export function CreativesClient({
             const isCompared = compareIds.includes(key);
             return (
               <article key={key} className="v5-creative-card" data-selected={isCompared ? 'true' : undefined}>
-                <div className="v5-creative-thumb">
-                  {cr.thumbnail_url ? (
+                {cr.thumbnail_url ? (
+                  <div className="v5-creative-thumb">
                     <img src={cr.thumbnail_url} alt={cr.name} />
-                  ) : (
-                    <div style={{ padding: 14, textAlign: 'center', fontSize: '0.78rem', color: '#94a3b8' }}>
-                      <div style={{ fontWeight: 700, color: '#e2e8f0', marginBottom: 4 }}>{cr.ad_format ?? tx('Mẫu quảng cáo', 'Ad creative')}</div>
-                      {tx("Chưa có ảnh xem trước từ nền tảng", "Preview media not returned by provider API")}
-                    </div>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <div className="creative-no-thumb-bar">
+                    <span><strong>{cr.ad_format ?? 'Mẫu quảng cáo'}</strong> · Chưa có ảnh xem trước</span>
+                    <StatusBadge status={cr.status} />
+                  </div>
+                )}
                 <div className="v5-creative-body">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                     <PlatformBadge platform={cr.provider} />
-                    <StatusBadge status={cr.status} />
+                    {cr.thumbnail_url && <StatusBadge status={cr.status} />}
                   </div>
-                  <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#0f172a', lineHeight: 1.3 }}>
+                  <div className="creative-copy-clamp" title={cr.name} style={{ fontWeight: 700, fontSize: '0.86rem', color: '#0f172a' }}>
                     {cr.name}
                   </div>
                   {cr.creative_body && (
