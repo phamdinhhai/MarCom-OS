@@ -497,7 +497,19 @@ export function AdsExplorerClient({
             Phân tích đầy đủ 5 cấp Meta Ads &amp; TikTok Ads ghép phễu kinh doanh C3 → L4 → L8 → Học phí thực thu
           </p>
         </div>}
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div className={embedded ? 'business-embedded-bar' : undefined} style={embedded ? undefined : { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          {embedded && (
+            <input
+              type="search"
+              placeholder={tx("Tìm tên, mã hoặc chiến dịch…", "Search name, ID, campaign...")}
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              style={{ minWidth: 230, flex: '1 1 230px', maxWidth: 320, padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
+            />
+          )}
           {selectedIds.length > 0 && (
             <AskAiButton
               label={`Phân tích ${selectedIds.length} mục đã chọn`}
@@ -527,7 +539,7 @@ export function AdsExplorerClient({
       </div>
 
       {/* Top Toolbar */}
-      <div className="v5-toolbar">
+      {!embedded && <div className="v5-toolbar">
         {!embedded && <div className="v5-toolbar-group">
           <select
             aria-label={tx("Nền tảng", "Platform filter")}
@@ -647,8 +659,8 @@ export function AdsExplorerClient({
             style={{ minWidth: 210, padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
           />
         </div>
-      </div>
-      {scoped && <p id={comparisonNoticeId} role="status">{tx('Chưa hỗ trợ so sánh kỳ cho quảng cáo trong phạm vi báo cáo.', 'Period comparison is not supported for scoped Ads yet.')}</p>}
+      </div>}
+      {scoped && <p id={comparisonNoticeId} className="business-inline-note" role="status">{tx('Chưa hỗ trợ so sánh kỳ cho quảng cáo trong phạm vi báo cáo.', 'Period comparison is not supported for scoped Ads yet.')}</p>}
       {!validRange && <p role="alert">Chọn khoảng ngày hợp lệ (tối đa 367 ngày).</p>}
       {validRange && !scoped && compareMode !== 'none' && !compareRange && <p role="status">Kỳ so sánh phải đứng trước kỳ hiện tại và có cùng số ngày.</p>}
       {compareRange && data?.compareRange?.from === compareRange.from && data.compareRange.to === compareRange.to && !showComparisonDeltas && <p role="status">

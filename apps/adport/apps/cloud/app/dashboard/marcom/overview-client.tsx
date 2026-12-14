@@ -339,7 +339,11 @@ export function OverviewClient({
           return sort.direction === 'asc' ? av - bv : bv - av;
         }) } : block;
         return <section className="business-panel" key={section.key}>
-          <div className="business-section-head"><h2>{config.title}</h2>
+          <div className="business-section-head">
+            <div>
+              <h2>{config.title}</h2>
+              <p className="business-section-hint">Tích chọn dòng để lọc và xem chi tiết quảng cáo tương ứng ngay bên dưới</p>
+            </div>
             <div className="business-inline">
               {section.key === 'marketers' && <BusinessGroups value={marketerExtra} change={setMarketerExtra} allowed={MARKETER_GROUPS} limit={3} />}
               {section.key === 'sales' && <><SaleScopeSelect value={saleScope} change={setSaleScope} />
@@ -358,10 +362,14 @@ export function OverviewClient({
           {block?.pagination && block.pagination.totalRows > block.rows.length && <Link href="/dashboard/marcom/bi">Xem tất cả nhóm trong báo cáo</Link>}
         </section>;
       })}
-      {detail && <div>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={() => setDetail(undefined)}>Bỏ chọn {detail.rows.length} nhóm</button>
-        <EmbeddedAds context={{ ...businessContext, groupBy: detail.groups, scope: detail.scope }} selection={detail.rows} compareRange={compareRange} />
-      </div>}
+      {detail && (
+        <EmbeddedAds
+          context={{ ...businessContext, groupBy: detail.groups, scope: detail.scope }}
+          selection={detail.rows}
+          compareRange={compareRange}
+          onClear={() => setDetail(undefined)}
+        />
+      )}
       {comparison && prior && <div className="business-coverage" aria-label="Độ phủ so sánh">
         <ComparisonCoverage label="Kỳ hiện tại" summary={business.data?.summary} coverage={business.data?.coverage} />
         <ComparisonCoverage label="Kỳ trước" summary={prior.summary} coverage={prior.coverage} />

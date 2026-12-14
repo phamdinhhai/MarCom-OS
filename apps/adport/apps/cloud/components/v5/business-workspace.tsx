@@ -62,8 +62,11 @@ export function BusinessDateControls({ range, change }: { range: BusinessContext
     }}>
       {DATE_PRESETS.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
     </select>
-    <label>Từ ngày <input type="date" value={range.from} onChange={(e) => { setPreset('custom'); change({ ...range, from: e.target.value }); }} /></label>
-    <label>Đến ngày <input type="date" value={range.to} onChange={(e) => { setPreset('custom'); change({ ...range, to: e.target.value }); }} /></label>
+    <div className="v5-date-pair">
+      <input type="date" aria-label="Từ ngày" value={range.from} onChange={(e) => { setPreset('custom'); change({ ...range, from: e.target.value }); }} />
+      <span style={{ fontSize: '0.78rem', color: '#64748b' }}>→</span>
+      <input type="date" aria-label="Đến ngày" value={range.to} onChange={(e) => { setPreset('custom'); change({ ...range, to: e.target.value }); }} />
+    </div>
   </>;
 }
 
@@ -79,7 +82,7 @@ export function BusinessSummary({ summary, metrics }: { summary?: BusinessReport
     {Object.entries(METRIC_CATEGORIES).map(([category, items]) => {
       const selected = metrics.filter((key) => items.includes(key));
       if (!selected.length) return null;
-      return <div key={category} className="business-summary-group"><h3>{category}</h3>
+      return <div key={category} className={category === 'Tài chính' ? 'business-summary-group is-primary' : 'business-summary-group'}><h3>{category}</h3>
         <dl>{selected.map((key) => <div key={key}><dt>{businessMetricLabel(key)}</dt><dd><BusinessValue row={summary ?? {}} metric={key} /></dd></div>)}</dl>
       </div>;
     })}
@@ -98,19 +101,34 @@ export function BusinessCoverage({ report }: { report?: BusinessReport }) {
     ...(coverage?.sources ?? []).flatMap((source) => source.source_max_date ? [`${source.template_code} · Dữ liệu đến ${viDate(source.source_max_date)}`] : []),
   ];
   return <div className="business-coverage">
-    <span>Chi tiêu theo ngày quảng cáo · Học phí theo ngày thanh toán · Phễu theo cohort contact</span>
-    {report?.summary.currency && typeof report.summary.currency === 'string' ? <span>{report.summary.currency}</span> : null}
-    {report?.asOfDate && <span>Chốt cohort {viDate(report.asOfDate)}</span>}
-    <span>KPI theo chính sách áp dụng</span>
-    {notes.length > 0 && <details><summary>Phạm vi và độ phủ ({notes.length})</summary><ul>{notes.map((note) => <li key={note}>{note}</li>)}</ul></details>}
+    <span>Chi tiêu theo ngày Ads · Học phí theo ngày thanh toán · Phễu theo cohort contact</span>
+    {report?.summary.currency && typeof report.summary.currency === 'string' ? <span className="business-meta-pill">{report.summary.currency}</span> : null}
+    {report?.asOfDate && <span className="business-meta-pill">Chốt cohort {viDate(report.asOfDate)}</span>}
+    <span className="business-kpi-legend" title="PL <28% / 28–30% / >30% · Giá C2B <70k / 70–90k / >90k · Giá C3 <180k / 180–200k / >200k">
+      <i className="is-good">●</i> Đạt
+      <i className="is-warn">●</i> Theo dõi
+      <i className="is-bad">●</i> Vượt ngưỡng
+    </span>
+    {notes.length > 0 && <details><summary>Độ phủ nguồn ({notes.length})</summary><ul>{notes.map((note) => <li key={note}>{note}</li>)}</ul></details>}
   </div>;
 }
 
-export function EmbeddedAds({ context, selection, compareRange }: { context: BusinessContext; selection: Selection[]; compareRange?: BusinessContext['dateRange'] | null }) {
+export function EmbeddedAds({ context, selection, compareRange, onClear }: {
+  context: BusinessContext; selection: Selection[]; compareRange?: BusinessContext['dateRange'] | null; onClear?: () => void;
+}) {
   const scopeLabel = selection.map((row) => Object.keys(row).map((field) => dimensionLabel(field as Dimension, row)).join(' / ')).join(' · ');
-  return <section className="business-panel business-detail" aria-label="Chi tiết quảng cáo">
-    <div className="business-section-head"><h2>Chi tiết quảng cáo</h2>
-      <span>{scopeLabel || 'Toàn bộ phạm vi báo cáo'}</span></div>
+  return <section className="business-panel business-detail" id="business-embedded-ads-section" aria-label="Chi tiết quảng cáo">
+    <div className="business-section-head">
+      <div className="business-inline">
+        <h2>Chi tiết quảng cáo</h2>
+        <span className={scopeLabel ? 'business-scope-pill is-filtered' : 'business-scope-pill'}>
+          {scopeLabel ? `Đang lọc: ${scopeLabel}` : 'Toàn bộ phạm vi báo cáo'}
+        </span>
+      </div>
+      {onClear && selection.length > 0 && (
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClear}>Bỏ chọn ({selection.length}) ×</button>
+      )}
+    </div>
     <AdsExplorerClient key={JSON.stringify([context, selection, compareRange])} initialData={null} initialSavedPresets={[]} initialLevel="ad"
       initialFrom={context.dateRange.from} initialTo={context.dateRange.to} embedded={{ context, selection, compareRange }} />
   </section>;
@@ -238,6 +256,18 @@ export function BusinessWorkspace({ initialFrom, initialTo }: { initialFrom: str
         <AskAiButton label="Phân tích với Copilot" prompt={`Phân tích cấu hình báo cáo EDURA này: ${JSON.stringify(payload)}.`} />
       </div>
     </div>
+    <div className="business-presets" role="group" aria-label="Mẫu báo cáo nhanh">
+      {PRESETS.map((preset) => {
+        const active = context.scope === preset.scope && JSON.stringify(context.groupBy) === JSON.stringify(preset.groupBy);
+        return <button key={preset.name} type="button" className={active ? 'business-chip is-active' : 'business-chip'}
+          aria-pressed={active}
+          onClick={() => {
+            updateContext({ scope: preset.scope, groupBy: preset.groupBy, metricConditions: undefined });
+            setMetrics(preset.metrics);
+            setSort(preset.scope === 'marketing' ? defaultSort : { field: 'l1', direction: 'desc' });
+          }}>{preset.name}</button>;
+      })}
+    </div>
     <div className="v5-toolbar business-inline">
       <BusinessDateControls range={context.dateRange} change={(dateRange) => {
         const nextValid = isBusinessDateRange(dateRange);
@@ -245,25 +275,21 @@ export function BusinessWorkspace({ initialFrom, initialTo }: { initialFrom: str
           compareRange: context.compareRange && nextValid ? resolveComparisonRange(dateRange.from, dateRange.to, 'prev_period') : null });
         if (nextValid) updateGlobal({ dateRange });
       }} />
-      <select aria-label="Mẫu báo cáo" value="" onChange={(e) => {
-        const preset = PRESETS[Number(e.target.value)];
-        if (!preset) return;
-        updateContext({ scope: preset.scope, groupBy: preset.groupBy, metricConditions: undefined });
-        setMetrics(preset.metrics); setSort(preset.scope === 'marketing' ? defaultSort : { field: 'l1', direction: 'desc' });
-      }}><option value="" disabled>Mẫu báo cáo</option>{PRESETS.map((preset, index) => <option value={index} key={preset.name}>{preset.name}</option>)}</select>
       {context.scope !== 'marketing' && <SaleScopeSelect value={context.scope} change={(scope) => updateContext({ scope })} />}
       <select aria-label="Báo cáo đã lưu" value="" onChange={(e) => {
         const item = saved.find((value) => value.id === e.target.value);
         if (item) restore(item.config, 'Cấu hình báo cáo đã lưu không hợp lệ. Báo cáo hiện tại không thay đổi.');
       }}><option value="" disabled>Báo cáo đã lưu ({saved.length})</option>{saved.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
       <details className="business-picker"><summary>Lưu hoặc xuất</summary>
-        <div className="business-inline"><input aria-label="Tên báo cáo" value={saveName} onChange={(e) => setSaveName(e.target.value)} />
-          <button type="button" className="btn btn-sm btn-primary" disabled={!saveName.trim() || busy || !valid} onClick={() => void runFileAction()}>Lưu báo cáo</button>
+        <div className="business-picker-popover">
+          <div className="business-inline"><input aria-label="Tên báo cáo" placeholder="Đặt tên chế độ xem..." value={saveName} onChange={(e) => setSaveName(e.target.value)} />
+            <button type="button" className="btn btn-sm btn-primary" disabled={!saveName.trim() || busy || !valid} onClick={() => void runFileAction()}>Lưu báo cáo</button>
+          </div>
+          <div className="business-inline" style={{ marginTop: 8 }}>{(['csv', 'xlsx'] as const).flatMap((format) => [true, false].map((all) => (
+            <button key={`${format}-${all}`} type="button" className="btn btn-sm btn-ghost" disabled={busy || !report.data}
+              onClick={() => void runFileAction(format, all)}>{format.toUpperCase()} · {all ? 'Tất cả kết quả' : 'Trang hiện tại'}</button>
+          )))}</div>
         </div>
-        <div className="business-inline">{(['csv', 'xlsx'] as const).flatMap((format) => [true, false].map((all) => (
-          <button key={`${format}-${all}`} type="button" className="btn btn-sm btn-ghost" disabled={busy || !report.data}
-            onClick={() => void runFileAction(format, all)}>{format.toUpperCase()} · {all ? 'Tất cả kết quả' : 'Trang hiện tại'}</button>
-        )))}</div>
       </details>
       <BusinessFilters key={restoreVersion} values={context.filters} options={report.options} allowed={allowed} change={(filters) => {
         updateContext({ filters });
@@ -296,7 +322,7 @@ export function BusinessWorkspace({ initialFrom, initialTo }: { initialFrom: str
         </>}
       </div>
     </section>
-    {valid && payload && <EmbeddedAds context={payload} selection={selection} compareRange={context.compareRange} />}
+    {valid && payload && <EmbeddedAds context={payload} selection={selection} compareRange={context.compareRange} onClear={() => setSelection([])} />}
     <BusinessTrend trend={trend} change={setTrend} rows={report.data?.trend?.rows ?? []} range={context.dateRange} allowed={allowed}
       comparison={context.compareRange ? { range: context.compareRange, rows: report.data?.trend?.comparisonRows ?? [] } : undefined}
       toggleComparison={validRange ? (enabled) => updateContext({ compareRange: enabled

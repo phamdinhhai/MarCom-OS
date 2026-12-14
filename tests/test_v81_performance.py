@@ -261,3 +261,28 @@ def test_comparison_does_not_fill_a_missing_day_with_a_partial_spend_total():
     previous = result["comparison"]["summary"]
     assert previous["coverage"]["adsDays"] == {"meta": 1}
     assert previous["spend"] is None and previous["cost_per_c3"] is None
+
+
+def test_succeeded_sync_ledger_covers_zero_delivery_days_for_paused_platform():
+    def customize(data):
+        # Meta only delivered on day 1 (day 2 paused), while TikTok delivered on both days;
+        # sync_ledger proves Meta was successfully synced across the full 2-day window.
+        data["v_ad_fact_daily"] = [
+            row for row in data["v_ad_fact_daily"] if not (row["provider"] == "meta" and row["report_date"] == "2026-12-02")
+        ] + [
+            {"provider": "tiktok", "account_id": "tt-acc", "entity_id": "tt-acc", "entity_level": "account",
+             "report_date": "2026-12-01", "spend": 100_000, "impressions": 100, "reach": 80, "clicks": 10, "currency": "VND", "source_type": "live"},
+            {"provider": "tiktok", "account_id": "tt-acc", "entity_id": "tt-acc", "entity_level": "account",
+             "report_date": "2026-12-02", "spend": 100_000, "impressions": 100, "reach": 80, "clicks": 10, "currency": "VND", "source_type": "live"},
+        ]
+        data["v_live_sync_ledger"] = [
+            {"provider": "meta", "status": "succeeded", "window_start": "2026-12-01", "window_end": "2026-12-02", "created_at": "2026-12-03T00:00:00Z"},
+            {"provider": "tiktok", "status": "succeeded", "window_start": "2026-12-01", "window_end": "2026-12-02", "created_at": "2026-12-03T00:00:00Z"},
+        ]
+
+    report = _report(customize=customize)
+    summary = report["summary"]
+    assert summary["coverage"]["adsComplete"] is True
+    assert summary["spend"] == 380_000
+    assert summary["cost_per_c3"] == 190_000
+    assert summary["kpi"]["cost_per_c3"]["status"] == "WARNING"

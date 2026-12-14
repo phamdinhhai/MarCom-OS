@@ -2,8 +2,9 @@
 
 ## Checkpoint 2026-12-14 · V81-01 · REVIEW
 
-- Phiên 14/12: sao lưu DB (76,06 MB), áp migration `20261212000100`, sửa phân loại Ads theo cây Ad/Ad Set/Campaign (519/519 Ads live), C1/C2 hiển thị theo ADR-0013, độ phủ chi tiêu theo ngày đã đồng bộ. Python 79/79, `tsc` 0 lỗi, build đạt, E2E có đăng nhập qua `scratch/verify_v81_e2e.py` (0 console/page/5xx), ảnh trong `docs/evidence/V8-1/`.
-- Việc tiếp: (1) kiểm tra vì sao Meta Ads không đồng bộ sau 09/12 (TikTok và 2 Sheets đã tới 14/12); (2) Owner xác nhận ARPU, C2, bảng Page; (3) QA nhiều bước các tương tác bộ lọc/biểu đồ trên dữ liệu live; (4) Owner UAT. Không ghi quảng cáo, không bật AI thay Owner.
+- Phiên 14/12 (hoàn thiện V8.1 & UI/UX polish): sao lưu DB (`76,06 MB`), áp migration `20261212000100`, sửa `classify_ad_hierarchy` (519/519 Ads live + dọn 362 `mess` trong `ad_tracking_map` về `0` lỗi), đọc `v_live_sync_ledger` cho độ phủ chi tiêu (`224.907.562 ₫` Chi tiêu, `1.129.152.036 ₫` Thực thu, `PL 27,58%` xanh, `Giá C2B 76.162 ₫` vàng, `Giá C3 197.982 ₫` vàng trên cửa sổ live `15/11–14/12`), bổ sung biểu đồ chuẩn hóa `% mốc đầu kỳ` + legend bấm bật/tắt, 9 Preset 1 chạm và nâng cấp toàn diện styling/popover/drill-down nội tuyến.
+- Kiểm thử: Python `80/80` PASS, `tsc` `0` lỗi, Vitest `46/46` PASS, `next build` PASS, live XLSX export đủ 3 màu KPI, Playwright Chromium Desktop & Tablet (`console_errors=0, page_errors=0, http_5xx=0`, ảnh `docs/evidence/V8-1/v81-01..05-*.png`).
+- Việc chờ Owner: nghiệm thu UAT chính thức tại `http://localhost:3110/dashboard/marcom` (`V81-01`/`V8-07`), xác nhận danh mục tên Page / ARPU nếu cần đổi, cấu hình AI key trong `/dashboard/marcom/settings`, và cấp quyền ghi Ads (`V7-07` giữ Read-Only mặc định).
 
 ## Checkpoint 2026-12-12 · V81-01 · IN_PROGRESS (lịch sử)
 

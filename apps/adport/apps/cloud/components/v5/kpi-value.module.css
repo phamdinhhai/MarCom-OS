@@ -1,23 +1,31 @@
 .value {
-  display: inline-block;
-  border-radius: 0.25rem;
-  padding: 0.12rem 0.4rem;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  padding: 2px 7px;
   background: #f1f5f9;
+  border: 1px solid #e2e8f0;
   color: #475569;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
 }
 
 .value[data-kpi-status='GOOD'] {
   background: #e5f4ea;
+  border-color: #bbf7d0;
   color: #166534;
 }
 
 .value[data-kpi-status='WARNING'] {
   background: #fff3cd;
+  border-color: #fde68a;
   color: #92600b;
 }
 
 .value[data-kpi-status='BAD'] {
   background: #fde8e7;
+  border-color: #fecaca;
   color: #b91c1c;
 }
 

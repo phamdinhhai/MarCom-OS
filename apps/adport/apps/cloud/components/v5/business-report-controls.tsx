@@ -27,25 +27,29 @@ export function BusinessMetricPicker({ value, change, defaults, label = 'Chọn 
   return (
     <details className="business-picker">
       <summary>{label} ({value.length})</summary>
-      <input type="search" aria-label="Tìm chỉ số" placeholder="Tìm chỉ số" value={search} onChange={(e) => setSearch(e.target.value)} />
-      <button type="button" className="btn btn-sm btn-ghost" onClick={() => change(defaults)}>Khôi phục mặc định</button>
-      <div className="business-picker-options">
-        {Object.entries(METRIC_CATEGORIES).map(([category, metrics]) => {
-          const matches = metrics.filter((key) => (!allowed || allowed.includes(key))
-            && `${key} ${businessMetricLabel(key)}`.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')));
-          if (!matches.length) return null;
-          return <fieldset key={category}><legend>{category}</legend>{matches.map((key) => (
-            <label key={key}><input type="checkbox" checked={value.includes(key)} onChange={(e) => change(e.target.checked ? [...value, key] : value.filter((v) => v !== key))} /> {businessMetricLabel(key)}</label>
-          ))}</fieldset>;
-        })}
+      <div className="business-picker-popover">
+        <div className="business-inline">
+          <input type="search" aria-label="Tìm chỉ số" placeholder="Tìm chỉ số..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => change(defaults)}>Khôi phục mặc định</button>
+        </div>
+        <div className="business-picker-options">
+          {Object.entries(METRIC_CATEGORIES).map(([category, metrics]) => {
+            const matches = metrics.filter((key) => (!allowed || allowed.includes(key))
+              && `${key} ${businessMetricLabel(key)}`.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')));
+            if (!matches.length) return null;
+            return <fieldset key={category}><legend>{category}</legend>{matches.map((key) => (
+              <label key={key}><input type="checkbox" checked={value.includes(key)} onChange={(e) => change(e.target.checked ? [...value, key] : value.filter((v) => v !== key))} /> {businessMetricLabel(key)}</label>
+            ))}</fieldset>;
+          })}
+        </div>
+        <ol className="business-column-order">
+          {value.map((metric, index) => <li key={metric}>
+            <span>{businessMetricLabel(metric)}</span>
+            <button type="button" disabled={index === 0} aria-label={`Đưa ${businessMetricLabel(metric)} lên`} onClick={() => move(index, -1)}>↑</button>
+            <button type="button" disabled={index === value.length - 1} aria-label={`Đưa ${businessMetricLabel(metric)} xuống`} onClick={() => move(index, 1)}>↓</button>
+          </li>)}
+        </ol>
       </div>
-      <ol className="business-column-order">
-        {value.map((metric, index) => <li key={metric}>
-          <span>{businessMetricLabel(metric)}</span>
-          <button type="button" disabled={index === 0} aria-label={`Đưa ${businessMetricLabel(metric)} lên`} onClick={() => move(index, -1)}>↑</button>
-          <button type="button" disabled={index === value.length - 1} aria-label={`Đưa ${businessMetricLabel(metric)} xuống`} onClick={() => move(index, 1)}>↓</button>
-        </li>)}
-      </ol>
     </details>
   );
 }
@@ -54,14 +58,16 @@ export function BusinessGroups({ value, change, allowed = dimensionKeys, limit =
   value: Dimension[]; change: (next: Dimension[]) => void; allowed?: Dimension[]; limit?: number;
 }) {
   return <details className="business-picker"><summary>{value.length ? value.map((key) => DIMENSIONS[key]).join(' → ') : 'Không phân nhóm'}</summary>
-    <div className="business-picker-options">
-      {allowed.map((key) => <label key={key}><input type="checkbox" checked={value.includes(key)} disabled={!value.includes(key) && value.length >= limit}
-        onChange={(e) => change(e.target.checked ? [...value, key] : value.filter((item) => item !== key))} /> {DIMENSIONS[key]}</label>)}
+    <div className="business-picker-popover">
+      <div className="business-picker-options">
+        {allowed.map((key) => <label key={key}><input type="checkbox" checked={value.includes(key)} disabled={!value.includes(key) && value.length >= limit}
+          onChange={(e) => change(e.target.checked ? [...value, key] : value.filter((item) => item !== key))} /> {DIMENSIONS[key]}</label>)}
+      </div>
+      {value.length > 1 && <ol className="business-column-order">{value.map((key, index) => (
+        <li key={key}><span>{DIMENSIONS[key]}</span><button type="button" disabled={index === 0} aria-label={`Đưa ${DIMENSIONS[key]} lên`}
+          onClick={() => { const next = [...value]; [next[index - 1], next[index]] = [key, next[index - 1]!]; change(next); }}>↑</button></li>
+      ))}</ol>}
     </div>
-    <ol className="business-column-order">{value.map((key, index) => (
-      <li key={key}><span>{DIMENSIONS[key]}</span><button type="button" disabled={index === 0} aria-label={`Đưa ${DIMENSIONS[key]} lên`}
-        onClick={() => { const next = [...value]; [next[index - 1], next[index]] = [key, next[index - 1]!]; change(next); }}>↑</button></li>
-    ))}</ol>
   </details>;
 }
 
@@ -216,7 +222,7 @@ export function BusinessTable({ block, metrics, groupBy, selection, toggle, sort
     <tbody>{block.rows.map((row, index) => {
       const key = Object.fromEntries(groupBy.map((field) => [field, String(row[field] ?? 'unknown')])) as Selection;
       const checked = selection?.some((item) => groupBy.every((field) => item[field] === key[field])) ?? false;
-      return <tr key={row.key ?? `${JSON.stringify(key)}-${index}`}>
+      return <tr key={row.key ?? `${JSON.stringify(key)}-${index}`} className={checked ? 'is-selected' : undefined}>
         {toggle && groupBy.length > 0 && <td><input type="checkbox" aria-label={`Xem Ads · ${groupBy.map((field) => dimensionLabel(field, row)).join(' / ')}`} checked={checked} onChange={() => toggle(key)} /></td>}
         {groupBy.length ? groupBy.map((field) => <th scope="row" key={field}>{dimensionLabel(field, row)}</th>) : <th scope="row">Tổng quan</th>}
         {metrics.map((metric) => <td className="is-num" key={metric}><BusinessValue row={row} metric={metric} /></td>)}

@@ -8,7 +8,7 @@ import {
 import type { KpiEvaluations } from './kpi-value';
 import { BusinessGroups, BusinessMetricPicker } from './business-report-controls';
 
-export type TrendConfig = { grain: Grain; groupBy: Dimension[]; metrics: string[]; view: 'line' | 'bar' | 'combo'; selected?: string[] };
+export type TrendConfig = { grain: Grain; groupBy: Dimension[]; metrics: string[]; view: 'line' | 'bar' | 'combo'; normalized?: boolean; selected?: string[] };
 export const DEFAULT_TREND: TrendConfig = { grain: 'day', groupBy: [], metrics: ['spend', 'collected_revenue', 'c3'], view: 'line' };
 const colors = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
 
@@ -87,51 +87,66 @@ export function BusinessTrend({ trend, change, rows, range, allowed, comparison,
         <select aria-label="Dạng biểu đồ" value={trend.view} onChange={(e) => change({ ...trend, view: e.target.value as TrendConfig['view'] })}>
           <option value="line">Đường</option><option value="bar">Cột</option><option value="combo">Đường và cột</option>
         </select>
-        {toggleComparison && <label><input type="checkbox" checked={Boolean(comparison)} onChange={(e) => toggleComparison(e.target.checked)} /> So kỳ trước</label>}
+        <label className="business-toggle"><input type="checkbox" checked={Boolean(trend.normalized)} onChange={(e) => change({ ...trend, normalized: e.target.checked })} /> Chuẩn hóa (% mốc đầu kỳ)</label>
+        {toggleComparison && <label className="business-toggle"><input type="checkbox" checked={Boolean(comparison)} onChange={(e) => toggleComparison(e.target.checked)} /> So kỳ trước</label>}
         <BusinessGroups value={trend.groupBy} change={(groupBy) => change({ ...trend, groupBy, selected: undefined })} allowed={allowed} limit={3} />
         <BusinessMetricPicker label="Chỉ số biểu đồ" value={trend.metrics} defaults={DEFAULT_TREND.metrics} change={(metrics) => change({ ...trend, metrics })} />
       </div>
     </div>
-    {series.length > 1 && <details className="business-picker">
-      <summary>Chuỗi hiển thị ({visible.length}/{series.length})</summary>
-      <div className="business-picker-options">{series.map((item) => <label key={item.id}>
-        <input type="checkbox" checked={selected.includes(item.id)} onChange={(e) => change({ ...trend, selected: e.target.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id) })} />
-        <span style={{ color: item.color }}> ● </span>{item.label}
-      </label>)}</div>
-    </details>}
+    {series.length > 1 && <div className="business-legend" role="group" aria-label="Chuỗi hiển thị trên biểu đồ">
+      <span className="business-legend-label">Chuỗi ({visible.length}/{series.length}):</span>
+      {series.map((item) => {
+        const active = selected.includes(item.id);
+        return <button key={item.id} type="button" className={active ? 'business-chip is-active' : 'business-chip'}
+          aria-pressed={active}
+          onClick={() => change({ ...trend, selected: active ? selected.filter((id) => id !== item.id) : [...selected, item.id] })}>
+          <span style={{ color: item.color }}>●</span> {item.label}
+        </button>;
+      })}
+    </div>}
+    {trend.normalized && <div className="business-coverage">Chế độ chuẩn hóa: mốc 100% tại điểm dữ liệu hợp lệ đầu tiên của từng chuỗi; rê chuột để xem giá trị thực gốc.</div>}
     {comparison && <div className="business-coverage">
       {compatible ? <>Kỳ trước {viDate(comparison.range.from)} – {viDate(comparison.range.to)} · Căn theo ngày thứ n trong mỗi kỳ</>
         : <>Không thể căn kỳ so sánh. Chọn Theo ngày và dùng hai kỳ có cùng số ngày, không chồng lấn.</>}
     </div>}
     <div className="business-chart-grid">
       {trend.metrics.map((metric) => <TrendPanel key={metric} metric={metric} dates={dates} series={visible}
-        view={trend.view} activeDate={activeDate} hover={setActiveDate} />)}
+        view={trend.view} normalized={Boolean(trend.normalized)} activeDate={activeDate} hover={setActiveDate} />)}
     </div>
   </section>;
 }
 
-function TrendPanel({ metric, dates, series, view, activeDate, hover }: {
+function TrendPanel({ metric, dates, series, view, normalized, activeDate, hover }: {
   metric: string; dates: string[]; series: { id: string; label: string; color: string; points: Map<string, ReportRow>; prior: Map<string, ReportRow> }[];
-  view: TrendConfig['view']; activeDate: string | null; hover: (value: string | null) => void;
+  view: TrendConfig['view']; normalized: boolean; activeDate: string | null; hover: (value: string | null) => void;
 }) {
   const plot = { left: 74, right: 602, top: 13, bottom: 147 };
   const comparable = series.flatMap((item) => [
     { ...item, comparison: false },
     ...(item.prior.size ? [{ ...item, id: `prior:${item.id}`, label: `${item.label} · Kỳ trước`, points: item.prior, comparison: true }] : []),
   ]);
-  const points = comparable.map((item) => ({ ...item, values: dates.map((date) => {
-    const raw = item.points.get(date)?.[metric];
-    return typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
-  }) }));
+  const points = comparable.map((item) => {
+    const rawValues = dates.map((date) => {
+      const raw = item.points.get(date)?.[metric];
+      return typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
+    });
+    const baseIdx = rawValues.findIndex((v) => v !== null && v !== 0);
+    const baseVal = baseIdx >= 0 ? rawValues[baseIdx]! : null;
+    const baseDate = baseIdx >= 0 ? dates[baseIdx]! : null;
+    const values = normalized
+      ? rawValues.map((v) => (v !== null && baseVal ? (v / baseVal) * 100 : null))
+      : rawValues;
+    return { ...item, rawValues, values, baseVal, baseDate };
+  });
   const actual = points.flatMap((item) => item.values).filter((point): point is number => point !== null);
-  const thresholds = series.flatMap((item) => [...item.points.values()].flatMap((row) => {
+  const thresholds = normalized ? [] : series.flatMap((item) => [...item.points.values()].flatMap((row) => {
     const evaluation = (row.kpi as KpiEvaluations | undefined)?.[metric];
     return evaluation && evaluation.lower != null && evaluation.upper != null && evaluation.status !== 'NOT_APPLICABLE'
       ? [[evaluation.lower, evaluation.upper]] : [];
   }));
   const first = thresholds[0];
   const overlay = first && thresholds.every((pair) => pair[0] === first[0] && pair[1] === first[1]) ? first : [];
-  const high = Math.max(0, ...actual, ...overlay);
+  const high = Math.max(normalized ? 100 : 0, ...actual, ...overlay);
   const low = Math.min(0, ...actual, ...overlay);
   const step = (plot.right - plot.left) / Math.max(1, dates.length);
   const x = (index: number) => plot.left + step * (index + 0.5);
@@ -139,14 +154,16 @@ function TrendPanel({ metric, dates, series, view, activeDate, hover }: {
   const barWidth = Math.min(20, step * 0.8 / Math.max(points.length, 1));
   const labelStep = Math.max(1, Math.ceil(dates.length / 6));
   const active = activeDate == null ? -1 : dates.indexOf(activeDate);
+  const formatAxis = (val: number) => normalized ? `${Math.round(val)}%` : businessMetricValue(metric, val);
   return <figure className="business-chart">
-    <figcaption>{businessMetricLabel(metric)} <small>({businessMetricUnit(metric)})</small></figcaption>
+    <figcaption>{businessMetricLabel(metric)} <small>({normalized ? '% so với mốc đầu kỳ' : businessMetricUnit(metric)})</small></figcaption>
     {actual.length ? <svg viewBox="0 0 620 177" role="img" aria-label={`Diễn biến ${businessMetricLabel(metric)}`} onPointerLeave={() => hover(null)}>
       {[0, 1, 2, 3, 4].map((tick) => {
         const value = low + tick * (high - low || 1) / 4;
         return <g key={tick}><line x1={plot.left} x2={plot.right} y1={y(value)} y2={y(value)} stroke="currentColor" opacity=".12" />
-          <text x={plot.left - 6} y={y(value) + 4} textAnchor="end" fontSize="9" fill="currentColor">{businessMetricValue(metric, value)}</text></g>;
+          <text x={plot.left - 6} y={y(value) + 4} textAnchor="end" fontSize="9" fill="currentColor">{formatAxis(value)}</text></g>;
       })}
+      {normalized && <line x1={plot.left} x2={plot.right} y1={y(100)} y2={y(100)} stroke="#64748b" strokeDasharray="3 3"><title>Mốc 100% đầu kỳ</title></line>}
       {overlay.map((value, index) => <line key={index} x1={plot.left} x2={plot.right} y1={y(value)} y2={y(value)}
         stroke={index === 0 ? '#92600b' : '#b91c1c'} strokeDasharray="5 3"><title>{`Ngưỡng ${businessMetricValue(metric, value)}`}</title></line>)}
       {active >= 0 && <line x1={x(active)} x2={x(active)} y1={plot.top} y2={plot.bottom} stroke="currentColor" opacity=".35" />}
@@ -170,8 +187,10 @@ function TrendPanel({ metric, dates, series, view, activeDate, hover }: {
       {active >= 0 && activeDate ? <><strong>{viDate(activeDate)}</strong>
         {points.map((item) => {
           const row = item.points.get(activeDate);
+          const orig = businessMetricValue(metric, item.rawValues[active], typeof row?.currency === 'string' ? row.currency : 'VND');
+          const rel = normalized && item.values[active] !== null ? ` (${item.values[active]!.toFixed(1)}% · gốc ${item.baseDate ? viDate(item.baseDate) : ''})` : '';
           return <span key={item.id}><i style={{ color: item.color }}>●</i> {item.label} {row?.sourceDate ? viDate(row.sourceDate) : ''}
-            {' · '}{businessMetricValue(metric, item.values[active], typeof row?.currency === 'string' ? row.currency : 'VND')}
+            {' · '}{orig}{rel}
             {row?.incompletePeriod === true ? ' · Kỳ chưa đủ ngày' : ''}</span>;
         })}</>
         : <span>Rê chuột để xem giá trị theo kỳ</span>}

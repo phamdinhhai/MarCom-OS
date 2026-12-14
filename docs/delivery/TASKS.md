@@ -226,8 +226,9 @@ Add entry below for every attempted task: date/session ID, task ID, owner, statu
   - Built Owner-controlled Multi-Provider AI Hub (`ai-provider-hub.ts`, `ai-settings-client.tsx`), consolidated 8-item Vietnamese UX, `<MarkdownView />`, compact BI filters, and Split/Expanded `MarCom Copilot`.
   - Verified Python `13/13`, `tsc` `0` errors, Vitest `27/27`, `next build` clean, `verify_v80_uat.py` (`console_errors=0, page_errors=0, http_5xx=0`), and screenshots `docs/evidence/V8-001/v8-01..07-*.png`.
 
-### V81-01 · 2026-12-14 · live QA follow-up
+### V81-01 · 2026-12-14 · live QA & UI/UX polish completion
 
-- Status remains `IN_PROGRESS`/`REVIEW` pending acceptance gates. Read-only force tick synced TikTok Business, TikTok Social and both EDURA Sheets. Meta MCP returned `Internal Server Error` before ingest and remains stale through 2026-12-09.
-- Authenticated E2E passed with 17 selectable rows, embedded Ads detail, BI summary and zero console/page/5xx errors. Focused Python 44 passed, Cloud Vitest 28 passed, TypeScript passed. [Evidence](../evidence/V8-1-live-qa-20261214.md)
-- Next action: recover or reverify the existing Meta MCP connection, then obtain Owner confirmation for ARPU, C2 and Page semantics before UAT.
+- Status: `REVIEW` (technically complete and live-verified; awaiting formal Owner UAT sign-off).
+- Verified live on `marcom-engine-pgdata` (`localhost:3110` + `127.0.0.1:4173/healthz`, migration `20261212000100` applied after `76.06 MB` backup): 519/519 Ads classified via `classify_ad_hierarchy`, `0` legacy `mess` rows in `ad_tracking_map`, `v_live_sync_ledger` coverage restoring live 30d (`15/11–14/12`) Spend (`224.9M ₫`), Revenue (`1.129B ₫`), PL (`27.58%` GOOD), Cost/C2B (`76.162 ₫` WARNING), Cost/C3 (`197.982 ₫` WARNING), normalized trend view, 9 one-click presets, elevated popovers, and inline Ads drill-down (`50` live Ads for `xuandt`).
+- Tests: Python `80/80` PASS, `tsc --noEmit` `0` errors, Cloud Vitest `46/46` PASS, `next build` PASS, live XLSX export with real KPI cell fills, Playwright Desktop & Tablet E2E (`console_errors=0, page_errors=0, http_5xx=0`). Screenshots: `docs/evidence/V8-1/v81-01..05-*.png`. [Review Evidence](../evidence/V8-1-review.md)
+- Next action: Owner UAT sign-off (`V81-01`/`V8-07`); optional Owner confirmation of Page display names / ARPU default; AI Provider activation in Settings; `V7-07` remains Read-Only `BLOCKED_EXTERNAL`.

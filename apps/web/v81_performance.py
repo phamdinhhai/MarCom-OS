@@ -208,6 +208,9 @@ def _fetch_inputs(fetch, token, tenant, start, end, cutoff):
         "events": ("v_contact_level_events", "contact_key,level_code,event_kind,occurred_at,observed_at,evidence", "contact_key,level_code,event_kind", {
             **tenant_filter, "or": f"(and(event_kind.eq.verified_source_date,occurred_at.gte.{start},occurred_at.lte.{cutoff}),and(event_kind.eq.observed_snapshot_change,observed_at.gte.{start},observed_at.lt.{(date.fromisoformat(cutoff) + timedelta(days=1)).isoformat()}))",
         }),
+        "sync_ledger": ("v_live_sync_ledger", "provider,status,window_start,window_end,created_at", "created_at.desc", {
+            **tenant_filter, "provider": "in.(meta,tiktok)", "status": "eq.succeeded",
+        }),
     }
 
     def fetch_input(item):
@@ -742,6 +745,27 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
         sp = _number(fact_row.get("spend"))
         if prov in ACTIVE_PLATFORMS and _window(fact_row, "report_date", start, end) and sp is not None and sp >= 0:
             platform_days[prov].add(fact_row["report_date"][:10])
+    # Succeeded provider sync windows prove zero-delivery days (e.g. paused Meta campaigns) were actually queried
+    # rather than unsynced, so overall spend and KPI badges remain accurate across the full synced range.
+    win_start_dt = date.fromisoformat(start)
+    win_end_dt = date.fromisoformat(end)
+    for job in data.get("sync_ledger") or []:
+        prov = str(job.get("provider") or "").lower()
+        if prov not in ACTIVE_PLATFORMS or job.get("status") != "succeeded":
+            continue
+        w_from, w_to = job.get("window_start"), job.get("window_end")
+        if not w_from or not w_to:
+            continue
+        try:
+            j_from = max(win_start_dt, date.fromisoformat(str(w_from)[:10]))
+            j_to = min(win_end_dt, date.fromisoformat(str(w_to)[:10]))
+        except ValueError:
+            continue
+        if j_from <= j_to:
+            cur = j_from
+            while cur <= j_to:
+                platform_days[prov].add(cur.isoformat())
+                cur += timedelta(days=1)
     synced_platforms = {p for p, observed in platform_days.items() if observed}
     coverage = {
         "sources": data["sources"],

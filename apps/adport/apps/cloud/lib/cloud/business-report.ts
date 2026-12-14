@@ -175,6 +175,7 @@ const chartConfig = z.object({
   groupBy: orderedKeys(dimensionSchema, 3),
   metrics: orderedKeys(metricSchema, REPORT_METRICS.length),
   view: z.enum(['line', 'bar', 'combo']),
+  normalized: z.boolean().optional(),
   // Series IDs come from the chart and may refer to a group outside the current date range.
   selected: z.array(z.string().min(1)).refine((values) => new Set(values).size === values.length).optional(),
 }).refine(({ groupBy, selected }) => !selected || selected.every((id) => {
