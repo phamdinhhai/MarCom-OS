@@ -138,6 +138,10 @@ Kỳ đồng bộ xác minh gần nhất: **`2026-11-15 .. 2026-12-14`** (lưu n
 
 Vui lòng xem trực tiếp bản xem trước tại `http://127.0.0.1:3115/v9-preview` (chạy bằng `python scripts/start_v9_preview.py`), xem bộ ảnh trong `docs/evidence/V9-0-review/screenshots/` và 9 video hành trình trong `docs/evidence/V9-0-review/recordings/`, sau đó xác nhận:
 
-- [ ] **Phê duyệt thiết kế tương tác Gate B (`V9-02`)** để cho phép mở khóa triển khai lát cắt dọc **Gate C (`V9-03..V9-07`)** lên ứng dụng sản xuất.
-- [ ] **Xác nhận bộ mặc định sản phẩm:** (1) Giữ 4 khối Ads cuối Tổng quan trong nhóm thu gọn phía dưới, (2) Marketing mặc định `Ngày tạo C3` kèm chuyển `Ngày lên level` (khác ngày thanh toán) & `Song song 2 chiều`, (3) Khóa đánh giá KPI & đề xuất tối ưu đối xứng cho cả Meta và TikTok khi thiếu độ phủ nguồn, (4) Tạm ẩn nút đổi `EN` bán phần, giữ 100% tiếng Việt & Cohort nhúng không mục sidebar riêng.
+- [x] **4 quyết định chính sách sản phẩm (ĐÃ ĐƯỢC CHỦ SỞ HỮU PHÊ DUYỆT 14/12/2026):**
+  1. Giữ đủ 4 khối Ads cuối Tổng quan (`So sánh Meta và TikTok`, `Hiệu quả theo tài khoản`, `Chiến dịch chi tiêu cao nhất`, `Quảng cáo nổi bật`) trong nhóm thu gọn phía dưới, từng khối tuân thủ đúng bộ lọc hiện tại khi mở rộng.
+  2. Mặc định Marketing theo **`Ngày tạo C3`**; tách rõ 4 chế độ (`Ngày tạo C3`, `Ngày đạt Level`, `Song song hai chiều`, `Ngày thanh toán` — không đồng nhất `Ngày đạt Level` với `Ngày thanh toán`).
+  3. Mở rộng khóa KPI toàn hệ thống (Meta, TikTok, Marketing, Sale, mọi báo cáo) theo đúng 4 nhãn **`Đạt KPI` · `Theo dõi` · `Vượt ngưỡng` · `Chưa đủ dữ liệu`**, kèm nhãn **`Phạm vi tài khoản đã xác minh (không phải toàn nền tảng)`** cho tính toán phạm vi hẹp đã xác thực.
+  4. Tạm ẩn nút đổi ngôn ngữ `EN`, giữ nguyên kiến trúc localization cho tương lai.
+- [ ] **Phê duyệt thiết kế tương tác Gate B (`V9-02`)** sau khi kiểm tra trực tiếp `http://127.0.0.1:3115/v9-preview` + ảnh/video để mở khóa triển khai **Gate C (`V9-03..V9-07`)**.
 - [ ] *(Tùy chọn)* Xác nhận phạm vi tài khoản Meta (`EDA92` / fallback Graph API read-only & danh sách BM Meta thực tế của EDURA).

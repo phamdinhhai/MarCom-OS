@@ -7,7 +7,7 @@
   - **P0 Khóa đánh giá KPI & Rule Engine đối xứng Meta/TikTok:** Cập nhật `mcp-live-runner.ts`, `v81_performance.py`, `v6_bi_engine.py`, `kpi-coverage-guard.ts` — ép `INSUFFICIENT_DATA` và khóa đề xuất tối ưu khi thiếu độ phủ nguồn (trừ khi đã lọc xuống đúng 1 thực thể đã xác thực).
   - **Tenant-safe & Chạy nhẹ không Docker:** Chuyển `/dashboard/marcom/v9-preview/page.tsx` về `listStoredMcpConnections(tenant.organizationId)`; bổ sung `scripts/start_v9_preview.py` mở `http://127.0.0.1:3115/v9-preview` (`MARCOM_V9_PREVIEW_STANDALONE=1`, trả `404` trong sản xuất); mặc định Marketing = **`Ngày tạo C3`**.
   - **Bằng chứng trình duyệt & Kiểm thử:** `tsc` 0 lỗi, Cloud Vitest **50/50**, Python **85/85**, `next build` PASS, Playwright Chrome thật trên `1440×900` / `1280×800` / `768×1024`: **22 ảnh chụp** (`0px` overflow, `0` console/page errors, `above_fold=true` 100%) + **9 video `.mp4` (`J01–J09` 9/9 PASS)** tại `docs/evidence/V9-0-review/` và báo cáo tổng hợp [V9-0-gate-b-review-package.md](../evidence/V9-0-gate-b-review-package.md).
-- **Chặn cổng Gate C:** Đang dừng đúng cổng chờ Chủ sở hữu phê duyệt chính thức **Gate B (`V9-02`)** trước khi triển khai `V9-03..V9-08`.
+- **Chặn cổng Gate C:** 4 quyết định chính sách (4 khối Tổng quan thu gọn theo bộ lọc, `Ngày tạo C3` / `Ngày đạt Level` / `Song song hai chiều` / `Ngày thanh toán`, 4 nhãn KPI chuẩn toàn hệ thống, tạm ẩn `EN` giữ `lib/i18n/`) **ĐÃ CHỐT**. Đang dừng đúng cổng chờ Chủ sở hữu phê duyệt chính thức **Gate B (`V9-02`)** trước khi triển khai `V9-03..V9-08`.
 
 ## Checkpoint 2026-12-14 · V9.0 Gate A (`V9-01`) & Gate B Preview (`V9-02`) · REVIEW (Chờ Owner duyệt trước Gate C)
 

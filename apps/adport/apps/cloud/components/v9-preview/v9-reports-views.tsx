@@ -16,6 +16,7 @@ import { evaluateGuardedKpi } from '@/lib/cloud/kpi-coverage-guard';
 import { CohortConversionPanel } from './v9-cohort-panel';
 import { UnifiedGroupPicker } from './v9-group-picker';
 import {
+  AUDITED_16_ACCOUNT_MATRIX,
   V9_DIM_LABELS,
   formatInt,
   formatPct,
@@ -193,22 +194,24 @@ export function OverviewView(props: ReportsCommonProps) {
           <div className="v9-kpi-label">
             <span>PL (%)</span>
             {totals.hasMetaGap ? (
-              <span className="v9-pill v9-pill-warn">Khóa KPI</span>
+              <span className="v9-pill v9-pill-warn" title="Phạm vi chi phí và kết quả không tương thích do Meta có 2 TK bị chặn MCP">
+                Chưa đủ dữ liệu
+              </span>
             ) : (
               <span className="v9-pill v9-pill-good">Đạt KPI</span>
             )}
           </div>
           <div className="v9-kpi-value">{formatPct(totals.pl, 2)}</div>
-          <div className="v9-kpi-sub">Chưa đủ độ phủ nguồn Meta</div>
+          <div className="v9-kpi-sub">Khóa đánh giá khi thiếu dữ liệu nguồn</div>
         </div>
 
         <div className="v9-kpi-cell">
           <div className="v9-kpi-label">
             <span>Giá C3 bình quân</span>
-            <span className="v9-pill v9-pill-bad">TikTok vượt KPI</span>
+            <span className="v9-pill v9-pill-bad">Vượt ngưỡng</span>
           </div>
           <div className="v9-kpi-value">{formatVnd(totals.costPerC3)}</div>
-          <div className="v9-kpi-sub">TikTok: 262.743 đ · KPI ≤ 220k</div>
+          <div className="v9-kpi-sub">TikTok: 262.743 đ · KPI ≤ 200k</div>
         </div>
 
         <div className="v9-kpi-cell">
@@ -488,9 +491,9 @@ export function OverviewView(props: ReportsCommonProps) {
                       <td className="num">{r.c3 > 0 ? formatVnd(r.spend / r.c3) : '—'}</td>
                       <td>
                         {st === 'incomplete' ? (
-                          <span className="v9-pill v9-pill-warn">Chưa đủ độ phủ (Meta 6/8 TK)</span>
+                          <span className="v9-pill v9-pill-warn">Chưa đủ dữ liệu</span>
                         ) : st === 'over_kpi' ? (
-                          <span className="v9-pill v9-pill-bad">Vượt KPI</span>
+                          <span className="v9-pill v9-pill-bad">Vượt ngưỡng</span>
                         ) : (
                           <span className="v9-pill v9-pill-good">Đạt KPI</span>
                         )}
@@ -545,26 +548,27 @@ export function OverviewView(props: ReportsCommonProps) {
         </div>
       </section>
 
-      {/* Row 5: Collapsible protected 4 final blocks from V8.4 */}
-      <section className="v9-card">
+      {/* Row 5: Collapsible protected 4 final blocks — ALL 4 blocks distinct & scoped to active filters */}
+      <section className="v9-card" data-testid="v9-overview-protected-4-blocks">
         <div className="v9-card-header">
           <div>
-            <h3 className="v9-card-title">Chi tiết hiệu suất quảng cáo (4 khối tổng hợp được bảo toàn)</h3>
+            <h3 className="v9-card-title">Chi tiết hiệu suất quảng cáo (4 khối bảo lưu · theo bộ lọc hiện tại)</h3>
             <p className="v9-card-subtitle">
-              Hiệu quả theo kênh · Top chiến dịch · Top quảng cáo · So sánh tài khoản (mặc định thu gọn để giữ Tổng quan gọn)
+              So sánh Meta và TikTok · Hiệu quả theo tài khoản · Chiến dịch chi tiêu cao nhất · Quảng cáo nổi bật
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"
               className="v9-btn v9-btn-sm"
-              onClick={() => onAskCopilot('Giải thích chênh lệch hiệu quả giữa Meta Ads và TikTok Ads trong 30 ngày qua')}
+              onClick={() => onAskCopilot('Giải thích chênh lệch hiệu quả giữa Meta Ads và TikTok Ads trong kỳ đang chọn')}
             >
               Hỏi AI tóm tắt
             </button>
             <button
               type="button"
               className="v9-btn v9-btn-sm"
+              data-testid="v9-toggle-4-blocks"
               onClick={() => setShowProtectedBlocks((v) => !v)}
               aria-expanded={showProtectedBlocks}
             >
@@ -573,69 +577,171 @@ export function OverviewView(props: ReportsCommonProps) {
           </div>
         </div>
         {showProtectedBlocks ? (
-          <div className="v9-card-pad v9-grid-2">
-            <div>
-              <h4 style={{ margin: '0 0 8px', fontSize: 13 }}>1. Hiệu quả theo kênh &amp; độ phủ tài khoản</h4>
-              <table className="v9-table">
-                <thead>
-                  <tr>
-                    <th>Kênh</th>
-                    <th className="num">TK đồng bộ</th>
-                    <th className="num">Chi tiêu</th>
-                    <th className="num">C3</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td style={{ fontWeight: 600 }}>TikTok Ads</td>
-                    <td className="num">5/7 TK</td>
-                    <td className="num">224,12 tr đ</td>
-                    <td className="num">853</td>
-                  </tr>
-                  <tr>
-                    <td style={{ fontWeight: 600 }}>Meta Ads</td>
-                    <td className="num">
-                      <span className="v9-pill v9-pill-warn">1/6 TK</span>
-                    </td>
-                    <td className="num">1,46 tr đ</td>
-                    <td className="num">290</td>
-                  </tr>
-                </tbody>
-              </table>
+          <div className="v9-card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ fontSize: 12, color: 'var(--v9-muted)' }}>
+              Đang áp dụng đúng bộ lọc hiện tại: Kênh{' '}
+              <strong>{context.filters.platform === 'all' ? 'Meta + TikTok' : context.filters.platform === 'tiktok' ? 'TikTok Ads' : 'Meta Ads'}</strong> · Sản phẩm{' '}
+              <strong>{context.filters.product === 'all' ? 'Tất cả' : context.filters.product}</strong> · Kỳ{' '}
+              <strong>{context.dateRange.from} → {context.dateRange.to}</strong>
             </div>
-            <div>
-              <h4 style={{ margin: '0 0 8px', fontSize: 13 }}>2. Top chiến dịch &amp; Top quảng cáo (bấm để xem chi tiết)</h4>
-              <table className="v9-table">
-                <thead>
-                  <tr>
-                    <th>Chiến dịch / Quảng cáo</th>
-                    <th className="num">Chi tiêu</th>
-                    <th className="num">C3</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {trackingDetails.slice(0, 3).map((t) => (
-                    <tr key={t.id}>
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{t.campaignName}</div>
-                        <div style={{ fontSize: 11.5, color: 'var(--v9-muted)' }}>{t.adName}</div>
-                      </td>
-                      <td className="num">{formatVnd(t.spend, true)}</td>
-                      <td className="num">{formatInt(t.c3)}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className="v9-btn v9-btn-sm v9-btn-ghost"
-                          onClick={() => onOpenEntityDetail(t.campaignId, t.campaignName)}
-                        >
-                          Chi tiết →
-                        </button>
-                      </td>
+
+            <div className="v9-grid-2">
+              {/* Block 1: So sánh Meta và TikTok */}
+              <div>
+                <h4 style={{ margin: '0 0 8px', fontSize: 13 }}>1. So sánh Meta và TikTok</h4>
+                <table className="v9-table">
+                  <thead>
+                    <tr>
+                      <th>Nền tảng</th>
+                      <th className="num">Chi tiêu</th>
+                      <th className="num">C3</th>
+                      <th>Đánh giá KPI</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {(['tiktok', 'meta'] as const)
+                      .filter((p) => context.filters.platform === 'all' || context.filters.platform === p)
+                      .map((p) => {
+                        const rows = filteredMkt.filter((r) => r.platform === p);
+                        const sp = rows.reduce((s, r) => s + r.spend, 0);
+                        const c3 = rows.reduce((s, r) => s + r.c3, 0);
+                        const complete = rows.every((r) => r.spendComplete);
+                        return (
+                          <tr key={p}>
+                            <td style={{ fontWeight: 600 }}>{p === 'tiktok' ? 'TikTok Ads' : 'Meta Ads'}</td>
+                            <td className="num">{formatVnd(sp, true)}</td>
+                            <td className="num">{formatInt(c3)}</td>
+                            <td>
+                              {!complete ? (
+                                <span className="v9-pill v9-pill-warn">Chưa đủ dữ liệu</span>
+                              ) : (
+                                <span className="v9-pill v9-pill-bad">Vượt ngưỡng</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Block 2: Hiệu quả theo tài khoản */}
+              <div>
+                <h4 style={{ margin: '0 0 8px', fontSize: 13 }}>2. Hiệu quả theo tài khoản</h4>
+                <table className="v9-table">
+                  <thead>
+                    <tr>
+                      <th>Tài khoản</th>
+                      <th>Nền tảng</th>
+                      <th className="num">Chi tiêu</th>
+                      <th>Trạng thái</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {AUDITED_16_ACCOUNT_MATRIX.filter(
+                      (a) =>
+                        (context.filters.platform === 'all' || a.platform === context.filters.platform) &&
+                        (a.category === 'synced_with_spend' || a.category === 'blocked_provider_mcp'),
+                    )
+                      .slice(0, 5)
+                      .map((acc) => (
+                        <tr key={acc.accountId}>
+                          <td style={{ fontWeight: 600 }}>{acc.accountName}</td>
+                          <td>{acc.platform === 'tiktok' ? 'TikTok' : 'Meta'}</td>
+                          <td className="num">{acc.spend30d === null ? '—' : formatVnd(acc.spend30d, true)}</td>
+                          <td>
+                            {acc.category === 'blocked_provider_mcp' ? (
+                              <span className="v9-pill v9-pill-warn">Chưa đủ dữ liệu</span>
+                            ) : (
+                              <span className="v9-pill v9-pill-good">Đã đồng bộ</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Block 3: Chiến dịch chi tiêu cao nhất */}
+              <div>
+                <h4 style={{ margin: '0 0 8px', fontSize: 13 }}>3. Chiến dịch chi tiêu cao nhất</h4>
+                <table className="v9-table">
+                  <thead>
+                    <tr>
+                      <th>Chiến dịch</th>
+                      <th className="num">Chi tiêu</th>
+                      <th className="num">C3</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {trackingDetails
+                      .filter(
+                        (t) =>
+                          (context.filters.platform === 'all' || t.platform === context.filters.platform) &&
+                          (context.filters.product === 'all' || t.product === context.filters.product),
+                      )
+                      .map((t) => (
+                        <tr key={t.id}>
+                          <td style={{ fontWeight: 600 }}>{t.campaignName}</td>
+                          <td className="num">{formatVnd(t.spend, true)}</td>
+                          <td className="num">{formatInt(t.c3)}</td>
+                          <td>
+                            <button
+                              type="button"
+                              className="v9-btn v9-btn-sm v9-btn-ghost"
+                              onClick={() => onOpenEntityDetail(t.campaignId, t.campaignName)}
+                            >
+                              Chi tiết →
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Block 4: Quảng cáo nổi bật */}
+              <div>
+                <h4 style={{ margin: '0 0 8px', fontSize: 13 }}>4. Quảng cáo nổi bật</h4>
+                <table className="v9-table">
+                  <thead>
+                    <tr>
+                      <th>Quảng cáo (Ad)</th>
+                      <th className="num">Chi tiêu</th>
+                      <th className="num">Click (C2)</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {trackingDetails
+                      .filter(
+                        (t) =>
+                          (context.filters.platform === 'all' || t.platform === context.filters.platform) &&
+                          (context.filters.product === 'all' || t.product === context.filters.product),
+                      )
+                      .map((t) => (
+                        <tr key={`ad-${t.id}`}>
+                          <td>
+                            <div style={{ fontWeight: 600 }}>{t.adName}</div>
+                            <div style={{ fontSize: 11, color: 'var(--v9-muted)' }}>ID: {t.adId}</div>
+                          </td>
+                          <td className="num">{formatVnd(t.spend, true)}</td>
+                          <td className="num">{formatInt(t.clicks)}</td>
+                          <td>
+                            <button
+                              type="button"
+                              className="v9-btn v9-btn-sm v9-btn-ghost"
+                              onClick={() => onOpenEntityDetail(t.campaignId, t.campaignName)}
+                            >
+                              Chi tiết →
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         ) : null}
@@ -911,9 +1017,9 @@ export function MarketingView(props: ReportsCommonProps) {
             onChange={(e) => onUpdateFilters({ kpiStatus: e.target.value as ReportContextV9['filters']['kpiStatus'] })}
           >
             <option value="all">Mọi trạng thái KPI</option>
-            <option value="over_kpi">Vượt ngưỡng KPI</option>
+            <option value="over_kpi">Vượt ngưỡng</option>
             <option value="on_target">Đạt KPI</option>
-            <option value="incomplete">Thiếu chi tiêu nguồn</option>
+            <option value="incomplete">Chưa đủ dữ liệu</option>
           </select>
         </div>
 
@@ -935,8 +1041,8 @@ export function MarketingView(props: ReportsCommonProps) {
               data-testid="v9-mkt-time-basis"
             >
               <option value="c3_created_date">Góc nhìn: Ngày tạo C3 (Mặc định)</option>
-              <option value="level_event_date">Góc nhìn: Ngày lên level (Khác ngày thanh toán)</option>
-              <option value="dual_side_by_side">Góc nhìn: Song song 2 chiều (Nâng cao)</option>
+              <option value="level_event_date">Góc nhìn: Ngày đạt Level (Chuyển đổi trong kỳ)</option>
+              <option value="dual_side_by_side">Góc nhìn: Song song hai chiều (Đối chiếu sâu)</option>
             </select>
           </div>
         ) : null}
@@ -1041,11 +1147,11 @@ export function MarketingView(props: ReportsCommonProps) {
                       <>
                         <th className="num">L4 (Ngày C3)</th>
                         <th className="num">L8 (Ngày C3)</th>
-                        <th className="num">L4 (Lên level)</th>
-                        <th className="num" title="Nguồn hiện chưa lưu mốc ngày lên L6 lịch sử">
-                          L6 (Lên level)
+                        <th className="num">L4 (Đạt Level)</th>
+                        <th className="num" title="Nguồn hiện chưa lưu mốc ngày đạt L6 lịch sử">
+                          L6 (Đạt Level)
                         </th>
-                        <th className="num">L8 (Lên level)</th>
+                        <th className="num">L8 (Đạt Level)</th>
                       </>
                     ) : context.marketingTimeBasis === 'c3_created_date' ? (
                       <>
@@ -1055,11 +1161,11 @@ export function MarketingView(props: ReportsCommonProps) {
                       </>
                     ) : (
                       <>
-                        <th className="num">L4</th>
-                        <th className="num" title="Nguồn chưa ghi ngày lên L6 lịch sử">
-                          L6
+                        <th className="num">L4 (Đạt Level)</th>
+                        <th className="num" title="Nguồn chưa ghi ngày đạt L6 lịch sử">
+                          L6 (Đạt Level)
                         </th>
-                        <th className="num">L8</th>
+                        <th className="num">L8 (Đạt Level)</th>
                       </>
                     )}
                     <th className="num">Thực thu</th>
@@ -1138,12 +1244,12 @@ export function MarketingView(props: ReportsCommonProps) {
                             {status === 'incomplete' ? (
                               <span
                                 className="v9-pill v9-pill-warn"
-                                title="Khóa đánh giá Đạt/Vượt KPI và khóa đề xuất tối ưu khi Meta có 2 TK bị chặn MCP (EDA92)"
+                                title="Phạm vi chi phí và kết quả không tương thích (Meta có 2 TK bị chặn MCP). Khóa đánh giá Đạt/Vượt và khóa đề xuất tối ưu."
                               >
-                                Chưa đủ độ phủ (Khóa KPI)
+                                Chưa đủ dữ liệu
                               </span>
                             ) : status === 'over_kpi' ? (
-                              <span className="v9-pill v9-pill-bad">Vượt KPI</span>
+                              <span className="v9-pill v9-pill-bad">Vượt ngưỡng</span>
                             ) : (
                               <span className="v9-pill v9-pill-good">Đạt KPI</span>
                             )}
@@ -1170,7 +1276,10 @@ export function MarketingView(props: ReportsCommonProps) {
                   </span>
                 </h3>
                 <p className="v9-card-subtitle">
-                  Mặc định hiển thị ở cấp <strong>Mã Tracking</strong> — cấp độ có đối soát kinh doanh C3/L4/L8/Thực thu đầy đủ nhất.
+                  Mặc định hiển thị ở cấp <strong>Mã Tracking</strong> — cấp độ có đối soát kinh doanh C3/L4/L8/Thực thu đầy đủ nhất.{' '}
+                  <span className="v9-pill v9-pill-info" style={{ marginLeft: 4 }}>
+                    Phạm vi tài khoản đã xác minh (không phải toàn nền tảng)
+                  </span>
                 </p>
               </div>
               <div className="v9-segmented" role="tablist" aria-label="Chọn cấp độ chi tiết Tracking & Ads">

@@ -1,7 +1,7 @@
 # ADR-0018: V9.0 Product Design Rebaseline, Canonical Sitemap & Workflow-First Interaction Contract
 
 - **Date:** 2026-12-14
-- **Status:** PROPOSED (Gate A complete; Gate B interactive preview pending Owner design approval before Gate C production rollout)
+- **Status:** PROPOSED — Policy Decisions 1–4 Ratified by Owner (2026-12-14); Gate B interactive design review still required before Gate C production rollout
 - **Supersedes (UX/IA/Interaction scope):** Conflicting navigation, control layout, and execution-order decisions in ADR-0016 (V8.2) and ADR-0017 (V8.3)
 - **Retains:** Live Meta & TikTok Ads connectivity, EDURA Marketing/Sale Google Sheets & XLSX normalization, production real-data-only provenance (ADR-0014), reach daily-sum & C2 click semantics (ADR-0013), Owner-confirmed KPI thresholds (ADR-0015), AES-256-GCM server-side AI Provider Hub, and read-only default for advertising mutations
 
@@ -41,7 +41,10 @@ Owner UAT review of V8.4 (`fdf40af` + 68-screenshot archive `docs/evidence/V8-4-
 - **One `Phân nhóm theo` control:** Single reorderable multi-dimension grouping builder (eliminating split primary-view tabs + separate breakdown picker).
 - **Independent Revenue axes:** `Góc nhìn thời gian` (`Ngày thanh toán` | `Ngày tạo C3`) × `Phạm vi doanh thu` (`Tất cả thực thu` | `Đã gán Ads xác thực` | `Chưa liên kết` | `Mơ hồ`), with balanced reconciliation (`Δ = 0 đ`) never summing period cash and cohort totals.
 - **Versioned Report Context Contract v9:** Carries origin/destination, date/comparison/time basis, shared + page + grouped metric predicates, grouping, metrics, selected rows, sort, and snapshot across J01–J09 without silent widening to `all`, with deterministic `Back` restoration.
-- **Explicit Partial-Coverage Guard:** When an ad platform has incomplete account sync (e.g., Meta `1/6` active accounts), display an unmistakable coverage warning badge rather than unconditional green KPI status.
+- **System-Wide Partial-Coverage & Population-Compatibility Guard (Owner Decision 3):** Applies symmetrically to **Meta, TikTok, Marketing, Sale, and all reports**. Standardized 4-state KPI labels: `Đạt KPI`, `Theo dõi`, `Vượt ngưỡng`, `Chưa đủ dữ liệu`. Suppress definitive KPI classification and optimization recommendations whenever cost/outcome populations are incompatible or source coverage is incomplete; verified account-subset calculations must explicitly disclose `Phạm vi tài khoản đã xác minh (không phải toàn nền tảng)`.
+- **Four Distinct Time Perspectives (Owner Decision 2):** `Ngày tạo C3` (Marketing default — chất lượng & hiệu quả Marketing), `Ngày đạt Level` (chuyển đổi phát sinh trong kỳ — strictly distinct from `Ngày thanh toán`), `Song song hai chiều` (đối chiếu chuyên sâu, optional), `Ngày thanh toán` (dòng tiền thực tế).
+- **Four Protected Final Overview Blocks (Owner Decision 1):** Preserved inside a collapsible lower Overview section (`So sánh Meta và TikTok`, `Hiệu quả theo tài khoản`, `Chiến dịch chi tiêu cao nhất`, `Quảng cáo nổi bật`), each strictly honoring active filters when expanded.
+- **Vietnamese-Only Active UI with Preserved i18n Architecture (Owner Decision 4):** Hide incomplete `EN` toggle; keep `lib/i18n/` intact for future English parity.
 
 ## Consequences
 - Gate B preview at `/dashboard/marcom/v9-preview` lets the Owner test J01–J09 interactively before any production route is replaced in Gate C.

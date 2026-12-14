@@ -105,6 +105,14 @@ describe('MarCom OS V9.0 Isolated Preview (Gate B — J01 to J09)', () => {
     renderPreview();
     expect(screen.getByTestId('v9-overview-view')).toBeTruthy();
 
+    // Overview preserves all 4 final blocks inside collapsible lower section
+    fireEvent.click(screen.getByTestId('v9-toggle-4-blocks'));
+    const fourBlocks = screen.getByTestId('v9-overview-protected-4-blocks');
+    expect(within(fourBlocks).getByText('1. So sánh Meta và TikTok')).toBeTruthy();
+    expect(within(fourBlocks).getByText('2. Hiệu quả theo tài khoản')).toBeTruthy();
+    expect(within(fourBlocks).getByText('3. Chiến dịch chi tiêu cao nhất')).toBeTruthy();
+    expect(within(fourBlocks).getByText('4. Quảng cáo nổi bật')).toBeTruthy();
+
     // Click 1-click drill from TikTok high-priority issue
     fireEvent.click(screen.getByTestId('v9-drill-iss-tiktok-c3'));
 
@@ -129,11 +137,12 @@ describe('MarCom OS V9.0 Isolated Preview (Gate B — J01 to J09)', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Cấu hình phân nhóm' })).toBeNull();
 
-    // Marketing defaults to Ngày tạo C3 (c3_created_date) per V9 Gate B policy
+    // Marketing defaults to Ngày tạo C3 (c3_created_date) per Owner Decision 2
     expect((screen.getByTestId('v9-mkt-time-basis') as HTMLSelectElement).value).toBe('c3_created_date');
 
-    // Guarded KPI status displayed for Meta partial coverage (never green!)
-    expect(screen.getAllByText(/Chưa đủ độ phủ \(Khóa KPI\)/i).length).toBeGreaterThan(0);
+    // Guarded KPI status uses exact Owner Decision 3 label "Chưa đủ dữ liệu" & verified-subset disclosure
+    expect(screen.getAllByText('Chưa đủ dữ liệu').length).toBeGreaterThan(0);
+    expect(screen.getByText(/Phạm vi tài khoản đã xác minh \(không phải toàn nền tảng\)/i)).toBeTruthy();
 
     // Selecting a row triggers inline SelectionActionBar (not a modal)
     fireEvent.click(screen.getByLabelText('Chọn xuandt'));
@@ -231,18 +240,37 @@ describe('MarCom OS V9.0 Isolated Preview (Gate B — J01 to J09)', () => {
         { platform, activeAccounts: 8, queriedAccounts: 6, blockedAccounts: 2, populationCompatible: false },
       ]);
       expect(blocked.status).toBe('INSUFFICIENT_COVERAGE');
+      expect(blocked.labelVi).toBe('Chưa đủ dữ liệu');
       expect(blocked.optimizationEligible).toBe(false);
+
+      const verifiedSubset = evaluateGuardedKpi(
+        'cost_per_c3',
+        160_000,
+        [{ platform, activeAccounts: 8, queriedAccounts: 6, blockedAccounts: 2, populationCompatible: false }],
+        { verifiedAccountSubset: true },
+      );
+      expect(verifiedSubset.status).toBe('GOOD');
+      expect(verifiedSubset.labelVi).toBe('Đạt KPI');
+      expect(verifiedSubset.scopeDisclosureVi).toContain('Phạm vi tài khoản đã xác minh');
 
       const completeGood = evaluateGuardedKpi('pl_pct', 24.5, [
         { platform, activeAccounts: 7, queriedAccounts: 7, blockedAccounts: 0, populationCompatible: true },
       ]);
       expect(completeGood.status).toBe('GOOD');
+      expect(completeGood.labelVi).toBe('Đạt KPI');
       expect(completeGood.optimizationEligible).toBe(true);
+
+      const completeWarn = evaluateGuardedKpi('pl_pct', 29.0, [
+        { platform, activeAccounts: 7, queriedAccounts: 7, blockedAccounts: 0, populationCompatible: true },
+      ]);
+      expect(completeWarn.status).toBe('WARNING');
+      expect(completeWarn.labelVi).toBe('Theo dõi');
 
       const completeBad = evaluateGuardedKpi('cost_per_c3', 260_000, [
         { platform, activeAccounts: 7, queriedAccounts: 7, blockedAccounts: 0, populationCompatible: true },
       ]);
       expect(completeBad.status).toBe('BAD');
+      expect(completeBad.labelVi).toBe('Vượt ngưỡng');
       expect(completeBad.optimizationEligible).toBe(true);
     }
   });

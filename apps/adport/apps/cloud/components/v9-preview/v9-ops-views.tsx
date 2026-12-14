@@ -868,7 +868,7 @@ export function SettingsView({
             <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: '210px 1fr', rowGap: 8, fontSize: 13 }}>
               <dt style={{ color: 'var(--v9-muted)' }}>Ngôn ngữ mặc định</dt>
               <dd style={{ margin: 0, fontWeight: 600 }}>
-                Tiếng Việt (100% — đã ẩn nút đổi EN bán phần để tránh lẫn ngôn ngữ)
+                Tiếng Việt (100%) — tạm ẩn nút EN bán phần; giữ nguyên kiến trúc localization (<code>lib/i18n/</code>) để bổ sung tiếng Anh sau này
               </dd>
               <dt style={{ color: 'var(--v9-muted)' }}>Chính sách dữ liệu</dt>
               <dd style={{ margin: 0 }}>Chỉ dữ liệu thật — tuyệt đối không chèn dữ liệu mẫu vào luồng sản xuất</dd>

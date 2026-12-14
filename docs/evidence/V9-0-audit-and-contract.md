@@ -75,12 +75,21 @@
 
 ---
 
-## 5. Unresolved Policy Decisions for Owner Approval (Gate B Review)
+## 5. Owner-Confirmed Product Policy Decisions (Ratified 2026-12-14)
 
-1. **Overview layout prominence (Protected 4 final blocks):** Keep all 4 final Ads blocks (`So sánh Meta & TikTok`, `Hiệu quả theo tài khoản`, `Chiến dịch chi tiêu cao`, `Quảng cáo nổi bật`) visible in a clean collapsible/tabbed lower band below the executive strip & channel/staff tables? *(Recommended: Yes — keeps above-the-fold executive clarity while keeping all 4 protected blocks 1 click away / reachable without deletion.)*
-2. **Marketing default time perspective:** Default to **`Ngày lên level` (Dòng tiền kỳ)** or **`Ngày tạo C3` (Cohort)** with **`Song song 2 chiều`** as a 1-click advanced toggle (per V9 Section 8), or keep **`Song song 2 chiều`** as default (per prior V8.4 preference)? *(Recommended: Default `Ngày lên level` or `Ngày tạo C3` for clean table-first width on `1280px–1440px`, with 1-click `Song song 2 chiều` right beside it.)*
-3. **Meta `1/6` partial-account KPI guard:** Suppress green KPI badge on Meta `Giá C3`/`PL` and mark as **`Thiếu dữ liệu chi tiêu (1/6 TK)`** until remaining Meta accounts are synced? *(Recommended: Yes — prevents misleading `5.033 đ` green badge.)*
-4. **English (`EN`) locale toggle:** Temporarily hide the incomplete `EN` switch until full English parity is prioritized, keeping MarCom OS 100% cohesive Vietnamese-first? *(Recommended: Yes — eliminates half-translated UI in `00d-locale-en.png`.)*
+1. **Quyết định 1 — Bốn khối cuối Tổng quan (ĐÃ CHỐT):** Bảo lưu cả 4 chức năng (`So sánh Meta và TikTok`, `Hiệu quả theo tài khoản`, `Chiến dịch chi tiêu cao nhất`, `Quảng cáo nổi bật`) trong một nhóm có thể thu gọn phía dưới Tổng quan. Khi mở rộng, từng khối phải sử dụng đúng phạm vi bộ lọc hiện tại.
+2. **Quyết định 2 — Bốn góc nhìn thời gian chuẩn & Mặc định Marketing (ĐÃ CHỐT — đã hiệu đính thuật ngữ):**
+   - **`Ngày tạo C3` (Mặc định của Báo cáo Marketing):** Đánh giá chất lượng và hiệu quả Marketing.
+   - **`Ngày đạt Level`:** Đánh giá kết quả chuyển đổi phát sinh trong kỳ *(tách biệt hoàn toàn khỏi `Ngày thanh toán` — đã gỡ cách gọi nhầm "Dòng tiền kỳ" trước đó)*.
+   - **`Song song hai chiều`:** Đối chiếu chuyên sâu *(giữ làm chế độ tùy chọn, không mặc định mở)*.
+   - **`Ngày thanh toán`:** Đánh giá dòng tiền thực tế.
+3. **Quyết định 3 — Khóa đánh giá KPI toàn hệ thống (ĐÃ CHỐT):** Mở rộng cho toàn bộ **Meta, TikTok, Marketing, Sale và mọi báo cáo** có phạm vi chi phí/kết quả không tương thích hoặc dữ liệu chưa đầy đủ, với 4 nhãn chuẩn duy nhất:
+   - KPI đạt, dữ liệu đầy đủ → **`Đạt KPI`**
+   - KPI trong vùng cảnh báo → **`Theo dõi`**
+   - KPI vượt ngưỡng → **`Vượt ngưỡng`**
+   - Phạm vi chi phí và kết quả không tương thích / thiếu dữ liệu → **`Chưa đủ dữ liệu`** (khóa đánh giá Đạt/Vượt và khóa đề xuất tối ưu)
+   - Khi xác định chính xác nhóm contact thuộc tài khoản đã đồng bộ, vẫn có thể tính KPI cho phạm vi đó nhưng bắt buộc ghi rõ **`Phạm vi tài khoản đã xác minh (không phải toàn nền tảng)`**.
+4. **Quyết định 4 — Tạm ẩn nút `EN` (ĐÃ CHỐT):** Ưu tiên 100% tiếng Việt hoàn chỉnh cho nội bộ EDURA; tạm ẩn nút `EN` bán phần và giữ lại kiến trúc localization (`lib/i18n/`) để bổ sung tiếng Anh sau này.
 
 ---
 

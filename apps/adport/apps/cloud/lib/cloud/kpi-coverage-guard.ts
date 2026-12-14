@@ -33,6 +33,8 @@ export interface KpiGuardResult {
   status: KpiClassification;
   labelVi: string;
   optimizationEligible: boolean;
+  /** Explicit scope disclosure when KPI is evaluated on a verified account/tracking subset rather than the entire platform. */
+  scopeDisclosureVi: string | null;
   reason: string | null;
 }
 
@@ -53,9 +55,10 @@ export function evaluateGuardedKpi(
   metric: keyof typeof OWNER_KPI_BANDS,
   value: number | null | undefined,
   coverages: PlatformCoverageInput[],
+  options?: { verifiedAccountSubset?: boolean },
 ): KpiGuardResult {
   const gaps = coverages.filter(hasCoverageGap);
-  if (gaps.length > 0) {
+  if (gaps.length > 0 && !options?.verifiedAccountSubset) {
     const platformsLabel = gaps
       .map((g) => {
         const name = g.platform === 'meta' ? 'Meta Ads' : 'TikTok Ads';
@@ -66,29 +69,35 @@ export function evaluateGuardedKpi(
       .join(', ');
     return {
       status: 'INSUFFICIENT_COVERAGE',
-      labelVi: 'Chưa đủ độ phủ nguồn',
+      labelVi: 'Chưa đủ dữ liệu',
       optimizationEligible: false,
+      scopeDisclosureVi: null,
       reason:
         gaps[0]?.gapReason ??
-        `Chưa đánh giá KPI Đạt/Vượt và tạm khóa đề xuất tối ưu do thiếu độ phủ chi tiêu: ${platformsLabel}.`,
+        `Phạm vi chi phí và kết quả không tương thích (${platformsLabel}); tạm khóa đánh giá KPI và đề xuất tối ưu.`,
     };
   }
 
   if (value === null || value === undefined || Number.isNaN(value)) {
     return {
       status: 'UNAVAILABLE',
-      labelVi: 'Chưa có dữ liệu',
+      labelVi: 'Chưa đủ dữ liệu',
       optimizationEligible: false,
+      scopeDisclosureVi: null,
       reason: 'Thiếu tử số hoặc mẫu số hợp lệ trong kỳ chọn.',
     };
   }
 
+  const scopeDisclosureVi = options?.verifiedAccountSubset
+    ? 'Phạm vi tài khoản đã xác minh (không phải toàn nền tảng)'
+    : null;
+
   const band = OWNER_KPI_BANDS[metric];
   if (value < band.goodMax) {
-    return { status: 'GOOD', labelVi: 'Đạt KPI', optimizationEligible: true, reason: null };
+    return { status: 'GOOD', labelVi: 'Đạt KPI', optimizationEligible: true, scopeDisclosureVi, reason: null };
   }
   if (value <= band.warningMax) {
-    return { status: 'WARNING', labelVi: 'Theo dõi', optimizationEligible: true, reason: null };
+    return { status: 'WARNING', labelVi: 'Theo dõi', optimizationEligible: true, scopeDisclosureVi, reason: null };
   }
-  return { status: 'BAD', labelVi: 'Vượt KPI', optimizationEligible: true, reason: null };
+  return { status: 'BAD', labelVi: 'Vượt ngưỡng', optimizationEligible: true, scopeDisclosureVi, reason: null };
 }
