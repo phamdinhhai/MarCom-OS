@@ -394,10 +394,37 @@ export function conditionPayload(group: ConditionGroup | undefined, numeric = fa
   }) };
 }
 
-export function BusinessTable({ block, metrics, groupBy, selection, toggle, sort, sortBy, showTotal = true }: {
-  block?: ReportBlock; metrics: string[]; groupBy: Dimension[];
-  selection?: Selection[]; toggle?: (next: Selection) => void;
-  sort?: { field: string; direction: 'asc' | 'desc' }; sortBy?: (key: string) => void; showTotal?: boolean;
+export type TableColumnGroup = {
+  label: string;
+  colSpan: number;
+  tone?: 'neutral' | 'cohort' | 'event';
+  hint?: string;
+};
+
+export function BusinessTable({
+  block,
+  metrics,
+  groupBy,
+  selection,
+  toggle,
+  sort,
+  sortBy,
+  showTotal = true,
+  columnGroups,
+  columnLabels,
+  columnTooltips,
+}: {
+  block?: ReportBlock;
+  metrics: string[];
+  groupBy: Dimension[];
+  selection?: Selection[];
+  toggle?: (next: Selection) => void;
+  sort?: { field: string; direction: 'asc' | 'desc' };
+  sortBy?: (key: string) => void;
+  showTotal?: boolean;
+  columnGroups?: TableColumnGroup[];
+  columnLabels?: Record<string, string>;
+  columnTooltips?: Record<string, string>;
 }) {
   if (!block) return null;
   // Hide rows with zero observed metric values across all displayed columns (e.g. inactive marketer in period)
@@ -405,14 +432,51 @@ export function BusinessTable({ block, metrics, groupBy, selection, toggle, sort
     metrics.some((m) => typeof row[m] === 'number' && Number.isFinite(row[m])),
   );
   const rowsToRender = visibleRows.length > 0 ? visibleRows : block.rows;
+  const leadingCols = Math.max(1, groupBy.length) + (toggle && groupBy.length ? 1 : 0);
+  const hasGroups = Boolean(columnGroups && columnGroups.length > 0 && columnGroups.reduce((s, g) => s + g.colSpan, 0) === metrics.length);
+
   return <div className="v5-table-wrap business-table"><table className="v5-table">
-    <thead><tr>
-      {toggle && groupBy.length > 0 && <th aria-label="Chọn dòng" />}
-      {groupBy.length ? groupBy.map((key) => <th key={key}>{DIMENSIONS[key]}</th>) : <th>Phạm vi</th>}
-      {metrics.map((key) => <th className="is-num" key={key} aria-sort={sort?.field === key ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}>
-        {sortBy ? <button type="button" onClick={() => sortBy(key)}>{businessMetricLabel(key)} {sort?.field === key ? (sort.direction === 'asc' ? '↑' : '↓') : ''}</button> : businessMetricLabel(key)}
-      </th>)}
-    </tr></thead>
+    <thead>
+      {hasGroups && (
+        <tr className="v5-th-group-row">
+          <th colSpan={leadingCols} className="v5-th-group is-neutral" />
+          {columnGroups!.map((grp, idx) => (
+            <th
+              key={`${grp.label}-${idx}`}
+              colSpan={grp.colSpan}
+              title={grp.hint}
+              className={`v5-th-group is-${grp.tone ?? 'neutral'}`}
+            >
+              {grp.label}
+            </th>
+          ))}
+        </tr>
+      )}
+      <tr>
+        {toggle && groupBy.length > 0 && <th aria-label="Chọn dòng" />}
+        {groupBy.length ? groupBy.map((key) => <th key={key}>{DIMENSIONS[key]}</th>) : <th>Phạm vi</th>}
+        {metrics.map((key) => {
+          const label = columnLabels?.[key] ?? businessMetricLabel(key);
+          const tip = columnTooltips?.[key];
+          return (
+            <th
+              className="is-num"
+              key={key}
+              title={tip}
+              aria-sort={sort?.field === key ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}
+            >
+              {sortBy ? (
+                <button type="button" onClick={() => sortBy(key)}>
+                  {label} {sort?.field === key ? (sort.direction === 'asc' ? '↑' : '↓') : ''}
+                </button>
+              ) : (
+                label
+              )}
+            </th>
+          );
+        })}
+      </tr>
+    </thead>
     <tbody>{rowsToRender.map((row, index) => {
       const key = Object.fromEntries(groupBy.map((field) => [field, String(row[field] ?? 'unknown')])) as Selection;
       const checked = selection?.some((item) => groupBy.every((field) => item[field] === key[field])) ?? false;
@@ -422,7 +486,7 @@ export function BusinessTable({ block, metrics, groupBy, selection, toggle, sort
         {metrics.map((metric) => <td className="is-num" key={metric}><BusinessValue row={row} metric={metric} /></td>)}
       </tr>;
     })}</tbody>
-    {showTotal && <tfoot><tr><th scope="row" colSpan={Math.max(1, groupBy.length) + (toggle && groupBy.length ? 1 : 0)}>Tất cả kết quả</th>
+    {showTotal && <tfoot><tr><th scope="row" colSpan={leadingCols}>Tất cả kết quả</th>
       {metrics.map((metric) => <td className="is-num" key={metric}><BusinessValue row={block.summary} metric={metric} /></td>)}</tr></tfoot>}
   </table>{!rowsToRender.length && <p className="empty">Không có nhóm nào trong phạm vi đã chọn.</p>}</div>;
 }

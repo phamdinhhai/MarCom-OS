@@ -4069,6 +4069,35 @@ button.business-chip.is-active { background: #fff7ed; border-color: #f97316; col
   font-variant-numeric: tabular-nums;
 }
 
+/* ── V8.4 DUAL-DIMENSION GROUPED HEADER (Ngày SX C3 vs Ngày lên level) ─────── */
+.v5-table thead tr.v5-th-group-row th.v5-th-group {
+  text-align: center !important;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  padding: 6px 10px !important;
+  border-bottom: 2px solid #cbd5e1 !important;
+  border-left: 1px solid #d6dbe3;
+}
+.v5-table thead tr.v5-th-group-row th.v5-th-group:first-child {
+  border-left: 0;
+}
+.v5-table thead tr.v5-th-group-row th.v5-th-group.is-neutral {
+  background: #f8f9fb !important;
+  color: #475569;
+}
+.v5-table thead tr.v5-th-group-row th.v5-th-group.is-cohort {
+  background: #eff6ff !important;
+  color: #1d4ed8;
+  border-bottom-color: #93c5fd !important;
+}
+.v5-table thead tr.v5-th-group-row th.v5-th-group.is-event {
+  background: #ecfdf5 !important;
+  color: #047857;
+  border-bottom-color: #6ee7b7 !important;
+}
+
 /* ── V8.4 NEW-STAFF METRIC GLOSSARY POPOVER ────────────────────────────────── */
 .v8-glossary-anchor {
   position: relative;

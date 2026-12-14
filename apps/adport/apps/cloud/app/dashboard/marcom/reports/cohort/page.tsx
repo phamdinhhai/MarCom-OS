@@ -9,5 +9,5 @@ export const dynamic = 'force-dynamic';
 export default async function CohortReportPage() {
   await requireDashboardTenant();
   const range = resolveDatePreset('30d');
-  return <BusinessWorkspace initialFrom={range.from} initialTo={range.to} mode="cohort" />;
+  return <BusinessWorkspace initialFrom={range.from} initialTo={range.to} mode="marketing" initialTab="cohort" />;
 }

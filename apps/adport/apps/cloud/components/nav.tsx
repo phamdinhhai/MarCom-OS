@@ -53,7 +53,7 @@ const SINGLE_USER_NAV_GROUPS: NavGroup[] = [
         i18nKey: 'nav.reportMarketing',
         href: '/dashboard/marcom/reports/marketing',
         icon: icon.accounts,
-        paths: ['/dashboard/marcom/reports/marketing', '/dashboard/marcom/bi'],
+        paths: ['/dashboard/marcom/reports/marketing', '/dashboard/marcom/reports/cohort', '/dashboard/marcom/bi'],
       },
       {
         label: 'Hiệu quả Sale',
@@ -61,13 +61,6 @@ const SINGLE_USER_NAV_GROUPS: NavGroup[] = [
         href: '/dashboard/marcom/reports/sale',
         icon: icon.team,
         paths: ['/dashboard/marcom/reports/sale'],
-      },
-      {
-        label: 'Cohort & chuyển đổi',
-        i18nKey: 'nav.reportCohort',
-        href: '/dashboard/marcom/reports/cohort',
-        icon: icon.audit,
-        paths: ['/dashboard/marcom/reports/cohort'],
       },
       {
         label: 'Doanh thu',

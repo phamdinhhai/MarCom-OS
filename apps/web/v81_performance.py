@@ -44,7 +44,8 @@ RATIOS = {
 ADS_METRICS = frozenset(finalize_metrics(_new_bucket())) - {"currencies", "currency"}
 METRICS = ADS_METRICS | {
     "c1", "c2", "c2b", "c3", *LEVELS, *RATIOS, "c3_per_c2b", "c2_per_c1",
-    "paid_any", "cohort_revenue", "collected_revenue", "attributed_revenue", "unattributed_revenue", "pl_pct", "business_roas",
+    "paid_any", "cohort_revenue", "cohort_pl_pct", "collected_revenue", "attributed_revenue", "unattributed_revenue", "pl_pct", "business_roas",
+    "l4_event", "l6_event", "l8_event", "l4_event_per_c3", "l8_event_per_c3",
     "arpu_paid", "arpu_full", "arpu_c3", "cost_per_c2b", "cost_per_c3",
     *(f"cost_per_{key}" for key in LEVELS),
 }
@@ -59,7 +60,10 @@ EXPORT_COLUMN_LABELS = {
     "paid_any": "Khách đã thanh toán", "collected_revenue": "Doanh thu theo ngày thanh toán",
     "attributed_revenue": "Doanh thu gán kênh Marketing Ads",
     "unattributed_revenue": "Doanh thu chưa ánh xạ Ads",
-    "cohort_revenue": "Doanh thu cohort", "spend": "Chi phí quảng cáo", "business_roas": "ROAS kinh doanh",
+    "cohort_revenue": "DT theo ngày SX C3", "cohort_pl_pct": "PL theo ngày SX C3",
+    "l4_event": "L4 (ngày lên level)", "l6_event": "L6 (ngày lên level)", "l8_event": "L8 (ngày lên level)",
+    "l4_event_per_c3": "L4/C3 (ngày lên level)", "l8_event_per_c3": "L8/C3 (ngày lên level)",
+    "spend": "Chi phí quảng cáo", "business_roas": "ROAS kinh doanh",
     "pl_pct": "PL", "arpu_paid": "ARPU trên khách đã thanh toán",
     "arpu_full": "ARPU trên khách đóng đủ", "arpu_c3": "Doanh thu cohort trên C3",
     "cost_per_c2b": "Giá C2B", "cost_per_c3": "Giá C3", **{f"cost_per_{key}": f"Giá {key.upper()}" for key in LEVELS},
@@ -457,6 +461,7 @@ def _prepare(data, start, end, cutoff):
     contacts = {row["contact_key"]: row for row in data["contacts"]}
     payments = {row["tx_key"]: row for row in data["payments"] if row.get("is_authoritative") is True}
     events = defaultdict(dict)
+    verified_event_dates = defaultdict(dict)
     marketing_contact_keys = set()
     through_cutoff = defaultdict(list)
     for row in data["events"]:
@@ -472,6 +477,9 @@ def _prepare(data, start, end, cutoff):
                 day = row["occurred_at" if proven else "observed_at"][:10]
                 contact_events = events[row["contact_key"]]
                 contact_events[level] = max(day, contact_events.get(level, day))
+                if proven and start <= day <= end:
+                    vmap = verified_event_dates[row["contact_key"]]
+                    vmap[level] = min(day, vmap.get(level, day))
     for row in payments.values():
         if _window(row, "paid_at", start, cutoff):
             through_cutoff[row["contact_key"]].append(row)
@@ -511,6 +519,17 @@ def _prepare(data, start, end, cutoff):
                 if _window(contact, "sale_intake_at", intake, cutoff) and contact.get("has_sale_source"):
                     levels.add("l1")
                 rows[scope].append(("contact", intake, dims, (levels, cohort_transactions)))
+
+        # Event-date (Ngày lên level) milestones for contacts reaching verified L4/L6 inside [start, end]
+        v_dates = verified_event_dates.get(key)
+        if v_dates:
+            for scope in rows:
+                if not _eligible(scope, contact, dims):
+                    continue
+                if "l4" in v_dates and contact.get("l4_verified"):
+                    rows[scope].append(("level_event", v_dates["l4"], dims, ("l4", key)))
+                if "l6" in v_dates:
+                    rows[scope].append(("level_event", v_dates["l6"], dims, ("l6", key)))
 
     for row in payments.values():
         if not _window(row, "paid_at", start, end):
@@ -566,6 +585,7 @@ class _Bucket:
         self.ad_keys = set()
         self.missing_ads = 0
         self.unattributed = defaultdict(float)
+        self.event_contacts = {"l4": set(), "l6": set(), "l8": set()}
 
     def add(self, event):
         kind, day, dims, row = event
@@ -583,6 +603,9 @@ class _Bucket:
             self.business_days["c2b"].add(day)
             self.counts["message_rows"] += 1
             self.counts["c2b"] += row["message_count"]
+        elif kind == "level_event":
+            lvl, ckey = row
+            self.event_contacts[lvl].add(ckey)
         elif kind == "payment":
             amount, currency = _payment_value(row)
             if amount is not None:
@@ -592,6 +615,8 @@ class _Bucket:
                     self.business_days["receipts"].add(day)
                 if not key or key == "unknown":
                     self.unattributed[currency] += amount
+                if amount > 0 and row.get("payment_status") == "full" and row.get("contact_key"):
+                    self.event_contacts["l8"].add(row["contact_key"])
         else:
             levels, txs = row
             self.business_days["cohort"].add(day)
@@ -693,6 +718,15 @@ def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms,
         metrics[field] = _ratio(numerator_value, metrics[denominator])
     metrics["c3_per_c2b"] = _ratio(metrics["c3"], metrics["c2b"])
     metrics["c2_per_c1"] = _ratio(metrics["c2"], metrics["c1"])
+    l4_ev = len(bucket.event_contacts["l4"])
+    l6_ev = len(bucket.event_contacts["l6"])
+    l8_ev = len(bucket.event_contacts["l8"])
+    metrics["l4_event"] = l4_ev if (contacts_observed or l4_ev > 0) else None
+    metrics["l6_event"] = l6_ev if l6_ev > 0 else None
+    metrics["l8_event"] = l8_ev if (contacts_observed or l8_ev > 0 or bool(bucket.period)) else None
+    metrics["l4_event_per_c3"] = _ratio(metrics["l4_event"], metrics["c3"])
+    metrics["l8_event_per_c3"] = _ratio(metrics["l8_event"], metrics["c3"])
+    metrics["cohort_pl_pct"] = _ratio(metrics["spend"], metrics["cohort_revenue"])
     attributed_cash = _money_total(bucket.paid_period) if ads_currency in bucket.paid_period else None
     metrics["attributed_revenue"] = attributed_cash
     metrics["pl_pct"] = _ratio(metrics["spend"], attributed_cash)

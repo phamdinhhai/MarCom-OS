@@ -42,6 +42,7 @@ import {
   BusinessValue,
   KpiRowQuickFilter,
   conditionPayload,
+  type TableColumnGroup,
 } from './business-report-controls';
 import { BusinessTrend, DEFAULT_TREND } from './business-trend';
 import { UnifiedFilterBar } from './unified-filter-bar';
@@ -57,10 +58,57 @@ const SALE_QUICK_FIELDS: Dimension[] = ['sale', 'marketer', 'source', 'product']
 const COHORT_QUICK_FIELDS: Dimension[] = ['platform', 'marketer', 'page', 'product', 'market'];
 const REVENUE_QUICK_FIELDS: Dimension[] = ['platform', 'product', 'marketer', 'sale', 'source'];
 
-const MARKETING_PRIMARY_VIEWS: { id: 'marketer' | 'page' | 'platform'; label: string; metrics: string[] }[] = [
-  { id: 'marketer', label: 'Theo Marketer', metrics: ['spend', 'c3', 'cost_per_c3', 'l4', 'l6', 'l8', 'collected_revenue', 'pl_pct'] },
-  { id: 'page', label: 'Theo Page', metrics: ['spend', 'c2b', 'c3', 'cost_per_c2b', 'cost_per_c3', 'l4', 'l8', 'collected_revenue', 'pl_pct'] },
-  { id: 'platform', label: 'Theo Kênh', metrics: ['spend', 'c1', 'c2', 'c2b', 'c3', 'cost_per_c2b', 'cost_per_c3', 'l8', 'pl_pct'] },
+const MKT_BASE_METRICS = ['spend', 'c3', 'cost_per_c3'];
+const MKT_COHORT_METRICS = ['l4', 'l6', 'l8', 'c2_per_c1', 'c3_per_c2b', 'l4_per_c3', 'l8_per_c3', 'cohort_revenue', 'cohort_pl_pct'];
+const MKT_EVENT_METRICS = ['l4_event', 'l6_event', 'l8_event', 'l4_event_per_c3', 'l8_event_per_c3', 'collected_revenue', 'pl_pct'];
+const MKT_DUAL_METRICS = [...MKT_BASE_METRICS, ...MKT_COHORT_METRICS, ...MKT_EVENT_METRICS];
+const MKT_COHORT_ONLY_METRICS = [...MKT_BASE_METRICS, ...MKT_COHORT_METRICS];
+const MKT_EVENT_ONLY_METRICS = [...MKT_BASE_METRICS, ...MKT_EVENT_METRICS];
+const MKT_SUMMARY_METRICS = ['collected_revenue', 'cohort_revenue', 'spend', 'pl_pct', 'c3', 'l4', 'l6', 'l8', 'l4_event', 'l8_event'];
+
+const MKT_SHORT_LABELS: Record<string, string> = {
+  spend: 'Chi tiêu',
+  c3: 'C3',
+  cost_per_c3: 'Giá C3',
+  l4: 'L4',
+  l6: 'L6',
+  l8: 'L8',
+  c2_per_c1: 'C2/C1',
+  c3_per_c2b: 'C3/C2B',
+  l4_per_c3: 'L4/C3',
+  l8_per_c3: 'L8/C3',
+  cohort_revenue: 'DT theo C3',
+  cohort_pl_pct: 'PL (C3)',
+  l4_event: 'L4',
+  l6_event: 'L6',
+  l8_event: 'L8',
+  l4_event_per_c3: 'L4/C3',
+  l8_event_per_c3: 'L8/C3',
+  collected_revenue: 'DT lũy kế',
+  pl_pct: 'PL',
+};
+
+const MKT_COL_TOOLTIPS: Record<string, string> = {
+  l4: 'Số khách đặt lịch test trong lứa contact C3 sinh trong kỳ',
+  l6: 'Số khách đã tư vấn lộ trình trong lứa contact C3 sinh trong kỳ',
+  l8: 'Số khách đóng đủ học phí trong lứa contact C3 sinh trong kỳ',
+  cohort_revenue: 'Tổng học phí thu được từ các contact C3 sinh trong kỳ',
+  cohort_pl_pct: 'PL theo ngày SX C3 = Chi tiêu / DT theo C3',
+  l4_event: 'Số khách đặt lịch test có ngày L4 phát sinh trong kỳ (gồm cả khách C3 kỳ trước)',
+  l6_event: 'Nguồn Google Sheets chưa có cột Ngày lên L6 (chỉ lưu snapshot hiện tại) nên không suy diễn lùi ngày',
+  l8_event: 'Số khách đóng đủ học phí (L8) có giao dịch học phí phát sinh trong kỳ',
+  l4_event_per_c3: 'Hiệu suất phát sinh = L4 lên level trong kỳ / C3 tạo trong kỳ',
+  l8_event_per_c3: 'Hiệu suất phát sinh = L8 đóng đủ trong kỳ / C3 tạo trong kỳ',
+  collected_revenue: 'Tổng học phí thực thu theo ngày giao dịch trong kỳ (DT lũy kế kỳ)',
+  pl_pct: 'PL thực thu = Chi tiêu / Doanh thu gán kênh Marketing Ads theo ngày thanh toán',
+};
+
+const sameMetricList = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+const MARKETING_PRIMARY_VIEWS: { id: 'marketer' | 'page' | 'platform'; label: string }[] = [
+  { id: 'marketer', label: 'Theo Marketer' },
+  { id: 'page', label: 'Theo Page' },
+  { id: 'platform', label: 'Theo Kênh' },
 ];
 const MARKETING_BREAKDOWN_ALLOWED: Dimension[] = ['page', 'platform', 'product', 'market'];
 const SALE_BREAKDOWN_ALLOWED: Dimension[] = ['source', 'product', 'marketer', 'market'];
@@ -722,7 +770,18 @@ export function BusinessWorkspace({
   mode?: ReportWorkspaceMode;
   initialTab?: 'performance' | 'cohort' | 'revenue';
 }) {
-  const effectiveMode: ReportWorkspaceMode = initialTab === 'cohort' ? 'cohort' : initialTab === 'revenue' ? 'revenue' : mode;
+  const [mktSubTab, setMktSubTab] = useState<'performance' | 'cohort'>(
+    initialTab === 'cohort' || mode === 'cohort' ? 'cohort' : 'performance',
+  );
+  const isMarketingHub = mode === 'marketing' || mode === 'cohort';
+  const effectiveMode: ReportWorkspaceMode =
+    initialTab === 'revenue' || mode === 'revenue'
+      ? 'revenue'
+      : mode === 'sale'
+        ? 'sale'
+        : mktSubTab === 'cohort'
+          ? 'cohort'
+          : 'marketing';
   const isSale = effectiveMode === 'sale';
   const isTabular = effectiveMode === 'marketing' || effectiveMode === 'sale';
   const { state: global, updateState: updateGlobal, askCopilot } = useGlobalAnalysis();
@@ -735,7 +794,7 @@ export function BusinessWorkspace({
     groupBy: isSale ? ['sale'] : ['marketer'],
   });
   const [metrics, setMetrics] = useState(
-    isSale ? SALE_DEFAULT_METRICS : PRESETS[2]!.metrics,
+    isSale ? SALE_DEFAULT_METRICS : MKT_DUAL_METRICS,
   );
   const [trend, setTrend] = useState(DEFAULT_TREND);
   const [sort, setSort] = useState(isSale ? saleDefaultSort : defaultSort);
@@ -981,15 +1040,58 @@ export function BusinessWorkspace({
     },
   };
 
+  const mktTimeMode: 'dual' | 'cohort' | 'event' | 'custom' = sameMetricList(metrics, MKT_DUAL_METRICS)
+    ? 'dual'
+    : sameMetricList(metrics, MKT_COHORT_ONLY_METRICS)
+      ? 'cohort'
+      : sameMetricList(metrics, MKT_EVENT_ONLY_METRICS)
+        ? 'event'
+        : 'custom';
+
+  const mktColumnGroups: TableColumnGroup[] | undefined =
+    effectiveMode !== 'marketing'
+      ? undefined
+      : mktTimeMode === 'dual'
+        ? [
+            { label: 'Chi phí & C3', colSpan: MKT_BASE_METRICS.length, tone: 'neutral' },
+            {
+              label: 'Theo ngày SX C3 (Cohort tạo contact)',
+              colSpan: MKT_COHORT_METRICS.length,
+              tone: 'cohort',
+              hint: 'Tính trên lứa contact C3 sinh trong kỳ lọc',
+            },
+            {
+              label: 'Theo ngày lên level (Phát sinh trong kỳ)',
+              colSpan: MKT_EVENT_METRICS.length,
+              tone: 'event',
+              hint: 'Tính theo ngày phát sinh L4 / ngày thu học phí L8 thực tế trong kỳ lọc',
+            },
+          ]
+        : mktTimeMode === 'cohort'
+          ? [
+              { label: 'Chi phí & C3', colSpan: MKT_BASE_METRICS.length, tone: 'neutral' },
+              { label: 'Theo ngày SX C3 (Cohort tạo contact)', colSpan: MKT_COHORT_METRICS.length, tone: 'cohort' },
+            ]
+          : mktTimeMode === 'event'
+            ? [
+                { label: 'Chi phí & C3', colSpan: MKT_BASE_METRICS.length, tone: 'neutral' },
+                { label: 'Theo ngày lên level (Phát sinh trong kỳ)', colSpan: MKT_EVENT_METRICS.length, tone: 'event' },
+              ]
+            : undefined;
+
   const meta = headerMeta[effectiveMode];
 
   return (
     <div className="business-workspace">
-      {/* Clean Page Header (purpose-specific, no redundant tabs!) */}
+      {/* Clean Page Header */}
       <div className="business-section-head">
         <div>
-          <h1>{meta.title}</h1>
-          <p className="business-section-hint">{meta.subtitle}</p>
+          <h1>{isMarketingHub ? 'Hiệu quả Marketing' : meta.title}</h1>
+          <p className="business-section-hint">
+            {isMarketingHub
+              ? 'Đối chiếu song song Ngày SX C3 (Cohort) và Ngày lên level (Dòng tiền) · Tích hợp phân tích độ chín Cohort D1–D30'
+              : meta.subtitle}
+          </p>
         </div>
         <div className="business-inline" style={{ flexWrap: 'wrap' }}>
           {isSale && (
@@ -1057,6 +1159,30 @@ export function BusinessWorkspace({
         </div>
       </div>
 
+      {/* Marketing Sub-Tabs: Hiệu suất Marketing | Độ chín Cohort (D1–D30) */}
+      {isMarketingHub && (
+        <div className="v5-tabs" role="tablist" aria-label="Phân mục Hiệu quả Marketing">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mktSubTab === 'performance'}
+            className={`v5-tab ${mktSubTab === 'performance' ? 'is-active' : ''}`}
+            onClick={() => setMktSubTab('performance')}
+          >
+            Hiệu suất Marketing (Ngày SX C3 &amp; Ngày lên level)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mktSubTab === 'cohort'}
+            className={`v5-tab ${mktSubTab === 'cohort' ? 'is-active' : ''}`}
+            onClick={() => setMktSubTab('cohort')}
+          >
+            Độ chín Cohort (D1 / D3 / D7 / D14 / D30)
+          </button>
+        </div>
+      )}
+
       {/* ONE Single Page-Level Data Filter Bar (Applies 100% to Every Section Below) */}
       <UnifiedFilterBar
         dateRange={context.dateRange}
@@ -1107,10 +1233,10 @@ export function BusinessWorkspace({
               {report.loading && <span className="business-meta-pill">Đang cập nhật…</span>}
             </div>
             <BusinessCoverage report={report.data} />
-            <BusinessSummary summary={report.data?.summary} metrics={metrics} />
+            <BusinessSummary summary={report.data?.summary} metrics={effectiveMode === 'marketing' && mktTimeMode !== 'custom' ? MKT_SUMMARY_METRICS : metrics} />
           </section>
 
-          {/* Subject-Anchored Analytical Table: Marketing (3 core views + Marketing breakdown) / Sale (locked Nhân sự Sale + Sale breakdown) */}
+          {/* Subject-Anchored Analytical Table: Marketing (3 core views + 2-dimension time mode + Marketing breakdown) / Sale (locked Nhân sự Sale + Sale breakdown) */}
           <section className={report.loading ? 'business-panel is-fetching' : 'business-panel'}>
             <div className="business-section-head">
               <div className="business-inline" style={{ flexWrap: 'wrap', gap: 10 }}>
@@ -1130,11 +1256,29 @@ export function BusinessWorkspace({
                         onClick={() => {
                           const nextExtras = breakdownExtras.filter((d) => d !== v.id);
                           updateContext({ groupBy: [v.id, ...nextExtras] });
-                          setMetrics(v.metrics);
                           setSort(defaultSort);
                         }}
                       >
                         {v.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {effectiveMode === 'marketing' && (
+                  <div className="business-segmented" role="group" aria-label="Chiều thời gian báo cáo Marketing">
+                    {([
+                      ['dual', 'Song song 2 chiều', MKT_DUAL_METRICS],
+                      ['cohort', 'Ngày SX C3', MKT_COHORT_ONLY_METRICS],
+                      ['event', 'Ngày lên level', MKT_EVENT_ONLY_METRICS],
+                    ] as const).map(([id, lbl, presetMetrics]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className={mktTimeMode === id ? 'is-active' : undefined}
+                        aria-pressed={mktTimeMode === id}
+                        onClick={() => setMetrics([...presetMetrics])}
+                      >
+                        {lbl}
                       </button>
                     ))}
                   </div>
@@ -1153,7 +1297,7 @@ export function BusinessWorkspace({
                 )}
               </div>
               <div className="business-inline">
-                <BusinessMetricPicker label="Cột hiển thị" value={metrics} change={setMetrics} defaults={isSale ? SALE_DEFAULT_METRICS : OVERVIEW_METRICS} />
+                <BusinessMetricPicker label="Cột hiển thị" value={metrics} change={setMetrics} defaults={isSale ? SALE_DEFAULT_METRICS : MKT_DUAL_METRICS} />
                 {effectiveMode === 'marketing' && (
                   <button
                     type="button"
@@ -1208,6 +1352,9 @@ export function BusinessWorkspace({
                 setPage(1);
                 setSort({ field, direction: field === sort.field && sort.direction === 'desc' ? 'asc' : 'desc' });
               }}
+              columnGroups={mktColumnGroups}
+              columnLabels={mktColumnGroups ? MKT_SHORT_LABELS : undefined}
+              columnTooltips={effectiveMode === 'marketing' ? MKT_COL_TOOLTIPS : undefined}
             />
             {report.data && (totalPages > 1 || page > 1) && (
               <div className="business-inline" style={{ marginTop: 8 }}>
