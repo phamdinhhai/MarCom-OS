@@ -1,5 +1,13 @@
 # Resume checkpoint — update each session
 
+## Checkpoint 2026-12-14 · V9.0 Gate A (`V9-01`) & Gate B Preview (`V9-02`) · REVIEW (Chờ Owner duyệt trước Gate C)
+
+- Phiên 14/12 (Master Instruction V9.0 — Product Design Rebaseline & Workflow-First SaaS Experience, [ADR-0018](../adr/0018-v90-product-design-rebaseline-and-workflow-contract.md), [Audit & Contract](../evidence/V9-0-audit-and-contract.md)):
+  - **Gate A (`V9-01` / `V90-01`):** Đối chiếu đầy đủ 11 lỗi UX mục 3.1 và sai lệch dữ liệu mục 16.1 từ bộ 68 ảnh chụp V8.4 + kiểm tra kho kết nối thật (xác nhận Meta MCP mới bật `1/6` tài khoản hoạt động, `/connections` còn UI tiếng Anh cũ + lọc sai org-ID trên phiên dev, và Google Sheets chỉ map tới cấp Tracking/Chiến dịch). Mở lại `V83-02..07` và bổ sung `V9-01..V9-08`.
+  - **Gate B (`V9-02` / `V90-02`):** Xây dựng bản xem trước tương tác độ trung thực cao cô lập hoàn toàn tại `/dashboard/marcom/v9-preview` (`apps/adport/apps/cloud/app/dashboard/marcom/v9-preview/page.tsx`, `components/v9-preview/*`, `test/v9-preview.test.tsx`). Không thay đổi bất kỳ route sản xuất V8.4 nào. Minh họa đủ 6 khu vực điều hướng chuẩn (không có mục Cohort rời ở sidebar), trọn bộ 9 hành trình `J01–J09`, nút `← Quay lại` khôi phục ngữ cảnh, trạng thái trống trung thực khi Data Engine tắt + chế độ bản chụp đối chiếu 14/12 đã ẩn danh để bấm thử khi Docker đang dừng.
+- **Kiểm thử:** `tsc --noEmit` `0` lỗi; Cloud Vitest `7` files **49/49 PASS** (gồm `v9-preview.test.tsx` 7/7); Python `84/84` PASS; `npm.cmd run build` PASS.
+- **Chặn cổng trước Gate C:** Chờ Chủ sở hữu xem xét & phê duyệt Gate B (`/dashboard/marcom/v9-preview`) + 4 quyết định nghiệp vụ trong [V9-0-audit-and-contract.md](../evidence/V9-0-audit-and-contract.md). Giữ nguyên Docker dừng (bảo toàn ổ C) và `V7-07` chỉ đọc mặc định.
+
 ## Checkpoint 2026-12-14 · V84-UX-POLISH & AI-AGENT-UPGRADE · REVIEW
 
 - Phiên 14/12 (Audit & Tối ưu toàn diện 11 màn hình + Single-Layer Surface System + Responsive 4 kích thước + Từ điển chỉ số EDURA + Nâng cấp MarCom AI Agent):

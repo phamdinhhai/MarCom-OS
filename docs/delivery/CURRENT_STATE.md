@@ -1,5 +1,29 @@
 # Current state — handoff snapshot
 
+## 2026-12-14 · V9.0 Gate A (UX/Data Audit + ADR-0018) & Gate B (Isolated Interactive Preview `/dashboard/marcom/v9-preview`) · REVIEW (Chờ Owner phê duyệt trước Gate C)
+
+- Nền `fdf40af` (V8.4). Thực hiện đúng cổng thiết kế bắt buộc trong Master Instruction V9.0 (Mục 1, 22, 25): **chưa chỉnh sửa bất kỳ route sản xuất nào trước khi Chủ sở hữu phê duyệt thiết kế Gate B**.
+  1. **Gate A (`V9-01` / `V90-01` — REVIEW):**
+     - Xuất bản [ADR-0018](../adr/0018-v90-product-design-rebaseline-and-workflow-contract.md) và [V9-0-audit-and-contract.md](../evidence/V9-0-audit-and-contract.md) đối chiếu trực tiếp toàn bộ 11 lỗi mục 3.1 và chênh lệch dữ liệu mục 16.1 từ bộ 68 ảnh chụp V8.4 + kho kết nối cục bộ.
+     - Xác định 3 nguyên nhân gốc trọng yếu:
+       - **Meta Ads `Giá C3 5.033 đ` & `PL 0,79%` thấp bất thường:** Kho MCP thực tế (`0761dab2-87a8-42cf-88b7-7543656bdb04`) mới bật đồng bộ **`1/6` tài khoản Meta hoạt động** (`1.459.518 đ`), trong khi Google Sheets `C3 K` chứa toàn bộ `290` contact từ cả 6 tài khoản Meta.
+       - **`/dashboard/connections` hiện tiếng Anh & `LIVE CONNECTIONS 0`:** Trang kết nối còn giữ UI Adport cũ tiếng Anh và gọi `listStoredMcpConnections(tenant.organizationId)` bị lệch org-ID khi chạy phiên dev/Playwright.
+       - **Ads con trong `02h2` hiện `—` cho C3/Thực thu:** Google Sheets gắn liên kết ở cấp **Mã Tracking / Chiến dịch**, chưa gắn tới từng Ad con.
+     - Mở lại các mục tiêu UX liên quan (`V83-02..07` → `REOPENED`), bảo toàn nguyên vẹn các mốc dữ liệu & bảo mật đã đạt (`V8-01..06`).
+  2. **Gate B (`V9-02` / `V90-02` — REVIEW — Cô lập an toàn tại `/dashboard/marcom/v9-preview`):**
+     - Dựng bản xem trước tương tác độ trung thực cao bằng đúng stack Next.js / React / Recharts hiện có (`apps/adport/apps/cloud/app/dashboard/marcom/v9-preview/page.tsx` + `components/v9-preview/*`), **không đụng tới bất kỳ trang sản xuất V8.4 nào**, có dải nhãn rõ `Bản xem trước V9.0 · Chỉ đọc · Chưa thay thế giao diện sản xuất` và nút thoát `← Thoát về V8.4`.
+     - Đọc trực tiếp trạng thái kho kết nối thật (không lộ secret/PII: `Meta 1/6 TK`, `TikTok 5/7 TK`, `Google Sheets EDURA`, `AI Hub`) và hỗ trợ chuyển đổi minh bạch giữa **Trạng thái trống trung thực khi Data Engine tắt (Offline)** và **Bản chụp đối chiếu 14/12 đã ẩn danh (chỉ xem trước)** để Owner bấm thử trọn bộ 9 hành trình ngay cả khi Docker đang dừng để tiết kiệm ổ C.
+     - Trình diễn đầy đủ **6 khu vực điều hướng chuẩn** (không có mục Cohort rời ở sidebar), thanh chọn ngày ẩn ô `Từ/Đến` tới khi chọn `Tùy chọn ngày`, **Tổng quan ưu tiên hành động (`J01`)**, **Marketing table-first + `Phân nhóm theo` hợp nhất (đóng bằng Esc/bấm ngoài) + `SelectionActionBar` nội tuyến + `Chi tiết Tracking & Ads` mặc định cấp Tracking (`J02`)**, **Sale tách `Contact từ Marketing` / `Toàn bộ Sale` không cột Chi tiêu (`J03`)**, **module chung `Chuyển đổi theo thời gian` (`D1–D30`, `Paid-any` vs `L8`, ô `Chưa đủ tuổi`) nhúng trong cả Marketing & Sale kế thừa nguyên bộ lọc (`J04`)**, **Doanh thu 2 trục độc lập `Thời gian × Phạm vi phân bổ` với `Δ = 0 đ` (`J05`)**, **Quảng cáo & Nội dung quảng cáo có chi tiết thực thể (`J06`)**, **Trung tâm tối ưu 4 giai đoạn gắn tự động `entityId` — bỏ hoàn toàn ô nhập ID thủ công (`J07`)**, **Thư viện Báo cáo của tôi khôi phục đúng không gian gốc — bỏ Explorer thứ 2 (`J08`)**, **Dữ liệu & Kết nối + Cài đặt 100% tiếng Việt (`J09`)**, nút `← Quay lại` khôi phục ngữ cảnh trước và **MarCom AI Agent (`Ctrl+K`)**.
+- **Kiểm thử đã chạy:**
+  - `tsc --noEmit --incremental false`: **0 lỗi**.
+  - Cloud focused Vitest (`7` files gồm `test/v9-preview.test.tsx` 7/7 hành trình J01–J09): **49/49 PASS**.
+  - Python `pytest tests/`: **84/84 PASS** (chạy lại `test_server_origin.py` 5/5 pass sau lỗi socket loopback nhất thời WinError 10053 khi chạy song song Vitest).
+  - `npm.cmd run build` (`apps/adport/apps/cloud`): **0 lỗi** (bao gồm route `/dashboard/marcom/v9-preview`).
+- **Trạng thái Docker / Ổ C:** Docker Desktop vẫn giữ trạng thái dừng theo yêu cầu trước của Chủ sở hữu để bảo toàn dung lượng ổ C; toàn bộ volume `marcom-engine-pgdata` và `.marcom-vault/` được bảo toàn nguyên vẹn.
+- **Cổng chờ Chủ sở hữu (Bắt buộc trước Gate C):**
+  1. Xem và phê duyệt bản xem trước Gate B (`/dashboard/marcom/v9-preview`, khi bật lại product tại `http://localhost:3110/dashboard/marcom/v9-preview`) để mở khóa triển khai lát cắt dọc Gate C (`V9-03..V9-07`).
+  2. Chốt 4 quyết định nghiệp vụ trong [V9-0-audit-and-contract.md](../evidence/V9-0-audit-and-contract.md) (4 khối Ads cuối Tổng quan, góc nhìn mặc định Marketing, khóa đánh xanh KPI khi Meta mới đồng bộ `1/6` TK, và ẩn tạm nút đổi ngôn ngữ `EN` bán phần).
+
 ## 2026-12-14 · V8.3/V8.4 Full 11-Screen SaaS UX Polish, Single-Layer Surface System, 4-Viewport Responsive & MarCom AI Agent Upgrade · REVIEW
 
 - Nền `b0114cc` (V8.3 Table Identity). Thực hiện trọn bộ đợt kiểm toán & tối ưu 11 màn hình theo phản hồi trực tiếp của Chủ sở hữu:
