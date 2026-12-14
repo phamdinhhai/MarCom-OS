@@ -323,3 +323,5 @@ Direct provider reads and historical sync use separate entry points. Provider or
 
 - `eecf348` (`docs(v8.1): record live QA commit`) is pushed to `origin/main`; feature commit is `03a0f9c` (`feat(v8.1): business reporting workspace and live QA evidence`).
 - Protected local artifacts remain untracked by design: `.turbo/`, the two Owner XLSX workbooks, `docs/HANDOFF_Marketing_Sale.md`, the P0-006 screenshots ZIP and the MCP fixture patch.
+
+- Scheduler timeout hardening is committed in `ea76841`. The fresh runtime cycle completed within the 180s launcher wait. TikTok/Social and Sheets synced, while Meta still returned one upstream failure.
