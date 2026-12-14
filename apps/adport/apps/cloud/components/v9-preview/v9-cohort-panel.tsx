@@ -12,7 +12,7 @@ interface CohortConversionPanelProps {
   host: 'marketing' | 'sale';
   context: ReportContextV9;
   rows: CohortWeekRowV9[];
-  dataMode: 'offline_empty' | 'reconciled_snapshot' | 'live';
+  dataMode: 'offline_empty' | 'error_state' | 'reconciled_snapshot' | 'live';
   onOutcomeChange: (outcome: V9CohortOutcome) => void;
   onResetFilters: () => void;
 }
@@ -122,11 +122,15 @@ export function CohortConversionPanel({
             </div>
           </div>
 
-          {dataMode === 'offline_empty' ? (
-            <div className="v9-notice neutral">
+          {dataMode === 'offline_empty' || dataMode === 'error_state' ? (
+            <div className={`v9-notice ${dataMode === 'error_state' ? '' : 'neutral'}`}>
               <div>
-                <strong>Chưa có dữ liệu trực tiếp do MarCom Data Engine đang tạm dừng.</strong> Bật lại Docker hoặc chọn
-                chế độ <em>Bản chụp đối chiếu 14/12</em> trên thanh trên cùng để kiểm thử luồng Cohort.
+                <strong>
+                  {dataMode === 'error_state'
+                    ? 'Lỗi tải dữ liệu Cohort (503 / Timeout).'
+                    : 'Chưa có dữ liệu trực tiếp do MarCom Data Engine đang tạm dừng.'}
+                </strong>{' '}
+                Hệ thống không tự chèn dữ liệu giả khi gặp lỗi hoặc offline.
               </div>
             </div>
           ) : filtered.length === 0 ? (

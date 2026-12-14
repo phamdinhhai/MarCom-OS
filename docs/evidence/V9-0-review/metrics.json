@@ -1,0 +1,210 @@
+{
+  "url": "http://127.0.0.1:3115/v9-preview",
+  "console_errors": [],
+  "page_errors": [],
+  "viewport_checks": [
+    {
+      "viewport": "desktop_1440x900",
+      "screen": "overview",
+      "overflow_px": 0,
+      "first_issue_action_y": 319.6,
+      "above_fold": true
+    },
+    {
+      "viewport": "desktop_1440x900",
+      "screen": "marketing",
+      "overflow_px": 0,
+      "main_table_y": 309.5,
+      "above_fold": true
+    },
+    {
+      "viewport": "desktop_1440x900",
+      "screen": "marketing_cohort",
+      "overflow_px": 0
+    },
+    {
+      "viewport": "desktop_1440x900",
+      "screen": "sale",
+      "overflow_px": 0
+    },
+    {
+      "viewport": "desktop_1440x900",
+      "screen": "revenue",
+      "overflow_px": 0
+    },
+    {
+      "viewport": "desktop_1440x900",
+      "screen": "saved",
+      "overflow_px": 0
+    },
+    {
+      "viewport": "desktop_1440x900",
+      "screen": "ads",
+      "overflow_px": 0
+    },
+    {
+      "viewport": "desktop_1440x900",
+      "screen": "creatives",
+      "overflow_px": 0
+    },
+    {
+      "viewport": "desktop_1440x900",
+      "screen": "optimization",
+      "overflow_px": 0
+    },
+    {
+      "viewport": "desktop_1440x900",
+      "screen": "data",
+      "overflow_px": 0
+    },
+    {
+      "viewport": "desktop_1440x900",
+      "screen": "settings",
+      "overflow_px": 0
+    },
+    {
+      "viewport": "laptop_1280x800",
+      "screen": "overview",
+      "overflow_px": 0,
+      "first_issue_action_y": 352.9,
+      "above_fold": true
+    },
+    {
+      "viewport": "laptop_1280x800",
+      "screen": "marketing",
+      "overflow_px": 0,
+      "main_table_y": 309.5,
+      "above_fold": true
+    },
+    {
+      "viewport": "laptop_1280x800",
+      "screen": "optimization",
+      "overflow_px": 0
+    },
+    {
+      "viewport": "laptop_1280x800",
+      "screen": "data",
+      "overflow_px": 0
+    },
+    {
+      "viewport": "tablet_768x1024",
+      "screen": "overview",
+      "overflow_px": 0,
+      "first_issue_action_y": 576.9,
+      "above_fold": true
+    },
+    {
+      "viewport": "tablet_768x1024",
+      "screen": "marketing",
+      "overflow_px": 0,
+      "main_table_y": 477.3,
+      "above_fold": true
+    },
+    {
+      "viewport": "tablet_768x1024",
+      "screen": "optimization",
+      "overflow_px": 0
+    },
+    {
+      "viewport": "tablet_768x1024",
+      "screen": "data",
+      "overflow_px": 0
+    }
+  ],
+  "journeys": [
+    {
+      "id": "J01",
+      "name": "overview_to_marketing_back",
+      "video": "J01_overview_to_marketing_back.mp4",
+      "frames": 13,
+      "clicks": 2,
+      "repeated_inputs": 0,
+      "transitions": 2,
+      "passed": true
+    },
+    {
+      "id": "J02",
+      "name": "marketing_table_group_selection_tracking",
+      "video": "J02_marketing_table_group_selection_tracking.mp4",
+      "frames": 16,
+      "clicks": 4,
+      "repeated_inputs": 0,
+      "transitions": 1,
+      "passed": true
+    },
+    {
+      "id": "J03",
+      "name": "sale_scope_breakdown",
+      "video": "J03_sale_scope_breakdown.mp4",
+      "frames": 16,
+      "clicks": 5,
+      "repeated_inputs": 0,
+      "transitions": 1,
+      "passed": true
+    },
+    {
+      "id": "J04",
+      "name": "embedded_cohort_marketing_sale",
+      "video": "J04_embedded_cohort_marketing_sale.mp4",
+      "frames": 16,
+      "clicks": 5,
+      "repeated_inputs": 0,
+      "transitions": 2,
+      "passed": true
+    },
+    {
+      "id": "J05",
+      "name": "revenue_two_axes_reconciled",
+      "video": "J05_revenue_two_axes_reconciled.mp4",
+      "frames": 14,
+      "clicks": 3,
+      "repeated_inputs": 0,
+      "transitions": 1,
+      "passed": true
+    },
+    {
+      "id": "J06",
+      "name": "ads_entity_detail_and_creatives",
+      "video": "J06_ads_entity_detail_and_creatives.mp4",
+      "frames": 14,
+      "clicks": 5,
+      "repeated_inputs": 0,
+      "transitions": 3,
+      "passed": true
+    },
+    {
+      "id": "J07",
+      "name": "optimization_worklist_zero_manual_id",
+      "video": "J07_optimization_worklist_zero_manual_id.mp4",
+      "frames": 15,
+      "clicks": 3,
+      "repeated_inputs": 0,
+      "transitions": 1,
+      "passed": true
+    },
+    {
+      "id": "J08",
+      "name": "saved_library_restore_and_back",
+      "video": "J08_saved_library_restore_and_back.mp4",
+      "frames": 15,
+      "clicks": 3,
+      "repeated_inputs": 0,
+      "transitions": 3,
+      "passed": true
+    },
+    {
+      "id": "J09",
+      "name": "data_matrix_settings_offline_error",
+      "video": "J09_data_matrix_settings_offline_error.mp4",
+      "frames": 17,
+      "clicks": 5,
+      "repeated_inputs": 0,
+      "transitions": 3,
+      "passed": true
+    }
+  ],
+  "all_journeys_passed": true,
+  "max_overflow_px": 0,
+  "screenshots_count": 22,
+  "recordings_count": 9
+}

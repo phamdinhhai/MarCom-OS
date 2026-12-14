@@ -1,5 +1,21 @@
 # Current state — handoff snapshot
 
+## 2026-12-14 · V9.0 Gate B Review Package, P0 16-Account Coverage Audit & Symmetric KPI Guards · REVIEW (Chờ Owner phê duyệt Gate B)
+
+- Nền `9c89b25`. Thực hiện trọn bộ chỉ dẫn **Gate B Review & Pre-Rollout Correction Directive** (chưa mở Gate C, giữ nguyên V8.4 sản xuất và trạng thái tắt Docker Desktop để bảo toàn ổ C):
+  1. **P0 — Kiểm toán 16 tài khoản Ads thực tế từ `.marcom-vault/mcp-connections.enc.json` & `mcp-live-runner.ts`:**
+     - **Meta Ads (`8` phát hiện · `8` ACTIVE):** `6` tài khoản `mcpEnabled=true` đã truy vấn thành công (`EDA90` = `1.459.518 đ`, 5 TK `EDA91/93/94/QC1/369952813960308` = `0 đ`); **`2` tài khoản ACTIVE bị chặn bởi giới hạn rollout Meta Ads MCP (`mcpEnabled=false`) là `EDA92` (`1606503820588574`) và `665348390801537`**. Đã sửa `mcp-live-runner.ts` ghi nhận `complete_coverage=false`, `blocked_accounts_count`, `blocked_account_ids` và `lastSyncStatus='partial'` thay vì báo `ok` che giấu thiếu hụt.
+     - **TikTok Ads (`8` phát hiện · `7` `STATUS_ENABLE` · `1` `STATUS_CONTRACT_PENDING`):** Đã truy vấn đủ **7/7** tài khoản hoạt động (`5` TK có chi tiêu `229.466.322 đ`: `Kaiwa 2`, `JLPT01`, `EDURA01`, `Tri Dang`, `EDURA06`; `2` TK `Edura05/Edura07` = `0 đ`; `Edura_66vzy6` chưa kích hoạt hợp đồng). Ghi nhận lỗi metadata `selectedAccountIds` chỉ giữ 1 ID cũ trong khi đồng bộ `all` vẫn chạy đủ 7 TK.
+  2. **P0 — Khóa đánh giá KPI & Rule Engine đối xứng Meta & TikTok (`v81_performance.py`, `v6_bi_engine.py`, `lib/cloud/kpi-coverage-guard.ts`):**
+     - Khi **Meta HOẶC TikTok** thiếu độ phủ tài khoản hoặc tử/mẫu không cùng quần thể (trừ khi đã lọc xuống đúng 1 thực thể `account`/`campaign`/`ad` xác thực), ép KPI về `INSUFFICIENT_DATA` (`Chưa đủ độ phủ nguồn`), đặt `populationCompatible=False`, `optimizationEligible=False` và **khóa hoàn toàn cảnh báo/đề xuất tăng-giảm ngân sách**.
+  3. **Sửa Org-ID theo đúng ranh giới Tenant & Chế độ chạy preview nhẹ không cần Docker:**
+     - Chuyển `/dashboard/marcom/v9-preview/page.tsx` về `listStoredMcpConnections(tenant.organizationId)` (tuyệt đối không đọc xuyên tenant; chẩn đoán lệch cookie `adport_project` chỉ trong phạm vi các project thuộc chính tài khoản đăng nhập).
+     - Bổ sung launcher chạy nhẹ không cần Docker `scripts/start_v9_preview.py` mở `http://127.0.0.1:3115/v9-preview` (chỉ hoạt động khi bật cờ `MARCOM_V9_PREVIEW_STANDALONE=1`, trả HTTP `404` trong sản xuất), cập nhật mặc định Marketing sang **`Ngày tạo C3`**, tách rõ `Ngày lên level (Khác ngày thanh toán)`, và bổ sung chuyển trạng thái `Bản chụp 14/12` / `Trống (Offline)` / `Lỗi (Error)`.
+  4. **Gói nghiệm thu Owner hoàn chỉnh ([V9-0-gate-b-review-package.md](../evidence/V9-0-gate-b-review-package.md)):**
+     - **Kiểm thử:** `tsc --noEmit` `0` lỗi; Cloud focused Vitest `7` files **50/50 PASS** (`v9-preview.test.tsx` 8/8); Python `pytest tests/` **85/85 PASS** (`test_v81_performance.py` 19/19); `npm.cmd run build` PASS (`63/63` routes).
+     - **Playwright Chrome thật (không bật Docker):** **22 ảnh chụp** trên 3 viewport (`1440×900`, `1280×800`, `768×1024`, `max_overflow_px = 0`, `console_errors = 0`, `page_errors = 0`, `above_fold = true` 100%: Tổng quan `y = 319,6px`, Marketing `y = 309,5px`) + **9 video H.264 `.mp4`** quay đủ 9 hành trình `J01–J09` (`all_journeys_passed = true`, `repeated_inputs = 0`) tại `docs/evidence/V9-0-review/`.
+- **Cổng chờ Chủ sở hữu:** Xem trực tiếp `http://127.0.0.1:3115/v9-preview` (`python scripts/start_v9_preview.py`) cùng gói bằng chứng `docs/evidence/V9-0-review/` và phê duyệt chính thức **Gate B (`V9-02`)** trước khi triển khai Gate C (`V9-03..V9-08`).
+
 ## 2026-12-14 · V9.0 Gate A (UX/Data Audit + ADR-0018) & Gate B (Isolated Interactive Preview `/dashboard/marcom/v9-preview`) · REVIEW (Chờ Owner phê duyệt trước Gate C)
 
 - Nền `fdf40af` (V8.4). Thực hiện đúng cổng thiết kế bắt buộc trong Master Instruction V9.0 (Mục 1, 22, 25): **chưa chỉnh sửa bất kỳ route sản xuất nào trước khi Chủ sở hữu phê duyệt thiết kế Gate B**.

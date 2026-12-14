@@ -2094,6 +2094,14 @@ export async function executeLiveMcpOperation(input: {
           ? `All enabled accounts (${targets.length})`
           : (targets[0]?.name ?? requestedAdvertiser);
 
+        const activeTikTokAccounts = mergedAccounts.filter(
+          a => !a.status || a.status === 'STATUS_ENABLE' || a.status === 'ACTIVE',
+        );
+        const blockedActiveTikTokAccounts = activeTikTokAccounts.filter(
+          a => a.queryable === false || a.mcpEnabled === false,
+        );
+        const tiktokCompleteCoverage = Boolean(result.completeCoverage) && blockedActiveTikTokAccounts.length === 0;
+
         // Persist durably into MarCom Data Engine PostgreSQL (legacy + V5 full hierarchy)
         let pgReceipt: PostgresPersistReceipt | undefined;
         let v5Receipt: Awaited<ReturnType<typeof persistV5SyncToEngine>> | undefined;
@@ -2119,11 +2127,15 @@ export async function executeLiveMcpOperation(input: {
             entities: result.entitiesForDb,
             metrics: {
               trigger: input.trigger ?? 'manual',
+              accounts_discovered: mergedAccounts.length,
+              active_accounts: activeTikTokAccounts.length,
               accounts_queried: result.totals.accountsQueried,
               accounts_with_data: result.totals.accountsWithData,
+              blocked_accounts_count: blockedActiveTikTokAccounts.length,
+              blocked_account_ids: blockedActiveTikTokAccounts.map(a => a.id),
               active_campaigns: result.rows.length,
               total_campaigns_on_platform: result.totalCampaignsOnPlatform,
-              complete_coverage: result.completeCoverage,
+              complete_coverage: tiktokCompleteCoverage,
               daily_rows: result.dailyRowsForDb.length,
               campaign_daily_rows: result.campaignDailyForDb.length,
               entity_rows: result.entitiesForDb.length,
@@ -2357,6 +2369,11 @@ export async function executeLiveMcpOperation(input: {
           ? `All enabled Meta accounts (${targets.length})`
           : (targets[0]?.name ?? requestedAdvertiser);
 
+        const blockedActiveMetaAccounts = mergedAccounts.filter(
+          a => (!a.status || a.status === 'ACTIVE') && (a.mcpEnabled === false || a.queryable === false),
+        );
+        const metaCompleteCoverage = blockedActiveMetaAccounts.length === 0;
+
         let pgReceipt: PostgresPersistReceipt | undefined;
         let v5Receipt: Awaited<ReturnType<typeof persistV5SyncToEngine>> | undefined;
         if (!window.queryLifetime) {
@@ -2383,8 +2400,12 @@ export async function executeLiveMcpOperation(input: {
             entities: result.entitiesForDb,
             metrics: {
               trigger: input.trigger ?? 'manual',
+              accounts_discovered: mergedAccounts.length,
               accounts_queried: result.totals.accountsQueried,
               accounts_with_data: result.totals.accountsWithData,
+              blocked_accounts_count: blockedActiveMetaAccounts.length,
+              blocked_account_ids: blockedActiveMetaAccounts.map(a => a.id),
+              complete_coverage: metaCompleteCoverage,
               active_campaigns: result.rows.length,
               daily_rows: result.dailyRowsForDb.length,
               campaign_daily_rows: result.campaignDailyForDb.length,
@@ -2406,16 +2427,18 @@ export async function executeLiveMcpOperation(input: {
               entities: result.v5Entities.length,
               facts: result.v5FactDaily.length,
               breakdowns: result.v5BreakdownDaily.length,
+              blocked_accounts_count: blockedActiveMetaAccounts.length,
+              complete_coverage: metaCompleteCoverage,
             },
           });
         }
 
         const nextSyncState = buildSyncState(stored.summary.syncState, {
           lastSyncAt: nowIso,
-          lastSyncStatus: 'ok',
+          lastSyncStatus: metaCompleteCoverage ? 'ok' : 'partial',
           lastSyncTrigger: input.trigger ?? 'manual',
           lastSyncMessage: result.dailyRowsForDb.length > 0 || result.rows.length > 0
-            ? `Synced ${result.rows.length} Meta campaign(s) (${result.dailyRowsForDb.length} daily rows) across ${result.totals.accountsWithData}/${result.totals.accountsQueried} active account(s)${pgReceipt?.persisted ? ' → persisted to PostgreSQL' : ''}.`
+            ? `Synced ${result.rows.length} Meta campaign(s) (${result.dailyRowsForDb.length} daily rows) across ${result.totals.accountsWithData}/${result.totals.accountsQueried} MCP-enabled account(s)${blockedActiveMetaAccounts.length > 0 ? ` (${blockedActiveMetaAccounts.length} active account(s) blocked by Meta MCP rollout)` : ''}${pgReceipt?.persisted ? ' → persisted to PostgreSQL' : ''}.`
             : `Synced ${result.totals.accountsQueried} Meta account(s): 0 spend in ${window.from} → ${window.to}. Try 90D or Lifetime.`,
           accountsSynced: result.totals.accountsQueried,
           rowsSynced: result.rows.length,
@@ -2423,6 +2446,7 @@ export async function executeLiveMcpOperation(input: {
           postgresJobId: pgReceipt?.jobId ?? stored.summary.syncState?.postgresJobId ?? null,
           dailyRowsPersisted: result.dailyRowsForDb.length,
           campaignRowsPersisted: result.campaignDailyForDb.length,
+          completeCoverage: metaCompleteCoverage,
         });
 
         const updated = await updateStoredMcpConnectionStatus(input.organizationId, input.connectionId, {

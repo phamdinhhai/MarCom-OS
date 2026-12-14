@@ -1,5 +1,14 @@
 # Resume checkpoint — update each session
 
+## Checkpoint 2026-12-14 · V9.0 Gate B Review Package & P0 Coverage Guards · REVIEW (Chờ Owner duyệt trước Gate C)
+
+- Hoàn tất chỉ dẫn **Gate B Review & Pre-Rollout Correction Directive** (nền `9c89b25`), giữ nguyên V8.4 sản xuất và giữ Docker Desktop dừng để bảo toàn ổ C:
+  - **P0 Kiểm toán 16 tài khoản Ads (Meta 8 + TikTok 8):** Chứng minh thực tế từ vault — Meta có `6/8` TK `mcpEnabled=true` đã truy vấn (`EDA90` = `1,46 tr đ`, 5 TK `0 đ`) và **`2` TK bị chặn rollout Meta Ads MCP (`EDA92` `1606503820588574`, `665348390801537`)**; TikTok đã truy vấn đủ **`7/7` TK `STATUS_ENABLE`** (`5` TK có chi tiêu `229,47 tr đ`, `2` TK `0 đ`; `1` TK `STATUS_CONTRACT_PENDING`).
+  - **P0 Khóa đánh giá KPI & Rule Engine đối xứng Meta/TikTok:** Cập nhật `mcp-live-runner.ts`, `v81_performance.py`, `v6_bi_engine.py`, `kpi-coverage-guard.ts` — ép `INSUFFICIENT_DATA` và khóa đề xuất tối ưu khi thiếu độ phủ nguồn (trừ khi đã lọc xuống đúng 1 thực thể đã xác thực).
+  - **Tenant-safe & Chạy nhẹ không Docker:** Chuyển `/dashboard/marcom/v9-preview/page.tsx` về `listStoredMcpConnections(tenant.organizationId)`; bổ sung `scripts/start_v9_preview.py` mở `http://127.0.0.1:3115/v9-preview` (`MARCOM_V9_PREVIEW_STANDALONE=1`, trả `404` trong sản xuất); mặc định Marketing = **`Ngày tạo C3`**.
+  - **Bằng chứng trình duyệt & Kiểm thử:** `tsc` 0 lỗi, Cloud Vitest **50/50**, Python **85/85**, `next build` PASS, Playwright Chrome thật trên `1440×900` / `1280×800` / `768×1024`: **22 ảnh chụp** (`0px` overflow, `0` console/page errors, `above_fold=true` 100%) + **9 video `.mp4` (`J01–J09` 9/9 PASS)** tại `docs/evidence/V9-0-review/` và báo cáo tổng hợp [V9-0-gate-b-review-package.md](../evidence/V9-0-gate-b-review-package.md).
+- **Chặn cổng Gate C:** Đang dừng đúng cổng chờ Chủ sở hữu phê duyệt chính thức **Gate B (`V9-02`)** trước khi triển khai `V9-03..V9-08`.
+
 ## Checkpoint 2026-12-14 · V9.0 Gate A (`V9-01`) & Gate B Preview (`V9-02`) · REVIEW (Chờ Owner duyệt trước Gate C)
 
 - Phiên 14/12 (Master Instruction V9.0 — Product Design Rebaseline & Workflow-First SaaS Experience, [ADR-0018](../adr/0018-v90-product-design-rebaseline-and-workflow-contract.md), [Audit & Contract](../evidence/V9-0-audit-and-contract.md)):

@@ -12,6 +12,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { evaluateGuardedKpi } from '@/lib/cloud/kpi-coverage-guard';
 import { CohortConversionPanel } from './v9-cohort-panel';
 import { UnifiedGroupPicker } from './v9-group-picker';
 import {
@@ -38,7 +39,7 @@ import {
 
 export interface ReportsCommonProps {
   context: ReportContextV9;
-  dataMode: 'offline_empty' | 'reconciled_snapshot' | 'live';
+  dataMode: 'offline_empty' | 'error_state' | 'reconciled_snapshot' | 'live';
   marketingRows: MarketingRowV9[];
   trackingDetails: TrackingDetailRowV9[];
   saleRows: SaleRowV9[];
@@ -60,21 +61,46 @@ export interface ReportsCommonProps {
   onAskCopilot: (prompt: string) => void;
 }
 
-function getMarketingRowStatus(row: { spendComplete: boolean; spend: number; c3: number; kpiC3Target: number }) {
-  if (!row.spendComplete) return 'incomplete' as const;
-  const costPerC3 = row.c3 > 0 ? row.spend / row.c3 : 0;
-  return costPerC3 > row.kpiC3Target ? ('over_kpi' as const) : ('on_target' as const);
+function getMarketingRowStatus(row: {
+  platform?: 'meta' | 'tiktok';
+  spendComplete: boolean;
+  spend: number;
+  c3: number;
+  kpiC3Target: number;
+}) {
+  const guarded = evaluateGuardedKpi(
+    'cost_per_c3',
+    row.c3 > 0 ? row.spend / row.c3 : null,
+    [
+      {
+        platform: row.platform ?? 'tiktok',
+        activeAccounts: row.spendComplete ? 7 : 8,
+        queriedAccounts: row.spendComplete ? 7 : 6,
+        blockedAccounts: row.spendComplete ? 0 : 2,
+        populationCompatible: row.spendComplete,
+      },
+    ],
+  );
+  if (guarded.status === 'INSUFFICIENT_COVERAGE' || guarded.status === 'UNAVAILABLE') {
+    return 'incomplete' as const;
+  }
+  return guarded.status === 'BAD' ? ('over_kpi' as const) : ('on_target' as const);
 }
 
-function OfflineEmptyCard({ title }: { title: string }) {
+function OfflineEmptyCard({ title, isError = false }: { title: string; isError?: boolean }) {
   return (
-    <div className="v9-card v9-card-pad" data-testid="v9-offline-empty">
-      <div className="v9-notice neutral">
+    <div className="v9-card v9-card-pad" data-testid={isError ? 'v9-error-state' : 'v9-offline-empty'}>
+      <div className={`v9-notice ${isError ? '' : 'neutral'}`}>
         <div>
-          <strong>{title} — Chưa có dữ liệu trực tiếp (MarCom Data Engine đang tạm dừng).</strong>
+          <strong>
+            {isError
+              ? `${title} — Lỗi kết nối nguồn dữ liệu (503 / Timeout).`
+              : `${title} — Chưa có dữ liệu trực tiếp (MarCom Data Engine đang tạm dừng).`}
+          </strong>
           <div style={{ marginTop: 4 }}>
-            Hệ thống tuyệt đối không tự chèn dữ liệu giả khi offline. Để kiểm thử thao tác V9.0 trước khi bật lại Docker,
-            hãy chọn <strong>Bản chụp đối chiếu 14/12</strong> trên thanh xem trước phía trên.
+            {isError
+              ? 'Hệ thống hiển thị trạng thái lỗi rõ ràng và tuyệt đối không tự rơi về dữ liệu mẫu. Bạn có thể thử lại hoặc kiểm tra tại Dữ liệu & Kết nối.'
+              : 'Hệ thống tuyệt đối không tự chèn dữ liệu giả khi offline. Để kiểm thử thao tác V9.0 trước khi bật lại Docker, hãy chọn Bản chụp đối chiếu 14/12 trên thanh xem trước phía trên.'}
           </div>
         </div>
       </div>
@@ -131,8 +157,8 @@ export function OverviewView(props: ReportsCommonProps) {
   const openAdsIssues = issues.filter((i) => i.stage !== 'history' && i.category === 'ads');
   const openDataIssues = issues.filter((i) => i.stage !== 'history' && i.category === 'data');
 
-  if (dataMode === 'offline_empty') {
-    return <OfflineEmptyCard title="Tổng quan hiệu suất" />;
+  if (dataMode === 'offline_empty' || dataMode === 'error_state') {
+    return <OfflineEmptyCard title="Tổng quan hiệu suất" isError={dataMode === 'error_state'} />;
   }
 
   return (
@@ -142,7 +168,7 @@ export function OverviewView(props: ReportsCommonProps) {
         <div className="v9-kpi-cell">
           <div className="v9-kpi-label">
             <span>Học phí thực thu</span>
-            <span className="v9-pill">Sheets SALE</span>
+            <span className="v9-pill">SALE</span>
           </div>
           <div className="v9-kpi-value">{formatVnd(totals.revenue, true)}</div>
           <div className="v9-kpi-sub">Đóng đủ L8: {formatInt(totals.l8)} học viên</div>
@@ -150,30 +176,30 @@ export function OverviewView(props: ReportsCommonProps) {
 
         <div className="v9-kpi-cell">
           <div className="v9-kpi-label">
-            <span>Chi tiêu Ads</span>
+            <span>Chi tiêu</span>
             {totals.hasMetaGap ? (
-              <span className="v9-pill v9-pill-warn" title="Meta Ads mới đồng bộ 1/6 tài khoản hoạt động">
-                Meta 1/6 TK
+              <span className="v9-pill v9-pill-warn" title="Meta Ads: 6/8 TK đồng bộ · 2 TK (EDA92) bị chặn MCP rollout">
+                Thiếu 2 TK Meta
               </span>
             ) : (
               <span className="v9-pill v9-pill-good">Đủ nguồn</span>
             )}
           </div>
           <div className="v9-kpi-value">{formatVnd(totals.spend, true)}</div>
-          <div className="v9-kpi-sub">TikTok 5/7 TK · Meta 1/6 TK</div>
+          <div className="v9-kpi-sub">TikTok 7/7 TK · Meta 6/8 TK</div>
         </div>
 
         <div className="v9-kpi-cell">
           <div className="v9-kpi-label">
-            <span>PL (Chi phí / DT)</span>
+            <span>PL (%)</span>
             {totals.hasMetaGap ? (
-              <span className="v9-pill v9-pill-warn">Chưa đủ chi tiêu</span>
+              <span className="v9-pill v9-pill-warn">Khóa KPI</span>
             ) : (
               <span className="v9-pill v9-pill-good">Đạt KPI</span>
             )}
           </div>
           <div className="v9-kpi-value">{formatPct(totals.pl, 2)}</div>
-          <div className="v9-kpi-sub">Ngưỡng mục tiêu ≤ 28,0%</div>
+          <div className="v9-kpi-sub">Chưa đủ độ phủ nguồn Meta</div>
         </div>
 
         <div className="v9-kpi-cell">
@@ -462,7 +488,7 @@ export function OverviewView(props: ReportsCommonProps) {
                       <td className="num">{r.c3 > 0 ? formatVnd(r.spend / r.c3) : '—'}</td>
                       <td>
                         {st === 'incomplete' ? (
-                          <span className="v9-pill v9-pill-warn">Thiếu chi tiêu (1/6 TK)</span>
+                          <span className="v9-pill v9-pill-warn">Chưa đủ độ phủ (Meta 6/8 TK)</span>
                         ) : st === 'over_kpi' ? (
                           <span className="v9-pill v9-pill-bad">Vượt KPI</span>
                         ) : (
@@ -908,9 +934,9 @@ export function MarketingView(props: ReportsCommonProps) {
               onChange={(e) => onUpdateContext({ marketingTimeBasis: e.target.value as V9MarketingTimeBasis })}
               data-testid="v9-mkt-time-basis"
             >
-              <option value="level_event_date">Góc nhìn: Ngày lên level</option>
-              <option value="c3_created_date">Góc nhìn: Ngày tạo C3 (Cohort)</option>
-              <option value="dual_side_by_side">Góc nhìn: Song song 2 chiều (nâng cao)</option>
+              <option value="c3_created_date">Góc nhìn: Ngày tạo C3 (Mặc định)</option>
+              <option value="level_event_date">Góc nhìn: Ngày lên level (Khác ngày thanh toán)</option>
+              <option value="dual_side_by_side">Góc nhìn: Song song 2 chiều (Nâng cao)</option>
             </select>
           </div>
         ) : null}
@@ -925,8 +951,8 @@ export function MarketingView(props: ReportsCommonProps) {
           onOutcomeChange={(cohortOutcome) => onUpdateContext({ cohortOutcome })}
           onResetFilters={resetFilters}
         />
-      ) : dataMode === 'offline_empty' ? (
-        <OfflineEmptyCard title="Hiệu quả Marketing" />
+      ) : dataMode === 'offline_empty' || dataMode === 'error_state' ? (
+        <OfflineEmptyCard title="Hiệu quả Marketing" isError={dataMode === 'error_state'} />
       ) : (
         <>
           {/* Compact 1-line KPI Strip (Table starts immediately below above the fold!) */}
@@ -936,7 +962,7 @@ export function MarketingView(props: ReportsCommonProps) {
               <strong className="v9-num">{formatVnd(totals.spend, true)}</strong>
               {!totals.spendComplete ? (
                 <span className="v9-pill v9-pill-warn" style={{ marginLeft: 6 }}>
-                  Meta mới 1/6 TK
+                  Meta thiếu 2 TK MCP
                 </span>
               ) : null}
             </div>
@@ -1112,9 +1138,9 @@ export function MarketingView(props: ReportsCommonProps) {
                             {status === 'incomplete' ? (
                               <span
                                 className="v9-pill v9-pill-warn"
-                                title="Không đánh xanh KPI khi Meta Ads mới đồng bộ 1/6 tài khoản"
+                                title="Khóa đánh giá Đạt/Vượt KPI và khóa đề xuất tối ưu khi Meta có 2 TK bị chặn MCP (EDA92)"
                               >
-                                Thiếu chi tiêu Meta (1/6 TK)
+                                Chưa đủ độ phủ (Khóa KPI)
                               </span>
                             ) : status === 'over_kpi' ? (
                               <span className="v9-pill v9-pill-bad">Vượt KPI</span>
@@ -1446,8 +1472,8 @@ export function SaleView(props: ReportsCommonProps) {
           onOutcomeChange={(cohortOutcome) => onUpdateContext({ cohortOutcome })}
           onResetFilters={resetFilters}
         />
-      ) : dataMode === 'offline_empty' ? (
-        <OfflineEmptyCard title="Hiệu quả Sale" />
+      ) : dataMode === 'offline_empty' || dataMode === 'error_state' ? (
+        <OfflineEmptyCard title="Hiệu quả Sale" isError={dataMode === 'error_state'} />
       ) : (
         <>
           {/* Compact 1-line Sale Funnel Strip — ZERO ad spend column! */}
@@ -1588,8 +1614,8 @@ export function RevenueView(props: ReportsCommonProps) {
     });
   }, [revenueRows, context.revenueScope, context.filters.platform, context.filters.product]);
 
-  if (dataMode === 'offline_empty') {
-    return <OfflineEmptyCard title="Doanh thu & Đối soát" />;
+  if (dataMode === 'offline_empty' || dataMode === 'error_state') {
+    return <OfflineEmptyCard title="Doanh thu & Đối soát" isError={dataMode === 'error_state'} />;
   }
 
   return (

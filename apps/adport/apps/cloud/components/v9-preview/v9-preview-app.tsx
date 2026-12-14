@@ -37,7 +37,8 @@ interface V9PreviewAppProps {
   initialFrom: string;
   initialTo: string;
   vault: VaultHealthSnapshot;
-  initialDataMode?: 'offline_empty' | 'reconciled_snapshot' | 'live';
+  initialDataMode?: 'offline_empty' | 'error_state' | 'reconciled_snapshot' | 'live';
+  standaloneMode?: boolean;
 }
 
 export function V9PreviewApp({
@@ -45,12 +46,13 @@ export function V9PreviewApp({
   initialTo,
   vault,
   initialDataMode,
+  standaloneMode = false,
 }: V9PreviewAppProps) {
   const [context, setContext] = useState<ReportContextV9>(() =>
     createInitialContextV9(initialFrom, initialTo),
   );
   const [historyStack, setHistoryStack] = useState<NavHistoryEntry[]>([]);
-  const [dataMode, setDataMode] = useState<'offline_empty' | 'reconciled_snapshot' | 'live'>(
+  const [dataMode, setDataMode] = useState<'offline_empty' | 'error_state' | 'reconciled_snapshot' | 'live'>(
     initialDataMode ?? (vault.engineReachable ? 'live' : 'reconciled_snapshot'),
   );
   const [issues, setIssues] = useState<OptimizationIssueV9[]>(
@@ -245,9 +247,11 @@ export function V9PreviewApp({
         <div className="v9-preview-banner-left">
           <span className="v9-preview-tag">Bản xem trước V9.0 · Chỉ đọc</span>
           <span>
-            Cô lập tại <code>/dashboard/marcom/v9-preview</code> · Chưa thay thế giao diện sản xuất ·{' '}
+            {standaloneMode ? 'Chế độ nhẹ không cần Docker' : 'Cô lập tại /dashboard/marcom/v9-preview'} · Chưa thay thế giao diện sản xuất ·{' '}
             {dataMode === 'offline_empty'
-              ? 'Đang xem trạng thái trống trung thực khi Data Engine tắt'
+              ? 'Trạng thái trống trung thực khi Data Engine tắt'
+              : dataMode === 'error_state'
+              ? 'Mô phỏng trạng thái lỗi kết nối (503)'
               : dataMode === 'live'
               ? 'Kết nối trực tiếp Data Engine'
               : V9_RECONCILED_PREVIEW_SNAPSHOT.asOfLabel}
@@ -262,7 +266,7 @@ export function V9PreviewApp({
               onClick={() => setDataMode('reconciled_snapshot')}
               data-testid="v9-mode-snapshot"
             >
-              Bản chụp đối chiếu 14/12
+              Bản chụp 14/12
             </button>
             <button
               type="button"
@@ -270,12 +274,22 @@ export function V9PreviewApp({
               onClick={() => setDataMode('offline_empty')}
               data-testid="v9-mode-offline"
             >
-              Trạng thái trống (Offline)
+              Trống (Offline)
+            </button>
+            <button
+              type="button"
+              className={dataMode === 'error_state' ? 'active' : ''}
+              onClick={() => setDataMode('error_state')}
+              data-testid="v9-mode-error"
+            >
+              Lỗi (Error)
             </button>
           </div>
-          <Link href="/dashboard/marcom" className="v9-exit-link">
-            ← Thoát về V8.4
-          </Link>
+          {!standaloneMode ? (
+            <Link href="/dashboard/marcom" className="v9-exit-link">
+              ← Thoát về V8.4
+            </Link>
+          ) : null}
         </div>
       </div>
 
@@ -388,7 +402,7 @@ export function V9PreviewApp({
               data-testid="v9-nav-data"
             >
               <span>Dữ liệu &amp; Kết nối</span>
-              {metaGapCount > 0 ? <span className="v9-nav-badge warn">1/6</span> : null}
+              {metaGapCount > 0 ? <span className="v9-nav-badge warn">2 MCP</span> : null}
             </button>
 
             {/* 6. Cài đặt */}

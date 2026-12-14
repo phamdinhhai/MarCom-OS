@@ -22,7 +22,7 @@ import {
  * ========================================================================== */
 interface AdsManagerProps {
   context: ReportContextV9;
-  dataMode: 'offline_empty' | 'reconciled_snapshot' | 'live';
+  dataMode: 'offline_empty' | 'error_state' | 'reconciled_snapshot' | 'live';
   trackingDetails: TrackingDetailRowV9[];
   vault: VaultHealthSnapshot;
   onUpdateContext: (patch: Partial<ReportContextV9>) => void;
@@ -182,11 +182,12 @@ export function AdsManagerView({
         </div>
       ) : null}
 
-      {dataMode === 'offline_empty' ? (
-        <div className="v9-card v9-card-pad">
-          <div className="v9-notice neutral">
-            Data Engine đang tạm dừng — chưa thể truy vấn danh sách quảng cáo trực tiếp. Chọn chế độ{' '}
-            <strong>Bản chụp đối chiếu 14/12</strong> ở thanh trên cùng để xem trước cấu trúc phân cấp.
+      {dataMode === 'offline_empty' || dataMode === 'error_state' ? (
+        <div className="v9-card v9-card-pad" data-testid={dataMode === 'error_state' ? 'v9-error-state' : 'v9-offline-empty'}>
+          <div className={`v9-notice ${dataMode === 'error_state' ? '' : 'neutral'}`}>
+            {dataMode === 'error_state'
+              ? 'Lỗi kết nối Data Engine (503 / Timeout) — không hiển thị dữ liệu mẫu.'
+              : 'Data Engine đang tạm dừng — chưa thể truy vấn danh sách quảng cáo trực tiếp.'}
           </div>
         </div>
       ) : (
@@ -267,17 +268,21 @@ export function CreativesView({
   onOpenEntityDetail,
 }: {
   creatives: CreativeRowV9[];
-  dataMode: 'offline_empty' | 'reconciled_snapshot' | 'live';
+  dataMode: 'offline_empty' | 'error_state' | 'reconciled_snapshot' | 'live';
   onOpenEntityDetail: (entityId: string, label: string) => void;
 }) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const toggle = (id: string) =>
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
-  if (dataMode === 'offline_empty') {
+  if (dataMode === 'offline_empty' || dataMode === 'error_state') {
     return (
       <div className="v9-card v9-card-pad">
-        <div className="v9-notice neutral">Data Engine đang tạm dừng — chưa có dữ liệu Nội dung quảng cáo trực tiếp.</div>
+        <div className={`v9-notice ${dataMode === 'error_state' ? '' : 'neutral'}`}>
+          {dataMode === 'error_state'
+            ? 'Lỗi tải dữ liệu Nội dung quảng cáo (503 / Timeout).'
+            : 'Data Engine đang tạm dừng — chưa có dữ liệu Nội dung quảng cáo trực tiếp.'}
+        </div>
       </div>
     );
   }
@@ -641,20 +646,24 @@ export function DataAndConnectionsView({
       </div>
 
       {context.dataTab === 'sources' ? (
-        <div className="v9-grid-2">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {vault.workspaceScopeNote ? (
+            <div className="v9-notice info">{vault.workspaceScopeNote}</div>
+          ) : null}
+          <div className="v9-grid-2">
           <div className="v9-card">
             <div className="v9-card-header">
               <div>
                 <h2 className="v9-card-title">Nền tảng quảng cáo (Meta Ads &amp; TikTok Ads)</h2>
                 <p className="v9-card-subtitle">
-                  Đọc trực tiếp từ kho kết nối mã hóa thực tế — hợp nhất 100% tiếng Việt, không còn trang kết nối tiếng Anh rời rạc.
+                  Đọc trực tiếp theo phạm vi workspace hiện tại — hợp nhất 100% tiếng Việt, không còn trang kết nối tiếng Anh rời rạc.
                 </p>
               </div>
             </div>
             <div>
               {vault.adsConnections.length === 0 ? (
                 <div className="v9-card-pad" style={{ color: 'var(--v9-muted)' }}>
-                  Chưa phát hiện kết nối MCP Meta/TikTok trong kho lưu trữ cục bộ.
+                  Chưa phát hiện kết nối MCP Meta/TikTok gắn với workspace hiện tại.
                 </div>
               ) : (
                 vault.adsConnections.map((conn) => (
@@ -663,7 +672,9 @@ export function DataAndConnectionsView({
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <strong>{conn.label}</strong>
                         <span className={`v9-pill ${conn.hasCoverageGap ? 'v9-pill-warn' : 'v9-pill-good'}`}>
-                          {conn.hasCoverageGap ? `Thiếu tài khoản (${conn.syncedAccounts}/${conn.activeAccounts})` : 'Đang hoạt động'}
+                          {conn.hasCoverageGap
+                            ? `Thiếu độ phủ (${conn.syncedAccounts}/${conn.activeAccounts} TK · ${conn.blockedAccounts} bị chặn MCP)`
+                            : `Đủ độ phủ (${conn.syncedAccounts}/${conn.activeAccounts} TK)`}
                         </span>
                       </div>
                       <div style={{ fontSize: 12, color: 'var(--v9-muted)', marginTop: 3 }}>
@@ -715,6 +726,59 @@ export function DataAndConnectionsView({
               )}
             </div>
           </div>
+          </div>
+
+          {vault.accountMatrix.length > 0 ? (
+            <div className="v9-card" data-testid="v9-account-coverage-matrix">
+              <div className="v9-card-header">
+                <div>
+                  <h3 className="v9-card-title">Ma trận kiểm toán độ phủ tài khoản quảng cáo ({vault.accountMatrix.length} tài khoản)</h3>
+                  <p className="v9-card-subtitle">
+                    Phân biệt rõ tài khoản đã đồng bộ có chi tiêu, đồng bộ 0 đ, bị chặn giới hạn Meta MCP rollout và chưa kích hoạt hợp đồng.
+                  </p>
+                </div>
+              </div>
+              <div className="v9-table-wrap">
+                <table className="v9-table">
+                  <thead>
+                    <tr>
+                      <th>Nền tảng</th>
+                      <th>Tài khoản (ID)</th>
+                      <th>Trạng thái gốc</th>
+                      <th>MCP / Truy vấn</th>
+                      <th className="num">Chi tiêu 30 ngày</th>
+                      <th>Phân loại &amp; Nguyên nhân</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {vault.accountMatrix.map((acc) => (
+                      <tr key={`${acc.platform}-${acc.accountId}`}>
+                        <td>{acc.platform === 'meta' ? 'Meta Ads' : 'TikTok Ads'}</td>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{acc.accountName}</div>
+                          <code style={{ fontSize: 11, color: 'var(--v9-muted)' }}>{acc.accountId}</code>
+                        </td>
+                        <td>{acc.status}</td>
+                        <td>
+                          {acc.category === 'blocked_provider_mcp' ? (
+                            <span className="v9-pill v9-pill-bad">Chặn MCP rollout</span>
+                          ) : acc.category === 'inactive_provider' ? (
+                            <span className="v9-pill">Chưa hoạt động</span>
+                          ) : acc.category === 'synced_with_spend' ? (
+                            <span className="v9-pill v9-pill-good">Đã đồng bộ (Có chi tiêu)</span>
+                          ) : (
+                            <span className="v9-pill v9-pill-info">Đã đồng bộ (0 đ)</span>
+                          )}
+                        </td>
+                        <td className="num">{acc.spend30d === null ? '—' : formatVnd(acc.spend30d, true)}</td>
+                        <td style={{ fontSize: 12, color: 'var(--v9-ink-soft)' }}>{acc.note}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : context.dataTab === 'tracking' ? (
         <div className="v9-card v9-card-pad">

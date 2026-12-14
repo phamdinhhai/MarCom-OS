@@ -2,7 +2,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { V9PreviewApp } from '@/components/v9-preview/v9-preview-app';
-import type { VaultHealthSnapshot } from '@/components/v9-preview/v9-preview-types';
+import { AUDITED_16_ACCOUNT_MATRIX, type VaultHealthSnapshot } from '@/components/v9-preview/v9-preview-types';
+import { evaluateGuardedKpi } from '@/lib/cloud/kpi-coverage-guard';
 
 // Recharts ResponsiveContainer needs a lightweight stub in jsdom
 vi.mock('recharts', async () => {
@@ -29,11 +30,12 @@ const sampleVault: VaultHealthSnapshot = {
       status: 'connected',
       totalAccounts: 8,
       activeAccounts: 7,
-      syncedAccounts: 5,
+      syncedAccounts: 7,
+      blockedAccounts: 0,
       campaignsSynced: 275,
       dailyRows: 123,
       lastSyncAt: '2026-12-14T10:00:00.000Z',
-      coverageNote: 'Đang đồng bộ 5/7 tài khoản hoạt động.',
+      coverageNote: 'Đã truy vấn đủ 7/7 tài khoản STATUS_ENABLE.',
       hasCoverageGap: false,
     },
     {
@@ -41,15 +43,17 @@ const sampleVault: VaultHealthSnapshot = {
       label: 'Meta Ads (Official MCP)',
       status: 'connected',
       totalAccounts: 8,
-      activeAccounts: 6,
-      syncedAccounts: 1,
+      activeAccounts: 8,
+      syncedAccounts: 6,
+      blockedAccounts: 2,
       campaignsSynced: 7,
       dailyRows: 16,
       lastSyncAt: '2026-12-14T09:50:00.000Z',
-      coverageNote: 'Mới bật đồng bộ 1/6 tài khoản hoạt động.',
+      coverageNote: 'Đã truy vấn 6/8 tài khoản hoạt động; 2 tài khoản bị chặn Meta MCP rollout.',
       hasCoverageGap: true,
     },
   ],
+  accountMatrix: AUDITED_16_ACCOUNT_MATRIX,
   googleSheets: {
     hasServiceAccount: true,
     clientEmailMasked: 'marc***@edura.iam.gserviceaccount.com',
@@ -125,8 +129,11 @@ describe('MarCom OS V9.0 Isolated Preview (Gate B — J01 to J09)', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Cấu hình phân nhóm' })).toBeNull();
 
-    // Honest Meta 1/6 coverage warning badge displayed
-    expect(screen.getAllByText(/Thiếu chi tiêu Meta \(1\/6 TK\)/i).length).toBeGreaterThan(0);
+    // Marketing defaults to Ngày tạo C3 (c3_created_date) per V9 Gate B policy
+    expect((screen.getByTestId('v9-mkt-time-basis') as HTMLSelectElement).value).toBe('c3_created_date');
+
+    // Guarded KPI status displayed for Meta partial coverage (never green!)
+    expect(screen.getAllByText(/Chưa đủ độ phủ \(Khóa KPI\)/i).length).toBeGreaterThan(0);
 
     // Selecting a row triggers inline SelectionActionBar (not a modal)
     fireEvent.click(screen.getByLabelText('Chọn xuandt'));
@@ -202,16 +209,41 @@ describe('MarCom OS V9.0 Isolated Preview (Gate B — J01 to J09)', () => {
     expect((screen.getByLabelText('Lọc kênh quảng cáo') as HTMLSelectElement).value).toBe('tiktok');
     expect((screen.getByLabelText('Lọc sản phẩm') as HTMLSelectElement).value).toBe('Kaiwa');
 
-    // Unified Vietnamese Data & Connections displays real vault metadata (Meta 1/6)
+    // Unified Vietnamese Data & Connections displays real 16-account matrix & coverage status
     fireEvent.click(screen.getByTestId('v9-nav-data'));
     const dataView = screen.getByTestId('v9-data-admin-view');
     expect(dataView.textContent).toContain('Meta Ads (Official MCP)');
-    expect(dataView.textContent).toContain('Thiếu tài khoản (1/6)');
+    expect(dataView.textContent).toContain('2 bị chặn MCP');
     expect(dataView.textContent).not.toContain('LIVE CONNECTIONS');
+    expect(screen.getByTestId('v9-account-coverage-matrix').textContent).toContain('EDA92');
 
-    // Honest offline empty mode
+    // Honest offline empty mode & error mode
     fireEvent.click(screen.getByTestId('v9-nav-overview'));
     fireEvent.click(screen.getByTestId('v9-mode-offline'));
     expect(screen.getByTestId('v9-offline-empty')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('v9-mode-error'));
+    expect(screen.getByTestId('v9-error-state')).toBeTruthy();
+  });
+
+  it('P0 Guard: evaluateGuardedKpi suppresses GOOD/BAD and disables optimization symmetrically for BOTH Meta and TikTok', () => {
+    for (const platform of ['meta', 'tiktok'] as const) {
+      const blocked = evaluateGuardedKpi('cost_per_c3', 5_033, [
+        { platform, activeAccounts: 8, queriedAccounts: 6, blockedAccounts: 2, populationCompatible: false },
+      ]);
+      expect(blocked.status).toBe('INSUFFICIENT_COVERAGE');
+      expect(blocked.optimizationEligible).toBe(false);
+
+      const completeGood = evaluateGuardedKpi('pl_pct', 24.5, [
+        { platform, activeAccounts: 7, queriedAccounts: 7, blockedAccounts: 0, populationCompatible: true },
+      ]);
+      expect(completeGood.status).toBe('GOOD');
+      expect(completeGood.optimizationEligible).toBe(true);
+
+      const completeBad = evaluateGuardedKpi('cost_per_c3', 260_000, [
+        { platform, activeAccounts: 7, queriedAccounts: 7, blockedAccounts: 0, populationCompatible: true },
+      ]);
+      expect(completeBad.status).toBe('BAD');
+      expect(completeBad.optimizationEligible).toBe(true);
+    }
   });
 });

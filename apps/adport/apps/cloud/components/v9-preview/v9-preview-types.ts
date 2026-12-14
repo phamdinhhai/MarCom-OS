@@ -73,6 +73,21 @@ export interface SavedReportV9 {
   patch: Partial<ReportContextV9>;
 }
 
+export interface AccountCoverageRowV9 {
+  platform: 'meta' | 'tiktok';
+  accountId: string;
+  accountName: string;
+  status: string;
+  currency: string;
+  timezone: string;
+  selectedForSync: boolean;
+  mcpEnabled: boolean;
+  queried: boolean;
+  spend30d: number | null;
+  category: 'synced_with_spend' | 'synced_zero_spend' | 'blocked_provider_mcp' | 'inactive_provider';
+  note: string;
+}
+
 export interface VaultConnectionSummary {
   platform: 'meta_ads' | 'tiktok_ads';
   label: string;
@@ -80,6 +95,7 @@ export interface VaultConnectionSummary {
   totalAccounts: number;
   activeAccounts: number;
   syncedAccounts: number;
+  blockedAccounts: number;
   campaignsSynced: number;
   dailyRows: number;
   lastSyncAt: string | null;
@@ -89,6 +105,8 @@ export interface VaultConnectionSummary {
 
 export interface VaultHealthSnapshot {
   adsConnections: VaultConnectionSummary[];
+  accountMatrix: AccountCoverageRowV9[];
+  workspaceScopeNote?: string | null;
   googleSheets: {
     hasServiceAccount: boolean;
     clientEmailMasked: string | null;
@@ -330,7 +348,7 @@ export function createInitialContextV9(from: string, to: string): ReportContextV
       kpiStatus: 'all',
     },
     marketingGroupBy: ['marketer'],
-    marketingTimeBasis: 'level_event_date',
+    marketingTimeBasis: 'c3_created_date',
     saleScope: 'marketing_only',
     saleGroupBy: ['sale'],
     revenueTimeBasis: 'payment_date',
@@ -567,7 +585,7 @@ export const V9_RECONCILED_PREVIEW_SNAPSHOT = {
       platform: 'tiktok' as const,
       observedMetric: 'Giá C3: 306.612 đ · PL: 29,8%',
       targetMetric: 'KPI Giá C3 ≤ 220.000 đ',
-      coverageNote: 'Đủ dữ liệu (TikTok 5/7 TK hoạt động · Tracking xác thực TK_KW_JP_XUANDT_01).',
+      coverageNote: 'Đủ dữ liệu (TikTok 7/7 TK hoạt động đã truy vấn · 5 TK có chi tiêu · Tracking xác thực TK_KW_JP_XUANDT_01).',
       suspectedCause: 'Tần suất hiển thị tăng cao trên nhóm tuổi 22–32 tại Tokyo làm CTR video giảm từ 1,12% xuống 0,84%.',
       recommendedAction: 'Giảm ngân sách chiến dịch -20% (từ 11 tr/ngày xuống 8,8 tr/ngày) và thay hook 3 giây đầu.',
       actionType: 'reduce_budget_20' as const,
@@ -578,17 +596,17 @@ export const V9_RECONCILED_PREVIEW_SNAPSHOT = {
       category: 'data' as const,
       severity: 'high' as const,
       stage: 'open' as const,
-      title: 'Meta Ads mới đồng bộ 1/6 tài khoản hoạt động — Chi tiêu bị thiếu',
-      summary: '5 tài khoản Meta Ads đã cấp quyền trong kho kết nối nhưng chưa bật đồng bộ, khiến Giá C3 Meta (5.033 đ) và PL Meta (0,79%) thấp bất thường.',
+      title: 'Meta Ads có 2/8 tài khoản hoạt động bị chặn bởi Meta Ads MCP rollout (EDA92 & 1 TK)',
+      summary: '6/8 tài khoản Meta đã truy vấn bình thường (EDA90 chi 1,46 tr đ; 5 TK khác 0 đ), nhưng EDA92 (1606503820588574) bị Meta MCP từ chối rollout. Hệ thống đã khóa đánh giá Đạt/Vượt KPI và khóa đề xuất tăng/giảm ngân sách Meta.',
       entityLevel: 'source' as const,
-      entityId: 'meta_ads_mcp_profile',
-      entityName: 'Kết nối Meta Ads MCP (1/6 tài khoản đang bật)',
+      entityId: '1606503820588574',
+      entityName: 'Meta Ads · EDA92 (mcpEnabled=false)',
       platform: 'meta' as const,
-      observedMetric: 'Chi tiêu đồng bộ: 1,46 tr đ · C3 Sheets: 290',
-      targetMetric: 'Bật đủ 6/6 tài khoản Meta hoạt động',
-      coverageNote: 'KHÔNG dùng PL/Giá C3 Meta hiện tại để ra quyết định tăng ngân sách cho tới khi đồng bộ đủ chi tiêu.',
-      suspectedCause: 'Trong danh sách 8 tài khoản Meta được cấp quyền, mới chỉ kích hoạt 1 tài khoản trong cấu hình đồng bộ.',
-      recommendedAction: 'Mở Dữ liệu & Kết nối → Bật đồng bộ cho 5 tài khoản Meta còn lại và chạy đồng bộ lịch sử 30 ngày.',
+      observedMetric: 'Chi tiêu đồng bộ: 1,46 tr đ (6/8 TK) · C3 Sheets: 290',
+      targetMetric: 'Bổ sung đọc Graph API cho TK bị chặn MCP + rà soát đủ BM Meta EDURA',
+      coverageNote: 'KHÓA ĐÁNH GIÁ KPI & TỐI ƯU: Chưa đủ độ phủ nguồn (populationCompatible=false). Không phát sinh khuyến nghị tăng/giảm ngân sách Meta.',
+      suspectedCause: 'Meta trả về lỗi rollout Ads MCP cho EDA92 và 665348390801537; ngoài ra có thể còn TK Meta thuộc BM khác chưa gán cho System User.',
+      recommendedAction: 'Mở Dữ liệu & Kết nối → Xem Ma trận 16 tài khoản Ads để kiểm tra EDA92 và xác nhận danh sách BM Meta.',
       actionType: 'enable_meta_accounts' as const,
       drillFilter: { platform: 'meta' as const, kpiStatus: 'incomplete' as const },
     },
@@ -636,12 +654,12 @@ export const V9_RECONCILED_PREVIEW_SNAPSHOT = {
       id: 'rep-mkt-tiktok-kpi',
       name: 'TikTok Kaiwa — Rà soát Giá C3 vượt KPI',
       origin: 'marketing' as const,
-      description: 'Lọc Kênh = TikTok Ads, Sản phẩm = Kaiwa, phân nhóm Nhân sự MKT → Tracking, góc nhìn Ngày lên level.',
+      description: 'Lọc Kênh = TikTok Ads, Sản phẩm = Kaiwa, phân nhóm Nhân sự MKT → Tracking, góc nhìn Ngày tạo C3.',
       updatedAt: '14/12/2026 14:20',
       patch: {
         filters: { platform: 'tiktok', product: 'Kaiwa', marketer: 'all', sale: 'all', kpiStatus: 'over_kpi' },
         marketingGroupBy: ['marketer', 'tracking'],
-        marketingTimeBasis: 'level_event_date',
+        marketingTimeBasis: 'c3_created_date',
       },
     },
     {
@@ -669,3 +687,24 @@ export const V9_RECONCILED_PREVIEW_SNAPSHOT = {
     },
   ] satisfies SavedReportV9[],
 };
+
+export const AUDITED_16_ACCOUNT_MATRIX: AccountCoverageRowV9[] = [
+  // Meta Ads (8 discovered, 8 ACTIVE, 6 MCP-enabled queried, 2 blocked by Meta MCP rollout)
+  { platform: 'meta', accountId: '797839443363250', accountName: 'EDA90', status: 'ACTIVE', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', selectedForSync: true, mcpEnabled: true, queried: true, spend30d: 1_459_518, category: 'synced_with_spend', note: 'Đồng bộ thành công (7 chiến dịch, 16 dòng ngày).' },
+  { platform: 'meta', accountId: '1606503820588574', accountName: 'EDA92', status: 'ACTIVE', currency: 'VND', timezone: '—', selectedForSync: true, mcpEnabled: false, queried: false, spend30d: null, category: 'blocked_provider_mcp', note: 'Bị chặn bởi giới hạn rollout Meta Ads MCP (mcpEnabled=false). Cần fallback Graph API.' },
+  { platform: 'meta', accountId: '665348390801537', accountName: 'TK Meta BM #2 (665348...)', status: 'ACTIVE', currency: 'VND', timezone: '—', selectedForSync: true, mcpEnabled: false, queried: false, spend30d: null, category: 'blocked_provider_mcp', note: 'Bị chặn bởi giới hạn rollout Meta Ads MCP (mcpEnabled=false).' },
+  { platform: 'meta', accountId: '1495026762143307', accountName: 'EDA91', status: 'ACTIVE', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', selectedForSync: true, mcpEnabled: true, queried: true, spend30d: 0, category: 'synced_zero_spend', note: 'Đã truy vấn kỳ 15/11–14/12: 0 đ chi tiêu.' },
+  { platform: 'meta', accountId: '1270379804457280', accountName: 'EDA93', status: 'ACTIVE', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', selectedForSync: true, mcpEnabled: true, queried: true, spend30d: 0, category: 'synced_zero_spend', note: 'Đã truy vấn kỳ 15/11–14/12: 0 đ chi tiêu.' },
+  { platform: 'meta', accountId: '1596053861656033', accountName: 'EDA94', status: 'ACTIVE', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', selectedForSync: true, mcpEnabled: true, queried: true, spend30d: 0, category: 'synced_zero_spend', note: 'Đã truy vấn kỳ 15/11–14/12: 0 đ chi tiêu.' },
+  { platform: 'meta', accountId: '1216032589684578', accountName: 'QC1', status: 'ACTIVE', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', selectedForSync: true, mcpEnabled: true, queried: true, spend30d: 0, category: 'synced_zero_spend', note: 'Đã truy vấn kỳ 15/11–14/12: 0 đ chi tiêu.' },
+  { platform: 'meta', accountId: '369952813960308', accountName: '369952813960308', status: 'ACTIVE', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', selectedForSync: true, mcpEnabled: true, queried: true, spend30d: 0, category: 'synced_zero_spend', note: 'Đã truy vấn kỳ 15/11–14/12: 0 đ chi tiêu.' },
+  // TikTok Ads (8 discovered, 7 STATUS_ENABLE queried, 5 with spend, 2 zero spend, 1 STATUS_CONTRACT_PENDING)
+  { platform: 'tiktok', accountId: '7541323488670695440', accountName: 'Kaiwa 2', status: 'STATUS_ENABLE', currency: 'VND', timezone: 'Asia/Bangkok', selectedForSync: true, mcpEnabled: true, queried: true, spend30d: 90_514_754, category: 'synced_with_spend', note: 'Đồng bộ đầy đủ (90,51 tr đ).' },
+  { platform: 'tiktok', accountId: '7533443349383151633', accountName: 'JLPT01', status: 'STATUS_ENABLE', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', selectedForSync: true, mcpEnabled: true, queried: true, spend30d: 72_478_204, category: 'synced_with_spend', note: 'Đồng bộ đầy đủ (72,48 tr đ).' },
+  { platform: 'tiktok', accountId: '7522817457938612231', accountName: 'EDURA01', status: 'STATUS_ENABLE', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', selectedForSync: true, mcpEnabled: true, queried: true, spend30d: 43_511_962, category: 'synced_with_spend', note: 'Đồng bộ đầy đủ (43,51 tr đ).' },
+  { platform: 'tiktok', accountId: '6766555977174024198', accountName: 'Tri Dang', status: 'STATUS_ENABLE', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', selectedForSync: true, mcpEnabled: true, queried: true, spend30d: 22_873_905, category: 'synced_with_spend', note: 'Đồng bộ đầy đủ (22,87 tr đ).' },
+  { platform: 'tiktok', accountId: '7558663003218952199', accountName: 'EDURA06', status: 'STATUS_ENABLE', currency: 'VND', timezone: 'Asia/Bangkok', selectedForSync: true, mcpEnabled: true, queried: true, spend30d: 87_497, category: 'synced_with_spend', note: 'Đồng bộ đầy đủ (87.497 đ).' },
+  { platform: 'tiktok', accountId: '7557192699280097281', accountName: 'Edura05', status: 'STATUS_ENABLE', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', selectedForSync: true, mcpEnabled: true, queried: true, spend30d: 0, category: 'synced_zero_spend', note: 'Đã truy vấn kỳ 15/11–14/12: 0 đ chi tiêu.' },
+  { platform: 'tiktok', accountId: '7589997734459916304', accountName: 'Edura07', status: 'STATUS_ENABLE', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', selectedForSync: true, mcpEnabled: true, queried: true, spend30d: 0, category: 'synced_zero_spend', note: 'Đã truy vấn kỳ 15/11–14/12: 0 đ chi tiêu.' },
+  { platform: 'tiktok', accountId: '7534988096904282129', accountName: 'Edura_66vzy6', status: 'STATUS_CONTRACT_PENDING', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh', selectedForSync: false, mcpEnabled: false, queried: false, spend30d: null, category: 'inactive_provider', note: 'Tài khoản chưa kích hoạt hợp đồng trên TikTok (STATUS_CONTRACT_PENDING).' },
+];

@@ -4,6 +4,8 @@ import { updateSession } from '@/lib/supabase/proxy';
 export async function proxy(request: NextRequest) {
   // These routes authorize requests independently of browser sessions.
   if (request.nextUrl.pathname === '/oauth/clients/gravity' || request.nextUrl.pathname === '/api/public-support' || request.nextUrl.pathname === '/mcp') return NextResponse.next();
+  // Lightweight local-only V9 Gate B preview when explicitly started without Docker/Supabase.
+  if (request.nextUrl.pathname === '/v9-preview' && process.env.MARCOM_V9_PREVIEW_STANDALONE === '1') return NextResponse.next();
   return updateSession(request);
 }
 

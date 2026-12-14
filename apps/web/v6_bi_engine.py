@@ -1205,12 +1205,18 @@ def evaluate_v6_alerts_and_rules(token: str, tenant: str, req: dict, fetcher=Non
 
     # 2. Ads Performance & Business Efficiency Alerts (Spend without conversions / High Cost C3 / Strong Scale Candidate)
     for row in ads_camp.get("rows") or []:
+        row_cov = row.get("coverage") if isinstance(row.get("coverage"), dict) else {}
+        if row_cov.get("optimizationEligible") is False or row_cov.get("populationCompatible") is False:
+            continue
         spend = _to_float(row.get("spend")) or 0.0
         conv = _to_float(row.get("conversions"))
         c3 = _to_float(row.get("c3"))
         cost_c3 = _to_float(row.get("cost_per_c3"))
         kpi = row.get("kpi") or {}
         c3_kpi = kpi.get("cost_per_c3") or {}
+        pl_kpi = kpi.get("pl_pct") or {}
+        if c3_kpi.get("status") in ("INSUFFICIENT_DATA", "UNAVAILABLE") and pl_kpi.get("status") in ("INSUFFICIENT_DATA", "UNAVAILABLE"):
+            continue
         l2_rate = _to_float(row.get("l2_per_c3"))
         b_roas = _to_float(row.get("business_roas"))
         eid = row.get("entity_id")
@@ -1247,7 +1253,7 @@ def evaluate_v6_alerts_and_rules(token: str, tenant: str, req: dict, fetcher=Non
                 "deepLink": deep,
                 "evidence": {"c3": c3, "l2_per_c3": l2_rate},
             })
-        if b_roas is not None and b_roas >= 3.0 and spend >= 1_000_000 and (kpi.get("pl_pct") or {}).get("status") == "GOOD":
+        if b_roas is not None and b_roas >= 3.0 and spend >= 1_000_000 and pl_kpi.get("status") == "GOOD":
             live_alerts.append({
                 "id": f"scale:{prov}:{eid}",
                 "category": "revenue",

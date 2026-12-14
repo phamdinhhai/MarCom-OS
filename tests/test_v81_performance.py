@@ -415,3 +415,55 @@ def test_v83_cohort_and_revenue_multi_value_filters_no_widening():
     assert rev["mappedAdsTotal"] == 5_000_000
     assert rev["reconciliation"]["balanced"] is True
     assert rev["reconciliation"]["delta"] == 0.0
+
+
+def test_v9_symmetric_partial_account_coverage_suppresses_kpi_for_meta_and_tiktok():
+    """V9.0 P0: Incomplete account coverage on EITHER Meta or TikTok must suppress GOOD/BAD KPI classification."""
+    import v81_performance
+
+    for provider in ("meta", "tiktok"):
+        v81_performance.invalidate_v81_cache()
+
+        def _customize(data, prov=provider):
+            for key in ("v_ad_entities", "v_ad_fact_daily"):
+                for row in data[key]:
+                    row["provider"] = prov
+            for row in data["v_business_contacts"]:
+                row["channel"] = prov
+            for row in data["v_message_events"]:
+                row["channel"] = prov
+            data["v_live_sync_ledger"] = [
+                {
+                    "provider": prov,
+                    "status": "succeeded",
+                    "window_start": "2026-12-01",
+                    "window_end": "2026-12-02",
+                    "created_at": "2026-12-03T00:00:00Z",
+                    "metrics": {
+                        "complete_coverage": False,
+                        "blocked_accounts_count": 2,
+                        "blocked_account_ids": ["blocked_acc_1", "blocked_acc_2"],
+                        "accounts_queried": 6,
+                        "accounts_with_data": 1,
+                    },
+                }
+            ]
+
+        result = _report(customize=_customize, groupBy=["platform"])
+        # Overall summary covers the blocked provider -> MUST suppress GOOD/BAD and disable optimization
+        assert result["summary"]["coverage"]["populationCompatible"] is False
+        assert result["summary"]["coverage"]["optimizationEligible"] is False
+        assert result["summary"]["kpi"]["cost_per_c3"]["status"] == "INSUFFICIENT_DATA"
+        assert result["summary"]["kpi"]["pl_pct"]["status"] == "INSUFFICIENT_DATA"
+
+        # Platform-level row MUST also be INSUFFICIENT_DATA, never GOOD or BAD
+        blocked_row = next(r for r in result["rows"] if r["platform"] == provider)
+        assert blocked_row["coverage"]["optimizationEligible"] is False
+        assert blocked_row["kpi"]["cost_per_c3"]["status"] == "INSUFFICIENT_DATA"
+        assert blocked_row["kpi"]["pl_pct"]["status"] == "INSUFFICIENT_DATA"
+
+        # Explicitly scoped verified ad rows remain classifiable; unknown/unmapped ad rows stay guarded
+        scoped = _report(customize=_customize, groupBy=["ad"])
+        verified_ads = [r for r in scoped["rows"] if r.get("ad") != "unknown"]
+        assert len(verified_ads) > 0
+        assert all(r["coverage"]["populationCompatible"] is True for r in verified_ads)

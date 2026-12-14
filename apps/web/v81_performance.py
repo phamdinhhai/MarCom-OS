@@ -127,10 +127,26 @@ def _load_prepared_window(fetch, token, tenant, start, end, cutoff):
                 platform_days[prov].add(fact_row["report_date"][:10])
         win_start_dt = date.fromisoformat(start)
         win_end_dt = date.fromisoformat(end)
+        platform_coverage_gaps: dict[str, dict[str, Any]] = {}
+        seen_latest_job_by_provider: set[str] = set()
         for job in data.get("sync_ledger") or []:
             prov = str(job.get("provider") or "").lower()
             if prov not in ACTIVE_PLATFORMS or job.get("status") != "succeeded":
                 continue
+            if prov not in seen_latest_job_by_provider:
+                seen_latest_job_by_provider.add(prov)
+                jm = job.get("metrics") if isinstance(job.get("metrics"), dict) else {}
+                blocked_count = int(jm.get("blocked_accounts_count") or 0)
+                explicit_incomplete = jm.get("complete_coverage") is False
+                if blocked_count > 0 or explicit_incomplete:
+                    platform_coverage_gaps[prov] = {
+                        "provider": prov,
+                        "blockedAccountsCount": blocked_count,
+                        "blockedAccountIds": list(jm.get("blocked_account_ids") or []),
+                        "accountsQueried": jm.get("accounts_queried"),
+                        "accountsWithData": jm.get("accounts_with_data"),
+                        "reason": "partial_provider_account_coverage",
+                    }
             w_from, w_to = job.get("window_start"), job.get("window_end")
             if not w_from or not w_to:
                 continue
@@ -156,6 +172,7 @@ def _load_prepared_window(fetch, token, tenant, start, end, cutoff):
             "clickDefinition": "owner_confirmed_clicks_adr0013",
             "c1ReachMode": "daily_sum_adr0013",
             "syncedPlatforms": sorted(synced_platforms),
+            "platformCoverageGaps": platform_coverage_gaps,
             "currency": "provider_reported",
         }
         revision_parts = {
@@ -319,7 +336,7 @@ def _fetch_inputs(fetch, token, tenant, start, end, cutoff):
         "events": ("v_contact_level_events", "contact_key,level_code,event_kind,occurred_at,observed_at,evidence", "contact_key,level_code,event_kind", {
             **tenant_filter, "or": f"(and(event_kind.eq.verified_source_date,occurred_at.gte.{start},occurred_at.lte.{cutoff}),and(event_kind.eq.observed_snapshot_change,observed_at.gte.{start},observed_at.lt.{(date.fromisoformat(cutoff) + timedelta(days=1)).isoformat()}))",
         }),
-        "sync_ledger": ("v_live_sync_ledger", "provider,status,window_start,window_end,created_at", "created_at.desc", {
+        "sync_ledger": ("v_live_sync_ledger", "provider,status,window_start,window_end,created_at,metrics", "created_at.desc", {
             **tenant_filter, "provider": "in.(meta,tiktok)", "status": "eq.succeeded",
         }),
     }
@@ -745,12 +762,19 @@ def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms,
     for field in ("c2b", "c3", *LEVELS):
         metrics[f"cost_per_{field}"] = _ratio(metrics["spend"], metrics[field])
     ads_classifiable = marketing and all(dims.get(key) != "unknown" for key in ("marketer", "page") if key in dims)
+    platform_gaps = coverage.get("platformCoverageGaps") or {}
+    scoped_verified_entity = any(dims.get(k) not in (None, "", "unknown") for k in ("account", "campaign", "adset", "ad"))
+    affected_platform_gaps = [
+        platform_gaps[p] for p in expected_platforms if p in platform_gaps
+    ]
+    population_compatible = scoped_verified_entity or not affected_platform_gaps
+    optimization_eligible = bool(ads_complete and population_compatible)
     attach_kpis(
         metrics, date_range=dates, policies=policies,
         coverage={
-            "pl_pct": ads_complete and coverage["receiptsThroughWindow"],
-            "cost_per_c3": ads_complete and coverage["marketingThroughWindow"],
-            "cost_per_c2b": ads_complete and coverage["marketingThroughWindow"],
+            "pl_pct": ads_complete and population_compatible and coverage["receiptsThroughWindow"],
+            "cost_per_c3": ads_complete and population_compatible and coverage["marketingThroughWindow"],
+            "cost_per_c2b": ads_complete and population_compatible and coverage["marketingThroughWindow"],
         },
         applicable=ads_supported and ads_classifiable and ads_currency in (None, "VND"),
         scope={
@@ -765,6 +789,9 @@ def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms,
     metrics["coverage"] = {
         "adsDays": dict(sorted(spend_days.items())),
         "adsComplete": ads_complete,
+        "populationCompatible": population_compatible,
+        "optimizationEligible": optimization_eligible,
+        "platformCoverageGaps": affected_platform_gaps,
         "contactsObserved": contacts_observed,
         "messagesObserved": messages_observed,
         "c1IsDailySum": metrics["c1_is_daily_sum"],
