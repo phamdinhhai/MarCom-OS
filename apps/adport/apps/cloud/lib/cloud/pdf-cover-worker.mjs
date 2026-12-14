@@ -11,8 +11,8 @@ try {
     data: new Uint8Array(workerData), isEvalSupported: false, useSystemFonts: false,
     useWorkerFetch: false, disableFontFace: true, stopAtErrors: true, verbosity: 0,
     maxImageSize: 2_000_000, canvasMaxAreaInBytes: 8_000_000,
-    cMapUrl: join(root, 'cmaps/'), cMapPacked: true,
-    standardFontDataUrl: join(root, 'standard_fonts/'),
+    cMapUrl: join(root, 'cmaps') + '/', cMapPacked: true,
+    standardFontDataUrl: join(root, 'standard_fonts') + '/',
   });
   const document = await task.promise;
   const page = await document.getPage(1);

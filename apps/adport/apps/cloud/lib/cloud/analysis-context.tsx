@@ -12,6 +12,7 @@ import {
   type DatePresetKey,
   type FilterCondition,
 } from '@/lib/cloud/ads-metric-catalog';
+import type { BusinessContext } from '@/lib/cloud/business-report';
 
 export interface SelectedEntitySummary {
   provider: string;
@@ -42,6 +43,7 @@ export interface GlobalAnalysisState {
   activeFilters: FilterCondition[];
   dataReadinessLabel?: string | null;
   attributionMappingRate?: number | null;
+  businessReport?: BusinessContext;
 }
 
 export interface UiPatchPayload {

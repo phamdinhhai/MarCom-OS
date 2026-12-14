@@ -1,5 +1,18 @@
 # Current state — handoff snapshot
 
+## 2026-12-14 · V8.1 Business Reporting & Analytics Workspace · REVIEW
+
+- Nền `a5418ac` (V8.0). Tiếp nối working tree V8.1 của Codex; bằng chứng QA trước đó ở [V8-1-review.md](../evidence/V8-1-review.md), [ADR-0015](../adr/0015-v81-business-reporting-and-kpi-evidence.md).
+- **Runtime thật (local):** Portal `http://localhost:3110`, Data Engine `http://127.0.0.1:4173/healthz`, volume `marcom-engine-pgdata`. Backup trước khi đổi schema: `pg_dump` 76,06 MB (`scratch/backups/marcom-engine-db-pre-v81-20261214.sql`). Đã áp dụng migration cộng thêm `20261212000100_v81_kpi_policy_bands.sql` (cột `kpi_targets.warning_max`), không xóa dữ liệu.
+- **Sửa trong lượt này:** (1) phân loại Ads theo cây `Ad → Ad Set/Ad Group → Campaign` (`classify_ad_hierarchy`): trước chỉ 64/510 Ads TikTok nhận Marketer/Page do tên Ads là nội dung quảng cáo tự do, nay phủ 519/519 Ads live (xuandt/nhannv/datkh, 10 cặp Marketer–Page); `mess` không bao giờ là Marketer; (2) C1 (Reach cộng theo ngày, chưa loại trùng) và C2 (tổng click) theo ADR-0013 nay có giá trị trong Overview thay vì `—`; (3) độ phủ chi tiêu: tổng toàn kỳ xét theo ngày đã đồng bộ ở mọi cấp thực thể, hàng theo Marketer/Page/Ad không bị ẩn chỉ vì một thực thể không chạy đủ 30 ngày; ngày có dữ liệu chi tiêu lỗi vẫn làm `spend` = unknown.
+- **Đối chiếu live (30 ngày 10/11–09/12, DB thật):** Chi tiêu 204.287.624 ₫, Học phí thực thu 1.074.583.508 ₫, PL 25,9% (Đạt), Giá C2B 74.205 ₫ (Theo dõi), Giá C3 188.980 ₫ (Theo dõi), C3 1.081, L8 48. Theo kênh: TikTok PL 34,2% (Vượt ngưỡng), Giá C3 245.586 ₫ (Vượt ngưỡng). Theo Marketer: nhannv PL 18,2% / xuandt PL 20,0% (Đạt); datkh PL 589,7% (Vượt ngưỡng).
+- **Chưa đạt / cần Owner:** Meta Ads chưa đồng bộ sau 09/12 trong lượt khởi động này (TikTok và hai Google Sheets đã tự đồng bộ tới 14/12; chưa xác định nguyên nhân Meta — cần kiểm tra kết nối trong Dữ liệu & Kết nối); khi Ads chưa phủ kỳ, Overview hiển thị `—`/“Chưa đủ dữ liệu” đúng quy tắc thay vì số sai. Định nghĩa ARPU, C2 chính thức, bảng tên Page và ánh xạ Page→sản phẩm/thị trường chờ Owner xác nhận. Doanh thu Sale chưa gán Ads: giữ ở nhóm “Chưa ánh xạ”. `V8-07`/`V81-01` vẫn REVIEW; `V7-07` vẫn BLOCKED_EXTERNAL.
+
+## 2026-12-12 · V81-01 · IN_PROGRESS (lịch sử)
+
+- Tiếp nối working tree V8.1 của phiên Codex `Inspect MarCom OS workspace`. Fix và kiểm chứng cục bộ đang thực hiện; xem [evidence](../evidence/V8-1-review.md). Lượt Codex ghi Docker/PostgREST bị treo; live/browser chưa được xác minh lại.
+- Cục bộ: Python 63/63, Cloud typecheck pass; full Cloud Vitest với URL fixture và `ADPORT_RUN_DATABASE_TESTS=0` đạt **1114 passed, 187 skipped, 0 failed / 170 files** sau khi sửa đường dẫn PDF.js trên Windows và tái tạo bundle. SQL KPI pass trên DB cô lập kèm rollback. VPS staging `/srv/marcom-os` đã build pass, focused Cloud 24/24, Python 48 passed + 2 subtests, `/login` 200 và protected MarCom routes 307 trên loopback `3301`. Supabase REST read-only trả 401; không có authenticated browser/DB-RLS acceptance. Full VPS suite có 17 OAuth fixture failures ngoài scope và không dùng làm acceptance. Đây chưa phải DB/integration hay browser có xác thực. Tiếp theo: owner xác nhận publishable key/session, browser có xác thực, đối soát nguồn được ủy quyền và DB integration cô lập. `V8-07` vẫn REVIEW; `V7-07` vẫn BLOCKED_EXTERNAL.
+
 ## 2026-12-09 V8.0 Production Data Integrity & Product Experience (`MARCOM V8` · Real-Data-Only · Live Google Sheets `SERIAL_NUMBER` · Owner-Controlled AI Hub · Vietnamese UX)
 
 - **Authoritative ADR:** [ADR-0014](../adr/0014-v8-production-real-data-and-owner-ai-hub.md) — `V8-01..V8-06` PASS, `V8-07` `REVIEW` (awaiting formal Owner UAT sign-off).
@@ -285,3 +298,22 @@ Adport fork reproducibility is documented in `docs/integrations/ADPORT_FORK_MANI
 Clean reconstruction P0-013 passed. The patched upstream checkout matched the fork tracked tree, dependency builds and typecheck passed, production routes were generated and the app returned HTTP 200 on port 3110. Root fixture Chromium passes. The combined explicit-mapping run currently loses its disposable PostgREST container before readiness, so authenticated Adport UAT remains open with a concrete orchestration defect.
 
 Direct provider reads and historical sync use separate entry points. Provider order value, payment timestamp, net sales and settled revenue are presented separately. [Decision](../adr/0007-direct-provider-operations.md) · [Evidence](../evidence/P0-004.md)
+
+## Remote staging checkpoint — 2026-12-12
+- VPS `project02` is operational for development at `/srv/marcom-os`; Cloud is loopback-only on `127.0.0.1:3301` with `/login` 200 and protected MarCom routes returning auth redirects.
+- Supabase staging pooler is reachable over verified TLS. Fourteen MarCom migrations are applied to the previously empty database; 31 tables, 31 RLS-enabled tables and 31 policies verified. No product data has been imported.
+- Local/remote focused tests and build are green; authenticated browser UAT, authorized source reconciliation and Owner approval remain required before closing V81-01 or declaring production readiness.
+
+## Product staging configured — 2026-12-12
+- Cloud runtime on project02 now uses the verified Supabase Session Pooler DB endpoint with TLS, server-only secret handling and `127.0.0.1:3301` loopback binding. `/login` is 200 and protected MarCom routes redirect to auth; runtime secret scan passed.
+- Product staging is configured and runnable. Keep production release NO-GO until authenticated browser UAT and Owner approval are recorded.
+
+## Public staging endpoint — 2026-12-12
+- `https://marcom.os.losa247.vn` is live through Nginx + Let’s Encrypt and proxies to Cloud loopback `127.0.0.1:3301`. HTTP-to-HTTPS redirect, login 200, protected-route auth redirect and certificate renewal dry-run passed.
+- Treat this as public staging/development only. Production release remains gated on authenticated UAT, source reconciliation and Owner approval.
+
+## 2026-12-14 · V81-01 · live QA follow-up
+
+- Force scheduler verification completed on the running persistent product. TikTok Business, TikTok Social and both EDURA Sheets sources synced successfully. Meta MCP still returns `Error POSTing to endpoint: Internal Server Error` before ingest and remains the only stale live source, with the existing 15-minute backoff. No provider write or source-sheet mutation occurred.
+- Authenticated V8.1 browser QA completed with `GOOD=9`, `BAD=5`, `UNAVAILABLE=4`, `INSUFFICIENT_DATA=12`, 17 selectable group rows, embedded Ads detail after selection, BI summary, and zero console/page/5xx errors. Focused Python suites passed 44 tests, focused Cloud Vitest passed 28 tests, and TypeScript passed.
+- Evidence: [V8.1 live QA](../evidence/V8-1-live-qa-20261214.md) and screenshots in `../evidence/V8-1/`. Gate remains REVIEW pending Meta freshness, Owner definitions for ARPU/C2/Page, and Owner UAT.

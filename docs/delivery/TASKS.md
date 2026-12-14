@@ -4,6 +4,7 @@
 
 | ID | Pri | Task / adoption path | Dependencies | Acceptance / proof | Status |
 |---|---|---|---|---|---|
+| V81-01 | P0 | Tiếp nối master instruction V8.1 của phiên Codex; sửa lỗi tính đúng báo cáo, so sánh/khôi phục và KPI scoped | R01 đã adopt; DB cô lập cho migration; Owner cho đối soát/UAT | Unknown khác 0; L8 có bằng chứng; comparison và export đúng scope; SQL, đối soát nguồn và browser có xác thực; [evidence](../evidence/V8-1-review.md) | IN_PROGRESS — local Cloud 1114 pass / 187 skip, VPS focused Cloud 24/24 + Python 48 passed/2 subtests, build/typecheck/runtime pass; Supabase read-only 401, còn DB/RLS, authenticated browser, đối soát và Owner UAT |
 | BOOT-01 | P0 | Inspect existing repo; select existing framework; minimal dev env, env.example and gitignore | — | actual inventory, install/test commands, no secrets | DONE |
 | SRC-01 | P0 | Timeboxed source audit R01–09, R12–14, R18–20, R30–32 | — | pinned candidates, license, actual commands, fallback decision, source audit evidence | DONE |
 | AUTH-01 | P0 | Inventory authorized provider assets/permissions; start required app review | — | connection refs, requested/granted scopes and blockers; no tokens in docs | REVIEW |
@@ -224,3 +225,9 @@ Add entry below for every attempted task: date/session ID, task ID, owner, statu
   - Switched `google-sheets-vault.ts` to `SERIAL_NUMBER`, added canonical Sale (`36`) & Marketer (`13`) dictionaries in `v6_sheets_connector.py` / `v6_bi_engine.py`, added partial prior-period guard in `v5_reporting.py`, unexecuted-action D1/D3/D7 guard in `v7_workspace_engine.py`, and `C1 (Reach)` across Overview/Explorer/Reports.
   - Built Owner-controlled Multi-Provider AI Hub (`ai-provider-hub.ts`, `ai-settings-client.tsx`), consolidated 8-item Vietnamese UX, `<MarkdownView />`, compact BI filters, and Split/Expanded `MarCom Copilot`.
   - Verified Python `13/13`, `tsc` `0` errors, Vitest `27/27`, `next build` clean, `verify_v80_uat.py` (`console_errors=0, page_errors=0, http_5xx=0`), and screenshots `docs/evidence/V8-001/v8-01..07-*.png`.
+
+### V81-01 · 2026-12-14 · live QA follow-up
+
+- Status remains `IN_PROGRESS`/`REVIEW` pending acceptance gates. Read-only force tick synced TikTok Business, TikTok Social and both EDURA Sheets. Meta MCP returned `Internal Server Error` before ingest and remains stale through 2026-12-09.
+- Authenticated E2E passed with 17 selectable rows, embedded Ads detail, BI summary and zero console/page/5xx errors. Focused Python 44 passed, Cloud Vitest 28 passed, TypeScript passed. [Evidence](../evidence/V8-1-live-qa-20261214.md)
+- Next action: recover or reverify the existing Meta MCP connection, then obtain Owner confirmation for ARPU, C2 and Page semantics before UAT.

@@ -21,7 +21,7 @@ import {
 } from '@/lib/cloud/ads-metric-catalog';
 import { useLocale } from '@/lib/i18n/vi';
 import { adsMetricLabel, adsBreakdownLabel } from '@/lib/i18n/ads';
-import type { V5AdsRow, V5QueryResponse, V5SavedReport } from '@/lib/marcom-v5';
+import type { V5AdsRow, V5QueryRequest, V5QueryResponse, V5SavedReport } from '@/lib/marcom-v5';
 import {
   ColumnSelectorModal,
   DeltaBadge,
@@ -32,8 +32,14 @@ import {
 } from '@/components/v5/ads-ui-primitives';
 import { AskAiButton } from '@/components/v7/global-copilot';
 import { useGlobalAnalysis } from '@/lib/cloud/analysis-context';
+import type { BusinessContext, BusinessReport, Dimension, FilterValues, Selection } from '@/lib/cloud/business-report';
+import { KpiValue, type KpiEvaluations } from '@/components/v5/kpi-value';
+import { BusinessFilters } from '@/components/v5/business-report-controls';
+import { canCompareReportRanges, reportDay } from '@/components/v5/business-trend';
 
 const ENTITY_TABS = ['account', 'campaign', 'adset', 'ad', 'creative'] as const;
+const adsRowKey = (row: V5AdsRow) => `${row.provider ?? 'all'}|${row.account_id ?? ''}|${row.entity_id}`;
+const ADS_BUSINESS_FIELDS: Dimension[] = ['marketer', 'page', 'account', 'campaign', 'adset', 'ad', 'product', 'market'];
 
 interface BreadcrumbState {
   accountId?: string;
@@ -54,6 +60,7 @@ export function AdsExplorerClient({
   initialCampaignId = '',
   initialFrom,
   initialTo,
+  embedded,
 }: {
   initialData: V5QueryResponse | null;
   initialSavedPresets: V5SavedReport[];
@@ -63,6 +70,7 @@ export function AdsExplorerClient({
   initialCampaignId?: string;
   initialFrom: string;
   initialTo: string;
+  embedded?: { context: BusinessContext; selection: Selection[]; compareRange?: BusinessContext['dateRange'] | null };
 }) {
   const { state: globalState, updateState: updateGlobalState } = useGlobalAnalysis();
   const { locale, t, text: tx } = useLocale();
@@ -78,13 +86,30 @@ export function AdsExplorerClient({
   const [filterLogic, setFilterLogic] = useState<'AND' | 'OR'>('AND');
   const [filterConditions, setFilterConditions] = useState<FilterCondition[]>([]);
   const [showFilters, setShowFilters] = useState(false);
+  const [businessFilters, setBusinessFilters] = useState<FilterValues>({});
+  const [optionResult, setOptionResult] = useState<{ key: string; options: BusinessReport['filterOptions'] }>();
+  const optionScopeKey = JSON.stringify([platform, accountId, dateFrom, dateTo, breakdown]);
+  const businessOptions = optionResult?.key === optionScopeKey ? optionResult.options : undefined;
+  const hasBusinessFilters = Object.values(businessFilters).some((values) => values.length > 0);
+  const scoped = Boolean(embedded || hasBusinessFilters);
+  function clearBusinessFilters() {
+    setBusinessFilters({});
+    setOptionResult(undefined);
+  }
   const [showColumnModal, setShowColumnModal] = useState(false);
   const [columns, setColumns] = useState<string[]>(DEFAULT_COLUMN_PRESETS[4]?.columns ?? DEFAULT_COLUMN_PRESETS[0]!.columns);
 
   // Sync reversible Copilot UI filter & column patches live into Ads Explorer
   useEffect(() => {
+    if (embedded) return;
     const nextPlat: 'all' | AdsPlatform = globalState.platforms.length === 1 ? globalState.platforms[0]! : 'all';
-    if (nextPlat !== platform) setPlatform(nextPlat);
+    if (nextPlat !== platform) {
+      setPlatform(nextPlat);
+      setAccountId('');
+      setBreadcrumbs({});
+      clearBusinessFilters();
+      setPage(1);
+    }
     if (globalState.entityLevel && globalState.entityLevel !== entityLevel) setEntityLevel(globalState.entityLevel);
     if (globalState.dateRange.from && globalState.dateRange.to && (globalState.dateRange.from !== dateFrom || globalState.dateRange.to !== dateTo)) {
       setDateFrom(globalState.dateRange.from);
@@ -109,6 +134,7 @@ export function AdsExplorerClient({
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [drawerError, setDrawerError] = useState<string | null>(null);
   const drawerTitleId = useId();
+  const comparisonNoticeId = useId();
   const drawerRef = useRef<HTMLDivElement>(null);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const drawerPrevFocusRef = useRef<HTMLElement | null>(null);
@@ -118,16 +144,35 @@ export function AdsExplorerClient({
   const [exporting, setExporting] = useState<'csv' | 'xlsx' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const compareRange = useMemo(
-    () => resolveComparisonRange(dateFrom, dateTo, compareMode),
-    [dateFrom, dateTo, compareMode],
-  );
+  const daySpan = reportDay(dateTo) - reportDay(dateFrom) + 1;
+  const validRange = daySpan >= 1 && daySpan <= 367;
+  const compareRange = useMemo(() => {
+    if (scoped || !validRange) return null;
+    const prior = resolveComparisonRange(dateFrom, dateTo, compareMode);
+    return prior && canCompareReportRanges({ from: dateFrom, to: dateTo }, prior) ? prior : null;
+  }, [scoped, validRange, dateFrom, dateTo, compareMode]);
+  const comparisonCoverage = data?.comparisonCoverage;
+  const showComparisonDeltas = Boolean(compareRange && data?.compareRange?.from === compareRange.from
+    && data.compareRange.to === compareRange.to && comparisonCoverage?.complete
+    && comparisonCoverage.currentDays === daySpan && comparisonCoverage.priorDays === daySpan);
 
   const buildPayload = useCallback(
     (overrides?: { exportAll?: boolean; entityLevelOverride?: AdsEntityLevel }) => {
       const lvl = overrides?.entityLevelOverride ?? entityLevel;
       const platforms: AdsPlatform[] = platform === 'all' ? ['meta', 'tiktok'] : [platform];
       const acctIds = accountId ? [accountId] : [];
+      const reportScope: V5QueryRequest['reportScope'] = embedded ? {
+        scope: embedded.context.scope,
+        groupBy: embedded.context.groupBy,
+        filters: embedded.context.filters,
+        conditions: embedded.context.conditions,
+        metricConditions: embedded.context.metricConditions,
+        selection: embedded.selection,
+      } : hasBusinessFilters ? {
+        scope: 'marketing', groupBy: [], selection: [],
+        filters: { ...businessFilters, ...(platform === 'all' ? {} : { platform: [platform] }),
+          ...(accountId && platform !== 'all' ? { account: [`${platform}|${accountId}`] } : {}) },
+      } : undefined;
       return {
         entityLevel: lvl,
         platforms,
@@ -140,6 +185,7 @@ export function AdsExplorerClient({
         },
         dateRange: { from: dateFrom, to: dateTo },
         compareRange,
+        reportScope,
         groupBy: breakdown === 'none' ? 'entity' : breakdown,
         search: search.trim(),
         filters: { logic: filterLogic, conditions: filterConditions },
@@ -164,33 +210,49 @@ export function AdsExplorerClient({
       sortDir,
       page,
       pageSize,
+      embedded,
+      businessFilters,
+      hasBusinessFilters,
     ],
   );
 
+  const queryController = useRef<AbortController | null>(null);
   const runQuery = useCallback(async () => {
+    queryController.current?.abort();
+    if (!validRange) { setData(null); setLoading(false); setOptionResult(undefined); return; }
+    const controller = new AbortController();
+    queryController.current = controller;
     setLoading(true);
     setError(null);
+    setData(null);
     try {
       const res = await fetch('/api/marcom/v5/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildPayload()),
+        signal: controller.signal,
       });
       const body = (await res.json()) as V5QueryResponse & { error?: string };
       if (!res.ok) throw new Error(body.error ?? `Query failed (${res.status})`);
-      setData(body);
+      if (!controller.signal.aborted) {
+        setData(body);
+        setOptionResult({ key: optionScopeKey, options: body.reportFilterOptions });
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load ads data.');
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : 'Không thể tải dữ liệu quảng cáo.');
+        setOptionResult(undefined);
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
-  }, [buildPayload]);
+  }, [buildPayload, validRange, optionScopeKey]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       void runQuery();
     }, 180);
-    return () => clearTimeout(timer);
+    return () => { clearTimeout(timer); queryController.current?.abort(); };
   }, [runQuery]);
 
   // Load entity-specific daily trend when opening detail drawer
@@ -201,7 +263,7 @@ export function AdsExplorerClient({
       setDrawerError(null);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     setDrawerLoading(true);
     setDrawerError(null);
     (async () => {
@@ -209,6 +271,7 @@ export function AdsExplorerClient({
         const res = await fetch('/api/marcom/v5/query', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             entityLevel: drawerRow.entity_level === 'creative' ? 'ad' : (drawerRow.entity_level ?? entityLevel),
             platforms: [drawerRow.provider],
@@ -220,31 +283,32 @@ export function AdsExplorerClient({
                   ? { adsetId: drawerRow.entity_id }
                   : drawerRow.entity_level === 'creative'
                     ? { creativeId: drawerRow.entity_id }
-                    : undefined,
+                    : drawerRow.entity_level === 'ad' ? { adId: drawerRow.entity_id } : undefined,
             dateRange: { from: dateFrom, to: dateTo },
             groupBy: 'date',
-            search: drawerRow.entity_level === 'ad' ? drawerRow.entity_id : '',
+            reportScope: buildPayload().reportScope,
+            includeBusinessMetrics: false,
           }),
         });
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const body = (await res.json().catch(() => ({}))) as V5QueryResponse & { error?: string };
         if (!res.ok) {
           throw new Error(body.error ?? `Failed to load daily trend (${res.status})`);
         }
-        if (!cancelled) setDrawerSeries(body.timeSeries ?? []);
+        if (!controller.signal.aborted) setDrawerSeries(body.timeSeries ?? []);
       } catch (err) {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setDrawerSeries([]);
           setDrawerError(err instanceof Error ? err.message : 'Failed to load daily trend.');
         }
       } finally {
-        if (!cancelled) setDrawerLoading(false);
+        if (!controller.signal.aborted) setDrawerLoading(false);
       }
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [drawerRow, entityLevel, dateFrom, dateTo]);
+  }, [drawerRow, entityLevel, dateFrom, dateTo, buildPayload]);
 
   // Manage drawer Escape key and focus restoration
   const drawerOpen = drawerRow !== null;
@@ -405,7 +469,7 @@ export function AdsExplorerClient({
     setSelectedIds((prev) => {
       const next = prev.includes(rowKey) ? prev.filter((k) => k !== rowKey) : [...prev, rowKey];
       const nextEntities = rows
-        .filter((r) => next.includes(`${r.provider}:${r.entity_id}`))
+        .filter((r) => next.includes(adsRowKey(r)))
         .map((r) => ({
           provider: String(r.provider ?? ''),
           entityLevel,
@@ -424,39 +488,39 @@ export function AdsExplorerClient({
   const endRow = Math.min(pagination.totalRows, pagination.page * pagination.pageSize);
 
   return (
-    <div className="v5-page">
+    <div className={embedded ? 'v5-page business-embedded-ads' : 'v5-page'}>
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
-        <div>
+        {!embedded && <div>
           <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>{t('nav.ads')}</h1>
           <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
             Phân tích đầy đủ 5 cấp Meta Ads &amp; TikTok Ads ghép phễu kinh doanh C3 → L4 → L8 → Học phí thực thu
           </p>
-        </div>
+        </div>}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           {selectedIds.length > 0 && (
             <AskAiButton
               label={`Phân tích ${selectedIds.length} mục đã chọn`}
-              prompt={`Phân tích chi tiết và so sánh ${selectedIds.length} đối tượng quảng cáo tôi đang chọn trong bảng Ads Explorer (cấp ${entityLevel}, từ ${dateFrom} đến ${dateTo}) theo chi tiêu, C3, Giá C3, L2/C3, học phí thực thu và đề xuất tối ưu.`}
+              prompt={`Phân tích quảng cáo đã chọn từ ${dateFrom} đến ${dateTo}. Cấp: ${entityLevel}. Mã theo nền tảng, tài khoản và đối tượng: ${selectedIds.join(', ')}. Phạm vi báo cáo: ${JSON.stringify(buildPayload().reportScope ?? {})}`}
             />
           )}
-          <AskAiButton
+          {!embedded && <AskAiButton
             label="Hỏi AI về bảng này"
             prompt={`Phân tích top ${entityLevel} đang hiển thị trên Ads Explorer (${dateFrom} → ${dateTo}), tìm điểm lãng phí và ứng viên nhân rộng theo Business ROAS.`}
-          />
+          />}
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowColumnModal(true)}>
             Tùy chỉnh cột ({columns.length})
           </button>
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowFilters((v) => !v)}>
             Bộ lọc {filterConditions.length > 0 ? `(${filterConditions.length})` : ''}
           </button>
-          <button type="button" className="btn btn-sm btn-ghost" disabled={exporting !== null} onClick={() => void handleExport('csv')}>
+          <button type="button" className="btn btn-sm btn-ghost" disabled={exporting !== null || !validRange} onClick={() => void handleExport('csv')}>
             {exporting === 'csv' ? 'Đang xuất...' : 'Xuất CSV'}
           </button>
-          <button type="button" className="btn btn-sm btn-ghost" disabled={exporting !== null} onClick={() => void handleExport('xlsx')}>
+          <button type="button" className="btn btn-sm btn-ghost" disabled={exporting !== null || !validRange} onClick={() => void handleExport('xlsx')}>
             {exporting === 'xlsx' ? 'Đang xuất...' : 'Xuất Excel'}
           </button>
-          <button type="button" className="btn btn-sm btn-primary" disabled={loading} onClick={() => void runQuery()}>
+          <button type="button" className="btn btn-sm btn-primary" disabled={loading || !validRange} onClick={() => void runQuery()}>
             {loading ? 'Đang tải...' : 'Làm mới'}
           </button>
         </div>
@@ -464,7 +528,7 @@ export function AdsExplorerClient({
 
       {/* Top Toolbar */}
       <div className="v5-toolbar">
-        <div className="v5-toolbar-group">
+        {!embedded && <div className="v5-toolbar-group">
           <select
             aria-label={tx("Nền tảng", "Platform filter")}
             value={platform}
@@ -472,6 +536,7 @@ export function AdsExplorerClient({
               setPlatform(e.target.value as 'all' | AdsPlatform);
               setAccountId('');
               setBreadcrumbs({});
+              clearBusinessFilters();
               setPage(1);
             }}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
@@ -486,6 +551,8 @@ export function AdsExplorerClient({
             value={accountId}
             onChange={(e) => {
               setAccountId(e.target.value);
+              setBreadcrumbs({});
+              clearBusinessFilters();
               setPage(1);
             }}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff', maxWidth: 220 }}
@@ -539,7 +606,9 @@ export function AdsExplorerClient({
 
           <select
             aria-label={tx("Kỳ so sánh", "Comparison period")}
-            value={compareMode}
+            disabled={scoped}
+            aria-describedby={scoped ? comparisonNoticeId : undefined}
+            value={scoped ? 'none' : compareMode}
             onChange={(e) => setCompareMode(e.target.value as ComparisonMode)}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
@@ -549,11 +618,12 @@ export function AdsExplorerClient({
             <option value="prev_month">{tx("So với tháng trước", "vs Previous month")}</option>
             <option value="prev_year">{tx("So với năm trước", "vs Previous year")}</option>
           </select>
-        </div>
+        </div>}
 
         <div className="v5-toolbar-group" style={{ marginLeft: 'auto' }}>
-          <select
+          {!embedded && <select
             aria-label={tx("Phân nhóm", "Breakdown")}
+            disabled={hasBusinessFilters}
             value={breakdown}
             onChange={(e) => {
               setBreakdown(e.target.value as BreakdownKey);
@@ -564,7 +634,7 @@ export function AdsExplorerClient({
             {BREAKDOWN_CATALOG.map((b) => (
               <option key={b.key} value={b.key}>{adsBreakdownLabel(b.key, locale)}</option>
             ))}
-          </select>
+          </select>}
 
           <input
             type="search"
@@ -578,6 +648,15 @@ export function AdsExplorerClient({
           />
         </div>
       </div>
+      {scoped && <p id={comparisonNoticeId} role="status">{tx('Chưa hỗ trợ so sánh kỳ cho quảng cáo trong phạm vi báo cáo.', 'Period comparison is not supported for scoped Ads yet.')}</p>}
+      {!validRange && <p role="alert">Chọn khoảng ngày hợp lệ (tối đa 367 ngày).</p>}
+      {validRange && !scoped && compareMode !== 'none' && !compareRange && <p role="status">Kỳ so sánh phải đứng trước kỳ hiện tại và có cùng số ngày.</p>}
+      {compareRange && data?.compareRange?.from === compareRange.from && data.compareRange.to === compareRange.to && !showComparisonDeltas && <p role="status">
+        {comparisonCoverage ? `Kỳ hiện tại: ${comparisonCoverage.currentDays}/${daySpan} ngày; kỳ trước: ${comparisonCoverage.priorDays}/${daySpan} ngày. ` : 'Chưa xác minh độ phủ dữ liệu. '}
+        Không hiển thị % thay đổi.
+      </p>}
+      {!embedded && breakdown === 'none' && <BusinessFilters key={optionScopeKey} values={businessFilters} options={businessOptions} allowed={ADS_BUSINESS_FIELDS}
+        change={(next) => { setBusinessFilters(next); if (Object.values(next).some((values) => values.length)) setCompareMode('none'); setPage(1); setSelectedIds([]); }} />}
 
       {/* Filter Builder Panel */}
       {showFilters && (
@@ -620,7 +699,7 @@ export function AdsExplorerClient({
       )}
 
       {/* KPI Strip */}
-      <div className="v5-kpi-strip v5-kpi-strip-ads">
+      {!embedded && <div className="v5-kpi-strip v5-kpi-strip-ads">
         {([...REQUIRED_ADS_METRICS, 'impressions', 'ctr', 'conversions', 'cpa', 'roas'] as const).map((k) => {
           const def = METRIC_MAP[k];
           const val = totals[k] as number | null | undefined;
@@ -629,11 +708,16 @@ export function AdsExplorerClient({
             <div key={k} className="v5-kpi">
               <div className="v5-kpi-label">{adsMetricLabel(k, locale)}</div>
               <div className="v5-kpi-value">{formatMetricValue(k, val, totalCurrency, locale)}</div>
-              {compareRange && <DeltaBadge deltaPct={d?.deltaPct} higherIsBetter={def?.higherIsBetter ?? true} />}
+              {showComparisonDeltas && <DeltaBadge deltaPct={d?.deltaPct} higherIsBetter={def?.higherIsBetter ?? true} />}
             </div>
           );
         })}
-      </div>
+      </div>}
+
+      {data?.reportDetail && <div className="business-coverage">
+        {data.reportDetail.unlinked > 0 && <span>{data.reportDetail.unlinked.toLocaleString('vi-VN')} contact chưa liên kết với quảng cáo.</span>}
+        {!data.reportDetail.allocatedCost && <span>Phạm vi đã chọn chưa có quy tắc phân bổ chi phí.</span>}
+      </div>}
 
       {totalCurrency === 'MIXED' && (
         <div className="v5-note" style={{ padding: '8px 12px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, fontSize: '0.8rem', color: '#92400e' }}>
@@ -747,10 +831,10 @@ export function AdsExplorerClient({
                 <input
                   type="checkbox"
                   aria-label={tx("Chọn tất cả hàng đang hiển thị", "Select all visible rows")}
-                  checked={rows.length > 0 && rows.every((r) => selectedIds.includes(`${r.provider}:${r.entity_id}`))}
+                  checked={rows.length > 0 && rows.every((r) => selectedIds.includes(adsRowKey(r)))}
                   onChange={(e) => {
                     if (e.target.checked) {
-                      setSelectedIds(rows.map((r) => `${r.provider}:${r.entity_id}`));
+                      setSelectedIds(rows.map(adsRowKey));
                     } else {
                       setSelectedIds([]);
                     }
@@ -874,7 +958,7 @@ export function AdsExplorerClient({
               </tr>
             ) : (
               rows.map((row) => {
-                const rowKey = `${row.provider ?? 'all'}:${row.entity_id}`;
+                const rowKey = adsRowKey(row);
                 const canDrill = breakdown === 'none' && (entityLevel === 'account' || entityLevel === 'campaign' || entityLevel === 'adset');
                 return (
                   <tr key={rowKey}>
@@ -908,16 +992,19 @@ export function AdsExplorerClient({
                         <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
                           ID: {row.entity_id}
                           {row.account_name && entityLevel !== 'account' ? ` · ${row.account_name}` : ''}
+                          {typeof row.page_code === 'string' && ` · ${row.page_code}`}
+                          {typeof row.marketer_code === 'string' && ` · ${row.marketer_code}`}
+                          {row.classification_status === 'provider_conflict' && ' · Tên khác nền tảng'}
                           {row.parent_campaign_name && (entityLevel === 'adset' || entityLevel === 'ad') ? ` · ${row.parent_campaign_name}` : ''}
                         </span>
                       </div>
                     </td>
                     {columns.map((colKey) => {
                       const val = row[colKey] as number | string | null | undefined;
-                      const cmp = row.comparison?.[colKey];
+                      const cmp = showComparisonDeltas ? row.comparison?.[colKey] : undefined;
                       return (
                         <td key={colKey} className="is-num">
-                          <div>{formatMetricValue(colKey, val, row.currency || totalCurrency, locale)}</div>
+                          <div><KpiValue evaluation={(row.kpi as KpiEvaluations | undefined)?.[colKey]}>{formatMetricValue(colKey, val, row.currency || totalCurrency, locale)}</KpiValue></div>
                           {cmp && cmp.deltaPct !== null && (
                             <div style={{ fontSize: '0.68rem', color: cmp.deltaPct >= 0 ? '#047857' : '#b91c1c' }}>
                               {formatDeltaPercent(cmp.deltaPct)}

@@ -6,13 +6,14 @@ import hashlib
 import re
 import xml.etree.ElementTree as ET
 import zipfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from csv_import import supabase_request
 from v5_reporting import fetch_paginated
+from v8_1_ad_classification import MARKETER_NAME_ALIASES, classify_ad_name
 
 NS = {
     "m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
@@ -128,7 +129,7 @@ MARKETER_CANONICAL_ALIASES: dict[str, str] = {
     "mkt anhvtp": "anhvtp",
     "tự tim": "tự tìm",
     "tu tim": "tự tìm",
-    "huynnn": "huynn",
+    **MARKETER_NAME_ALIASES,
 }
 
 SALE_CANONICAL_ALIASES: dict[str, str] = {
@@ -169,17 +170,26 @@ def _normalize_sale(val: Any) -> str | None:
 
 
 def _normalize_channel(raw_channel: str | None, tracking: str | None = None) -> str:
-    combined = f"{raw_channel or ''} {tracking or ''}".upper()
-    if "TIKTOK" in combined or combined.startswith("TT_"):
+    channel = (raw_channel or "").strip().upper()
+    if "TIKTOK" in channel or channel in ("TT", "TT ADS"):
         return "tiktok"
-    if "FA" in combined or "FB" in combined or "META" in combined or "FACEBOOK" in combined:
+    if channel in ("FA", "FB", "META", "META ADS", "FACEBOOK", "FACEBOOK ADS"):
         return "meta"
-    if "GA_" in combined or combined.strip() == "GA":
+    if channel in ("GA", "GOOGLE ADS"):
         return "ga_legacy"
-    if "HOTLINE" in combined:
+    if "HOTLINE" in channel:
         return "hotline"
-    if "NETWORK" in combined or "GIỚI THIỆU" in combined or "GT" in combined:
+    if "NETWORK" in channel:
+        return "network"
+    if "GIỚI THIỆU" in channel or channel in ("GT", "REFERRAL"):
         return "referral"
+    prefix = (tracking or "").strip().upper().partition("_")[0]
+    if prefix in ("FA", "FB", "META"):
+        return "meta"
+    if prefix in ("TT", "TIKTOK"):
+        return "tiktok"
+    if prefix == "GA":
+        return "ga_legacy"
     return "unknown"
 
 
@@ -196,22 +206,49 @@ def _normalize_source_group(raw_source: str | None, channel: str, has_mkt: bool)
     return "other" if s else "unknown"
 
 
-def _normalize_product(raw_course: str | None, tracking: str | None = None, default_prod: str = "unknown") -> str:
-    combined = f"{raw_course or ''} {tracking or ''}".lower()
-    if "jlpt" in combined or "n1" in combined or "n2" in combined or "n3" in combined or "n4" in combined or "n5" in combined:
+def _normalize_product(raw_course: str | None, default_prod: str = "unknown") -> str:
+    course = (raw_course or "").lower()
+    if "jlpt" in course or re.search(r"\bn[1-5]\b", course):
         return "jlpt"
-    if "kaiwa" in combined or "giao tiếp" in combined or "_k_" in combined or "p130" in combined or "p132" in combined:
+    if "kaiwa" in course or "giao tiếp" in course:
         return "kaiwa"
     return default_prod
 
 
-def _normalize_market(raw_addr: str | None, tracking: str | None = None) -> str:
-    combined = f"{raw_addr or ''} {tracking or ''}".upper()
-    if "NHẬT" in combined or "JAPAN" in combined or "JP" in combined or "_JP_" in combined or "LPN" in combined or "TOKYO" in combined or "OSAKA" in combined:
+def _normalize_market(raw_addr: str | None) -> str:
+    address = (raw_addr or "").upper()
+    if any(value in address for value in ("NHẬT", "JAPAN", "TOKYO", "OSAKA")) or address.strip() == "JP":
         return "jp"
-    if "VIỆT" in combined or "VN" in combined or "_VN_" in combined or "HÀ NỘI" in combined or "HCM" in combined:
+    if any(value in address for value in ("VIỆT", "HÀ NỘI", "HCM")) or address.strip() == "VN":
         return "vn"
     return "unknown"
+
+
+def _legacy_message_bucket_dimensions(raw_channel: str | None, raw_market: str | None, tracking: str) -> tuple[str, str]:
+    # These values are part of the existing message-event primary key. Keep
+    # its identity on sync replay until an audited rekey can preserve counts.
+    combined_channel = f"{raw_channel or ''} {tracking}".upper()
+    if "TIKTOK" in combined_channel or combined_channel.startswith("TT_"):
+        channel = "tiktok"
+    elif any(value in combined_channel for value in ("FA", "FB", "META", "FACEBOOK")):
+        channel = "meta"
+    elif "GA_" in combined_channel or combined_channel.strip() == "GA":
+        channel = "ga_legacy"
+    elif "HOTLINE" in combined_channel:
+        channel = "hotline"
+    elif any(value in combined_channel for value in ("NETWORK", "GIỚI THIỆU", "GT")):
+        channel = "referral"
+    else:
+        channel = "unknown"
+
+    combined_market = f"{raw_market or ''} {tracking}".upper()
+    if any(value in combined_market for value in ("NHẬT", "JAPAN", "JP", "LPN", "TOKYO", "OSAKA")):
+        market = "jp"
+    elif any(value in combined_market for value in ("VIỆT", "VN", "HÀ NỘI", "HCM")):
+        market = "vn"
+    else:
+        market = "unknown"
+    return channel, market
 
 
 def _normalize_level(raw_level: str | None) -> str | None:
@@ -232,25 +269,6 @@ def _normalize_time_in_japan(raw_val: str | None) -> str:
     if "ở vn" in s or "việt nam" in s:
         return "in_vietnam"
     return "unknown"
-
-
-def _parse_tracking_classification(tracking: str) -> dict:
-    """Tier 5 rule-based parser extracting business dimensions from EDURA tracking strings."""
-    upper = tracking.upper()
-    provider = "tiktok" if "TIKTOK" in upper else ("meta" if ("FA_" in upper or "FB_" in upper or "META" in upper) else None)
-    purpose = "message" if "MESS" in upper else ("lead" if "LEAD" in upper or "FORM" in upper else ("conversion" if "CONV" in upper else None))
-    product = _normalize_product(None, tracking, default_prod="unknown")
-    market = _normalize_market(None, tracking)
-    # Extract known marketer token pattern like _xuandt_, _nhannv_, _datkh_, _sinhtn_
-    m_mkt = re.search(r"_(xuandt|nhannv|datkh|sinhtn|ngocptb|thao[a-z]*|[a-z]{3,8}\d?)_", tracking.lower())
-    marketer = m_mkt.group(1) if m_mkt else None
-    return {
-        "provider": provider,
-        "campaign_purpose": purpose,
-        "product_code": product,
-        "market_code": market,
-        "marketer_code": marketer,
-    }
 
 
 def _col_index(col_letters: str) -> int:
@@ -397,8 +415,8 @@ def normalize_edura_marketing(
             invalid_mkt_tokens += 1
         tracking = _clean_str(_cell(r, 5), 500)
         channel = _normalize_channel(_clean_str(_cell(r, 3), 64), tracking)
-        product = _normalize_product(_clean_str(_cell(r, 6), 64), tracking, default_prod="kaiwa")
-        market = _normalize_market(_clean_str(_cell(r, 10), 128), tracking)
+        product = _normalize_product(_clean_str(_cell(r, 6), 64), default_prod="kaiwa")
+        market = _normalize_market(_clean_str(_cell(r, 10), 128))
         test_raw = _clean_str(_cell(r, 12), 64)
         l4_date = _parse_date(_cell(r, 13))
         level_raw = _clean_str(_cell(r, 17), 128) or _clean_str(_cell(r, 22), 32)
@@ -452,7 +470,7 @@ def normalize_edura_marketing(
                 "occurred_at": l4_date, "evidence": f"C3 K:{test_raw}",
             })
         if tracking and tracking not in tracking_seen:
-            tracking_seen[tracking] = _parse_tracking_classification(tracking)
+            tracking_seen[tracking] = classify_ad_name(tracking)
 
     # 2. Data dưới 3 tháng — enriches time_in_japan_group (strictly strips J..P PII!)
     for r in (sheets.get("Data dưới 3 tháng") or [])[1:]:
@@ -475,9 +493,12 @@ def normalize_edura_marketing(
         bump_max(ev_date)
         marketer = _normalize_marketer(_cell(r, 4)) or "unknown"
         tracking = _clean_str(_cell(r, 8), 500) or "unknown"
-        channel = _normalize_channel(_clean_str(_cell(r, 6), 64), tracking)
-        market = _normalize_market(_clean_str(_cell(r, 13), 64), tracking)
+        channel, market = _legacy_message_bucket_dimensions(
+            _clean_str(_cell(r, 6), 64), _clean_str(_cell(r, 13), 64), tracking,
+        )
         messages_agg[(ev_date, marketer, channel, tracking, market)] += 1
+        if tracking != "unknown" and tracking not in tracking_seen:
+            tracking_seen[tracking] = classify_ad_name(tracking)
 
     # 4. L8 (Kaiwa — secondary cross-check, is_authoritative=False if L8new is synced; preserved cleanly)
     l8_ref_errors = 0
@@ -493,7 +514,7 @@ def normalize_edura_marketing(
             continue
         bump_max(paid_at)
         marketer = _normalize_marketer(_cell(r, 3))
-        market = _normalize_market(_clean_str(_cell(r, 4), 64), _clean_str(_cell(r, 7), 500))
+        market = _normalize_market(_clean_str(_cell(r, 4), 64))
         tracking = _clean_str(_cell(r, 7), 500)
         sale = _normalize_sale(_cell(r, 9))
         channel = _normalize_channel(_clean_str(_cell(r, 11), 64), tracking)
@@ -556,7 +577,7 @@ def normalize_edura_marketing(
             "payment_status_raw": status_raw or None,
             "marketer_code": marketer,
             "sale_code": sale,
-            "market_code": _normalize_market(None, tracking),
+            "market_code": "unknown",
             "channel": channel,
             "tracking_raw": tracking,
             "source_sheet": "MKT:L8_JLPT",
@@ -565,7 +586,7 @@ def normalize_edura_marketing(
 
     # Build 7-tier tracking map against known ad_entities (live Meta & TikTok ads/campaigns!)
     tracking_map_rows = _match_tracking_to_ads(tracking_seen, ad_entities or [])
-    matched_by_key = {t["tracking_key"]: t for t in tracking_map_rows if t.get("ad_id") or t.get("campaign_id")}
+    matched_by_key = {t["tracking_key"]: t for t in tracking_map_rows if t["status"] == "verified"}
     unmapped_count = 0
     for c in contacts.values():
         tr = c.get("tracking_raw")
@@ -723,8 +744,8 @@ def normalize_edura_sale(
         channel = _normalize_channel(_clean_str(_cell(r, 5), 64), tracking)
         source_raw = _clean_str(_cell(r, 6), 128)
         source_group = _normalize_source_group(source_raw, channel, has_mkt=bool(marketer))
-        product = _normalize_product(_clean_str(_cell(r, 8), 64), tracking, default_prod="kaiwa")
-        market = _normalize_market(_clean_str(_cell(r, 12), 128), tracking)
+        product = _normalize_product(_clean_str(_cell(r, 8), 64))
+        market = _normalize_market(_clean_str(_cell(r, 12), 128))
         level_raw = _clean_str(_cell(r, 17), 128) or _clean_str(_cell(r, 25), 32)
         level_short = _normalize_level(level_raw)
         reject_reason = _clean_str(_cell(r, 21), 256)
@@ -798,7 +819,7 @@ def normalize_edura_sale(
                 "occurred_at": None, "evidence": f"SALE:Total:{level_raw}",
             })
         if tracking and tracking not in tracking_seen:
-            tracking_seen[tracking] = _parse_tracking_classification(tracking)
+            tracking_seen[tracking] = classify_ad_name(tracking)
 
     # L8new (Authoritative Kaiwa Payment Transactions — NEVER dedup solely by contact_id!)
     for idx, r in enumerate((sheets.get("L8new") or [])[1:]):
@@ -813,11 +834,10 @@ def normalize_edura_sale(
         ckey = f"id:{raw_id}"
         c_meta = contacts.get(ckey) or {}
         marketer = _normalize_marketer(_cell(r, 3)) or c_meta.get("marketer_code")
-        market = _normalize_market(_clean_str(_cell(r, 4), 64), c_meta.get("tracking_raw"))
+        market = _normalize_market(_clean_str(_cell(r, 4), 64))
         sale_code = _normalize_sale(c_meta.get("current_sale_code")) or sale_by_id.get(raw_id)
-        # Preserve partial vs full based on contact snapshot level (provisional until tuition_due rule confirmed)
-        c_lvl = c_meta.get("current_level")
-        p_status = "full" if c_lvl == "L8" else ("partial" if c_lvl == "L7" else "unknown")
+        # L8new proves a receipt, not partial/full tuition. Total's contact level
+        # belongs to its observed snapshot event, not to this transaction.
         tx_key = f"sale_l8new:{raw_id}:{paid_at}:{int(round(amt))}:{idx}"
         payments[tx_key] = {
             "tx_key": tx_key,
@@ -827,8 +847,8 @@ def normalize_edura_sale(
             "amount": amt,
             "tuition_due": None,
             "currency": "VND",
-            "payment_status": p_status,
-            "payment_status_raw": f"sale_level:{c_lvl or 'unknown'}",
+            "payment_status": "unknown",
+            "payment_status_raw": "l8new:receipt_only",
             "marketer_code": marketer,
             "sale_code": sale_code,
             "market_code": market if market != "unknown" else c_meta.get("market_code", "unknown"),
@@ -839,7 +859,7 @@ def normalize_edura_sale(
         }
 
     tracking_map_rows = _match_tracking_to_ads(tracking_seen, ad_entities or [])
-    matched_by_key = {t["tracking_key"]: t for t in tracking_map_rows if t.get("ad_id") or t.get("campaign_id")}
+    matched_by_key = {t["tracking_key"]: t for t in tracking_map_rows if t["status"] == "verified"}
     for c in contacts.values():
         tr = c.get("tracking_raw")
         if tr and tr in matched_by_key:
@@ -888,22 +908,22 @@ def normalize_edura_sale(
 
 def _match_tracking_to_ads(tracking_seen: dict[str, dict], ad_entities: list[dict]) -> list[dict]:
     """Runs Tiers 1, 3, 5, and 6 matching of Sheet tracking strings against live Meta/TikTok ad_entities."""
-    by_entity_id: dict[str, dict] = {}
-    by_name_lower: dict[str, dict] = {}
-    campaigns_by_name: dict[str, dict] = {}
+    by_entity_id: dict[str, list[dict]] = defaultdict(list)
+    by_name_lower: dict[str, list[dict]] = defaultdict(list)
+    campaigns_by_name: dict[str, list[dict]] = defaultdict(list)
 
     for ent in ad_entities:
         eid = str(ent.get("entity_id") or "").strip()
         ename = str(ent.get("name") or "").strip()
         lvl = ent.get("entity_level")
         if eid and lvl in ("ad", "campaign"):
-            by_entity_id[eid] = ent
+            by_entity_id[eid].append(ent)
         if ename:
             low = ename.lower()
             if lvl == "ad":
-                by_name_lower[low] = ent
+                by_name_lower[low].append(ent)
             elif lvl == "campaign":
-                campaigns_by_name[low] = ent
+                campaigns_by_name[low].append(ent)
 
     out: list[dict] = []
     for tkey, cls in tracking_seen.items():
@@ -922,61 +942,50 @@ def _match_tracking_to_ads(tracking_seen: dict[str, dict], ad_entities: list[dic
             "product_code": cls.get("product_code") or "unknown",
             "market_code": cls.get("market_code") or "unknown",
             "marketer_code": cls.get("marketer_code"),
+            "page_code": cls.get("page_code"),
             "campaign_purpose": cls.get("campaign_purpose"),
+            "classification_status": cls.get("classification_status"),
         }
-        # Tier 1: Exact Ad / Campaign ID
-        if tkey in by_entity_id:
-            ent = by_entity_id[tkey]
+        candidates = by_entity_id.get(tkey.strip()) or by_name_lower.get(low) or campaigns_by_name.get(low) or []
+        if len(candidates) == 1:
+            ent = candidates[0]
+            is_ad = ent["entity_level"] == "ad"
+            exact_id = tkey.strip() in by_entity_id
+            ad_classification = classify_ad_name(ent.get("name"), provider=ent["provider"]) if is_ad else {}
             row.update({
                 "provider": ent["provider"],
                 "account_id": ent["account_id"],
-                "campaign_id": ent.get("parent_campaign_id") or (ent["entity_id"] if ent["entity_level"] == "campaign" else None),
+                "campaign_id": ent.get("parent_campaign_id") if is_ad else ent["entity_id"],
                 "adset_id": ent.get("parent_adset_id"),
-                "ad_id": ent["entity_id"] if ent["entity_level"] == "ad" else None,
+                "ad_id": ent["entity_id"] if is_ad else None,
                 "ad_name": ent.get("name"),
-                "match_tier": 1,
-                "confidence": 1.0,
+                "match_tier": 1 if exact_id else 3,
+                "confidence": 1.0 if exact_id else (0.95 if is_ad else 0.92),
                 "status": "verified",
+                "marketer_code": ad_classification.get("marketer_code"),
+                "page_code": ad_classification.get("page_code"),
+                "campaign_purpose": ad_classification.get("campaign_purpose"),
+                "classification_status": ad_classification.get("classification_status", "campaign_only"),
             })
-        # Tier 3: Exact Ad Name or Campaign Name match
-        elif low in by_name_lower:
-            ent = by_name_lower[low]
-            row.update({
-                "provider": ent["provider"],
-                "account_id": ent["account_id"],
-                "campaign_id": ent.get("parent_campaign_id"),
-                "adset_id": ent.get("parent_adset_id"),
-                "ad_id": ent["entity_id"],
-                "ad_name": ent.get("name"),
-                "match_tier": 3,
-                "confidence": 0.95,
-                "status": "verified",
-            })
-        elif low in campaigns_by_name:
-            ent = campaigns_by_name[low]
-            row.update({
-                "provider": ent["provider"],
-                "account_id": ent["account_id"],
-                "campaign_id": ent["entity_id"],
-                "ad_name": ent.get("name"),
-                "match_tier": 3,
-                "confidence": 0.92,
-                "status": "verified",
-            })
-        else:
-            # Tier 6: Prefix/substring suggestion against live campaigns (strictly status='suggested', never auto-verified!)
-            for cname_low, ent in campaigns_by_name.items():
-                if len(low) >= 10 and (low in cname_low or cname_low in low):
-                    row.update({
-                        "provider": ent["provider"],
-                        "account_id": ent["account_id"],
-                        "campaign_id": ent["entity_id"],
-                        "ad_name": ent.get("name"),
-                        "match_tier": 6,
-                        "confidence": 0.7,
-                        "status": "suggested",
-                    })
-                    break
+        elif candidates:
+            row["classification_status"] = "ambiguous_identity"
+        elif len(low) >= 10:
+            suggestions = [
+                ent
+                for campaign, entities in campaigns_by_name.items()
+                if low in campaign or campaign in low
+                for ent in entities
+            ]
+            if len(suggestions) == 1:
+                ent = suggestions[0]
+                row.update({
+                    "provider": ent["provider"],
+                    "account_id": ent["account_id"],
+                    "campaign_id": ent["entity_id"],
+                    "ad_name": ent.get("name"),
+                    "match_tier": 6,
+                    "confidence": 0.7,
+                })
         out.append(row)
     return out
 
@@ -1030,6 +1039,25 @@ def sync_v6_business_source(
         if template_code == "EDURA_MARKETING_V1"
         else normalize_edura_sale(sheets_data, ad_entities=ad_entities, min_date_cutoff=min_date_cutoff)
     )
+    protected_tracking = {
+        row["tracking_key"]: row
+        for row in fetch_paginated(
+            token, "v_ad_tracking_map",
+            "tracking_key,provider,campaign_id,ad_id,match_tier,status",
+            "tracking_key.asc", tenant_id=f"eq.{tenant}",
+            **{"or": "(match_tier.eq.7,status.eq.rejected)"},
+        )
+    }
+    for contact in normalized["contacts"]:
+        manual = protected_tracking.get(contact.get("tracking_raw"))
+        if manual is not None:
+            verified = manual["status"] == "verified"
+            contact.update({
+                "matched_provider": manual["provider"] if verified else None,
+                "matched_campaign_id": manual["campaign_id"] if verified else None,
+                "matched_ad_id": manual["ad_id"] if verified else None,
+                "match_tier": manual["match_tier"] if verified else None,
+            })
 
     source_meta = {
         "source_kind": source_kind,
@@ -1075,8 +1103,25 @@ def sync_v6_business_source(
                 "message_count": int(m.get("message_count") or 0),
             }
     messages = list(msg_dedup.values())
-    tracking_map = list({str(t.get("tracking_key") or "").strip()[:512]: t for t in normalized["tracking_map"] if str(t.get("tracking_key") or "").strip()}.values())
+    tracking_map_by_key = {t["tracking_key"][:512]: t for t in normalized["tracking_map"]}
+    tracking_map = [item for key, item in tracking_map_by_key.items() if key not in protected_tracking]
     quality_checks = list({str(q.get("check_key") or "").strip(): q for q in normalized["quality_checks"] if str(q.get("check_key") or "").strip()}.values())
+    classification_counts = Counter(item["classification_status"] for item in tracking_map)
+    for status, title in (
+        ("provider_conflict", "Tên quảng cáo khác nền tảng gốc"),
+        ("ambiguous_identity", "Tracking trùng nhiều quảng cáo hoặc chiến dịch"),
+        ("unknown_dimension", "Mã Marketing hoặc Page chưa được xác minh"),
+    ):
+        if classification_counts[status]:
+            quality_checks.append({
+                "check_key": f"{template_code}:tracking:{status}",
+                "source_code": template_code,
+                "category": "unmapped_tracking",
+                "severity": "warning",
+                "title": title,
+                "detail": "Cần rà soát mã hoặc định danh quảng cáo trong nguồn tracking.",
+                "affected_count": classification_counts[status],
+            })
 
     totals = {"contacts_changed": 0, "events_changed": 0, "payments_changed": 0, "messages_changed": 0, "tracking_changed": 0, "checks_changed": 0}
     chunk_size = 1200

@@ -12,6 +12,7 @@ from typing import Any
 from csv_import import supabase_request
 from v5_reporting import fetch_paginated, query_v5_ads
 from v6_sheets_connector import _normalize_marketer, _normalize_sale
+from v81_kpi import KPI_BANDS, attach_kpis, load_kpi_policies
 
 
 def _sanitize_filter_options(raw_opts: dict | None) -> dict[str, list[str]]:
@@ -535,6 +536,9 @@ def query_v6_overview(token: str, tenant: str, req: dict, fetcher=None) -> dict[
 def query_v6_bi(token: str, tenant: str, req: dict, fetcher=None) -> dict[str, Any]:
     """Unified V6 Marketing & Sale BI query (marketing, sale, quality, cohort, revenue)."""
     view = str(req.get("view") or "marketing").lower()
+    if view == "performance":
+        from v81_performance import query_v81_performance
+        return query_v81_performance(token, tenant, req, fetcher=fetcher)
     today = datetime.now(timezone.utc).date()
     dr = req.get("dateRange") or {}
     date_from = str(dr.get("from") or (today - timedelta(days=29)).isoformat())
@@ -870,14 +874,7 @@ def enrich_ads_with_business_metrics(
         payments_list = ds["payments"]
         messages_list = [m for m in ds["messages"] if _in_range(m.get("event_date"), date_from, date_to)]
 
-    kpis = fetch(
-        token,
-        "v_kpi_targets",
-        "kpi_code,target_value,product_code,platform",
-        "updated_at.desc",
-        tenant_id=f"eq.{tenant}",
-    )
-    target_cost_c3 = next((_to_float(k.get("target_value")) for k in kpis if k.get("kpi_code") == "cost_per_c3"), None)
+    policies = load_kpi_policies(fetch, token, tenant)
 
     payments_by_contact: dict[str, list[dict]] = defaultdict(list)
     for p in payments_list:
@@ -944,16 +941,16 @@ def enrich_ads_with_business_metrics(
             for mk in ALL_BIZ_KEYS:
                 if mk == "collected_revenue":
                     row[mk] = f["cohort_revenue"] if f["paid_any"] > 0 else None
-                elif mk == "kpi_target_c3":
-                    row[mk] = target_cost_c3
-                elif mk == "kpi_achievement_c3":
-                    row[mk] = _safe_div(target_cost_c3, f["cost_per_c3"]) if (target_cost_c3 and f["cost_per_c3"]) else None
-                else:
+                elif mk not in ("kpi_target_c3", "kpi_achievement_c3"):
                     row[mk] = f.get(mk)
         else:
             for mk in ALL_BIZ_KEYS:
                 row.setdefault(mk, None)
-            row["kpi_target_c3"] = target_cost_c3
+        # Matched records alone do not attest coverage across the complete provider window.
+        attach_kpis(row, date_range=dr, policies=policies)
+        c3_kpi = row["kpi"]["cost_per_c3"]
+        row["kpi_target_c3"] = c3_kpi["lower"]
+        row["kpi_achievement_c3"] = _safe_div(c3_kpi["lower"], row.get("cost_per_c3")) if c3_kpi["status"] in ("GOOD", "WARNING", "BAD") else None
 
     return ads_response
 
@@ -1054,16 +1051,18 @@ def evaluate_v6_alerts_and_rules(token: str, tenant: str, req: dict, fetcher=Non
     # 2. Ads Performance & Business Efficiency Alerts (Spend without conversions / High Cost C3 / Strong Scale Candidate)
     for row in ads_camp.get("rows") or []:
         spend = _to_float(row.get("spend")) or 0.0
-        conv = _to_float(row.get("conversions")) or 0.0
+        conv = _to_float(row.get("conversions"))
         c3 = _to_float(row.get("c3"))
         cost_c3 = _to_float(row.get("cost_per_c3"))
+        kpi = row.get("kpi") or {}
+        c3_kpi = kpi.get("cost_per_c3") or {}
         l2_rate = _to_float(row.get("l2_per_c3"))
         b_roas = _to_float(row.get("business_roas"))
         eid = row.get("entity_id")
         prov = row.get("provider")
         deep = f"/dashboard/marcom/explorer?level=campaign&platform={prov}&campaignId={eid}&from={date_from}&to={date_to}"
 
-        if spend >= 1_000_000 and conv == 0 and (c3 is None or c3 == 0):
+        if spend >= 1_000_000 and conv == 0 and c3_kpi.get("warning") == "NO_CONTACTS":
             live_alerts.append({
                 "id": f"nospendconv:{prov}:{eid}",
                 "category": "budget_monitoring",
@@ -1073,15 +1072,15 @@ def evaluate_v6_alerts_and_rules(token: str, tenant: str, req: dict, fetcher=Non
                 "deepLink": deep,
                 "evidence": {"spend": spend, "conversions": conv, "c3": c3, "provider": prov},
             })
-        elif cost_c3 is not None and cost_c3 > 250_000 and (c3 or 0) >= 5:
+        elif cost_c3 is not None and c3_kpi.get("status") == "BAD" and (c3 or 0) >= 5:
             live_alerts.append({
                 "id": f"highc3:{prov}:{eid}",
                 "category": "ads_performance",
                 "severity": "warning",
-                "title": f"High Cost/C3 ({cost_c3:,.0f} VND): {row['name'][:55]}",
-                "summary": f"Cost per C3 exceeds 250,000 VND across {int(c3 or 0)} mapped contacts.",
+                "title": f"Giá C3 vượt ngưỡng ({cost_c3:,.0f} VND) · {row['name'][:55]}",
+                "summary": f"Giá C3 vượt ngưỡng áp dụng trong kỳ, dựa trên {int(c3 or 0)} contact đã đối soát.",
                 "deepLink": deep,
-                "evidence": {"spend": spend, "c3": c3, "cost_per_c3": cost_c3},
+                "evidence": {"spend": spend, "c3": c3, "cost_per_c3": cost_c3, "kpi": c3_kpi},
             })
         if l2_rate is not None and (c3 or 0) >= 8 and l2_rate < 0.45:
             live_alerts.append({
@@ -1093,7 +1092,7 @@ def evaluate_v6_alerts_and_rules(token: str, tenant: str, req: dict, fetcher=Non
                 "deepLink": deep,
                 "evidence": {"c3": c3, "l2_per_c3": l2_rate},
             })
-        if b_roas is not None and b_roas >= 3.0 and spend >= 1_000_000:
+        if b_roas is not None and b_roas >= 3.0 and spend >= 1_000_000 and (kpi.get("pl_pct") or {}).get("status") == "GOOD":
             live_alerts.append({
                 "id": f"scale:{prov}:{eid}",
                 "category": "revenue",
@@ -1122,6 +1121,9 @@ def evaluate_v6_alerts_and_rules(token: str, tenant: str, req: dict, fetcher=Non
 def backtest_v6_rule(token: str, tenant: str, req: dict, fetcher=None) -> dict[str, Any]:
     """Point-in-time Rule Backtesting over historical days with ZERO future leakage."""
     metric = str(req.get("metric") or "cpa")
+    if metric in KPI_BANDS:
+        return {"status": "insufficient_data", "triggers": [], "triggeredCount": None,
+                "disclaimer": "Chưa đủ dữ liệu lịch sử theo thời điểm để kiểm thử quy tắc KPI kinh doanh."}
     operator = str(req.get("operator") or "gt")
     threshold = float(req.get("threshold") or 150000)
     min_spend = float(req.get("minSpend") or 300000)
@@ -1235,8 +1237,13 @@ def run_v6_ai_agent_query(token: str, tenant: str, req: dict, fetcher=None) -> d
     tools_used: list[str] = []
     findings: list[dict[str, Any]] = []
 
-    # Always pull Executive Overview + Alerts for grounded context
-    overview = query_v6_overview(token, tenant, {"dateRange": {"from": date_from, "to": date_to}}, fetcher=fetcher)
+    # Query the same aggregate context as the business workspace before composing findings.
+    context = {key: req[key] for key in ("scope", "filters", "conditions", "metricConditions", "groupBy") if key in req}
+    overview = query_v6_bi(token, tenant, {
+        **context, "view": "performance", "dateRange": {"from": date_from, "to": date_to},
+        "sections": [{"key": "marketers", "scope": "marketing", "groupBy": ["marketer"]}],
+        "pagination": {"page": 1, "pageSize": 10},
+    }, fetcher=fetcher)
     tools_used.append("query_marketing_funnel")
     summary = overview["summary"]
 
@@ -1245,17 +1252,21 @@ def run_v6_ai_agent_query(token: str, tenant: str, req: dict, fetcher=None) -> d
         f"Phân tích dữ liệu thực tế từ PostgreSQL kỳ **{date_from} → {date_to}** "
         f"(Meta + TikTok Ads kết hợp Google Sheets MKT/SALE):"
     )
-    spend_v = summary.get("spend") or 0.0
-    c3_v = summary.get("c3") or 0
-    rev_v = summary.get("collected_revenue") or 0.0
+    spend_v = summary.get("spend")
+    c3_v = summary.get("c3")
+    rev_v = summary.get("collected_revenue")
     cost_c3 = summary.get("cost_per_c3")
     pl = summary.get("pl_pct")
+    kpi = summary["kpi"]
+
+    def shown(value, fmt, suffix=""):
+        return f"{value:{fmt}}{suffix}" if value is not None else "—"
 
     answer_lines.append(
-        f"- **Tổng quan:** Spend Ads `{spend_v:,.0f} VND`, C3 đã lọc trùng `{c3_v:,}`, "
-        f"Giá C3 `{f'{cost_c3:,.0f} VND' if cost_c3 else '—'}`, "
-        f"L4 (lịch test) `{summary.get('l4', 0):,}`, L8 (đóng full) `{summary.get('l8', 0):,}`, "
-        f"Học phí thực thu `{rev_v:,.0f} VND`, PL `{f'{pl*100:.1f}%' if pl else '—'}`."
+        f"- **Tổng quan:** Chi phí Ads `{shown(spend_v, ',.0f', ' VND')}`, C3 đã lọc trùng `{shown(c3_v, ',')}`, "
+        f"Giá C3 `{shown(cost_c3, ',.0f', ' VND')}` ({kpi['cost_per_c3']['label']}), "
+        f"L4 (lịch test) `{shown(summary.get('l4'), ',')}`, L8 (đóng đủ) `{shown(summary.get('l8'), ',')}`, "
+        f"Học phí thực thu `{shown(rev_v, ',.0f', ' VND')}`, PL `{shown(pl, '.1%')}` ({kpi['pl_pct']['label']})."
     )
 
     if any(k in q_low for k in ("sale", "nhân sự", "chăm sóc", "l4", "l8", "thompt", "duyen", "trang")):
@@ -1291,14 +1302,16 @@ def run_v6_ai_agent_query(token: str, tenant: str, req: dict, fetcher=None) -> d
         answer_lines.append(f"- **Cảnh báo cần kiểm tra ngay ({len(crit)}):** " + "; ".join(a["title"] for a in crit[:3]))
     if opp:
         answer_lines.append(f"- **Cơ hội tăng ngân sách ({len(opp)}):** " + "; ".join(a["title"] for a in opp[:3]))
-    if overview.get("byMarketer"):
-        mk_txt = ", ".join(f"{m['marketer']} ({m['c3']} C3, {m['collected_revenue']:,.0f} đ)" for m in overview["byMarketer"][:5])
+    marketers = (overview.get("sections") or {}).get("marketers", {}).get("rows") or []
+    if marketers:
+        mk_txt = ", ".join(f"{m['marketer']} ({shown(m.get('c3'), ',', ' C3')}, {shown(m.get('collected_revenue'), ',.0f', ' đ')})" for m in marketers[:5])
         answer_lines.append(f"- **Theo Marketer:** {mk_txt}.")
 
     return {
         "question": question,
         "dateRange": {"from": date_from, "to": date_to},
         "toolsUsed": tools_used,
+        "kpi": kpi,
         "answerMarkdown": "\n".join(answer_lines),
         "alertsPreview": alerts[:6],
         "findings": findings,

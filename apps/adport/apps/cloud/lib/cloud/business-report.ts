@@ -1,0 +1,223 @@
+import { z } from 'zod';
+import { formatMetricValue, METRIC_MAP } from './ads-metric-catalog';
+import { adsMetricLabel } from '@/lib/i18n/ads';
+
+export const DIMENSIONS = {
+  platform: 'Kênh', account: 'Tài khoản', marketer: 'Nhân sự Marketing', sale: 'Nhân sự Sale',
+  page: 'Page', product: 'Sản phẩm', market: 'Thị trường', source: 'Nguồn contact',
+  campaign: 'Chiến dịch', adset: 'Nhóm quảng cáo', ad: 'Quảng cáo',
+} as const;
+export type Dimension = keyof typeof DIMENSIONS;
+export type Scope = 'marketing' | 'sale_marketing' | 'sale_all';
+export type Grain = 'day' | 'week' | 'month';
+export type FilterValues = Partial<Record<Dimension, string[]>>;
+export type Selection = Partial<Record<Dimension, string>>;
+export type Condition = { field: string; operator: string; value?: string | number | string[] | number[] };
+export type ConditionGroup = { logic: 'AND' | 'OR'; conditions: (Condition | ConditionGroup)[] };
+export type ReportSectionRequest = { key: string; scope: Scope; groupBy: Dimension[] };
+export type BusinessContext = {
+  dateRange: { from: string; to: string };
+  scope: Scope;
+  filters: FilterValues;
+  groupBy: Dimension[];
+  conditions?: ConditionGroup;
+  metricConditions?: ConditionGroup;
+};
+export type ReportRow = Record<string, unknown> & { key?: string; date?: string; sourceDate?: string; dimensionLabels?: Record<string, string> };
+export type ReportBlock = { summary: ReportRow; rows: ReportRow[]; pagination?: { totalRows: number; totalPages: number } };
+export type BusinessReport = ReportBlock & {
+  sections?: Record<string, ReportBlock>;
+  trend?: { rows: ReportRow[]; comparisonRows?: ReportRow[]; grain: Grain; groupBy: Dimension[] };
+  comparison?: { dateRange: BusinessContext['dateRange']; summary: ReportRow };
+  filterOptions?: Partial<Record<Dimension, (string | { value: string; label: string })[]>>;
+  filterLabels?: Partial<Record<Dimension, Record<string, string>>>;
+  coverage?: Record<string, unknown>;
+  snapshot?: string;
+  asOfDate?: string;
+  capabilities?: Record<string, unknown>;
+  queryEngine?: string;
+};
+
+const EXTRA_LABELS: Record<string, string> = {
+  spend: 'Chi tiêu', c1: 'C1 · Reach (cộng theo ngày)', reach: 'Reach', c2: 'C2 · Click',
+  clicks: 'Tất cả lượt click', link_clicks: 'Lượt click liên kết',
+  collected_revenue: 'Học phí thực thu', pl_pct: 'PL', arpu_paid: 'ARPU · Khách đã trả tiền',
+  unattributed_revenue: 'Học phí chưa liên kết với Ads',
+  arpu_full: 'ARPU · Khách đóng đủ', arpu_c3: 'Doanh thu cohort / C3',
+  c2_per_c1: 'C2/C1', c3_per_c2b: 'C3/C2B · Tỷ số lượt', l6_per_l4: 'L6/L4', l8_per_l6: 'L8/L6',
+  l2_per_l1: 'L2/L1', l4_per_l1: 'L4/L1', l8_per_l1: 'L8/L1',
+};
+
+export const LEVELS = ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7', 'l8'];
+export const MARKETING_RATIOS = ['l8_per_c3', 'l8_per_l6', 'l6_per_l4', 'l4_per_c3', 'c3_per_c2b', 'c2_per_c1'];
+export const SALE_RATIOS = ['l2_per_l1', 'l4_per_l1', 'l5_per_l4', 'l6_per_l4', 'l8_per_l6', 'l8_per_l1'];
+export const METRIC_CATEGORIES = {
+  'Tài chính': ['collected_revenue', 'spend', 'pl_pct', 'arpu_paid', 'arpu_full', 'arpu_c3', 'business_roas', 'unattributed_revenue'],
+  'Phễu Marketing': ['c1', 'c2', 'c2b', 'c3'],
+  'Phễu Sale': LEVELS,
+  'Hiệu quả chuyển đổi': [...new Set([...MARKETING_RATIOS, ...SALE_RATIOS, 'l2_per_c3', 'l8_per_l4'])],
+  'Chi phí theo giai đoạn': ['cost_per_c2b', 'cost_per_c3', ...LEVELS.map((level) => `cost_per_${level}`)],
+  'Dữ liệu nền tảng': ['impressions', 'clicks', 'link_clicks', 'ctr', 'cpc', 'cpm', 'conversions', 'conversion_value', 'roas'],
+};
+export const REPORT_METRICS = Object.values(METRIC_CATEGORIES).flat();
+export const OVERVIEW_METRICS = [
+  'collected_revenue', 'spend', 'pl_pct', 'arpu_paid',
+  'l8', 'l6', 'l4', 'c3', 'c2b', 'c2', 'c1',
+  ...MARKETING_RATIOS, 'cost_per_c2b', 'cost_per_c3',
+];
+export const PRESETS: { name: string; scope: Scope; groupBy: Dimension[]; metrics: string[] }[] = [
+  { name: 'Tổng quan quản trị', scope: 'marketing', groupBy: [], metrics: OVERVIEW_METRICS },
+  { name: 'Hiệu quả kênh', scope: 'marketing', groupBy: ['platform'], metrics: ['spend', 'c1', 'c2', 'c2b', 'c3', 'cost_per_c2b', 'cost_per_c3', 'l8', 'pl_pct'] },
+  { name: 'Hiệu quả Marketing', scope: 'marketing', groupBy: ['marketer'], metrics: ['spend', 'c3', 'l4', 'l6', 'l8', 'collected_revenue', 'pl_pct'] },
+  { name: 'Hiệu quả Sale', scope: 'sale_marketing', groupBy: ['sale'], metrics: [...LEVELS, ...SALE_RATIOS, 'collected_revenue', 'arpu_paid'] },
+  { name: 'Hiệu quả Page', scope: 'marketing', groupBy: ['page'], metrics: ['spend', 'c2b', 'c3', 'l4', 'l8', 'pl_pct'] },
+  { name: 'Hiệu quả sản phẩm', scope: 'marketing', groupBy: ['product'], metrics: ['spend', 'collected_revenue', 'pl_pct', 'arpu_paid'] },
+  { name: 'Tracking Ads', scope: 'marketing', groupBy: ['ad'], metrics: REPORT_METRICS },
+  { name: 'Chất lượng contact', scope: 'marketing', groupBy: ['marketer', 'page'], metrics: ['c3', 'l2_per_c3', 'l4_per_c3', 'l8_per_c3'] },
+  { name: 'Xu hướng', scope: 'marketing', groupBy: [], metrics: ['spend', 'collected_revenue', 'c3'] },
+];
+
+export function businessMetricLabel(key: string) {
+  if (EXTRA_LABELS[key]) return EXTRA_LABELS[key];
+  if (key.startsWith('cost_per_l')) return `Giá ${key.slice(-2).toUpperCase()}`;
+  if (key.includes('_per_') && /^[lc]\d/.test(key)) return key.replace('_per_', '/').toUpperCase();
+  return adsMetricLabel(key, 'vi');
+}
+
+export function businessMetricUnit(key: string) {
+  if (key.startsWith('cost_per_') || ['cpc', 'cpm'].includes(key)) return 'VND / đơn vị';
+  if (key === 'arpu_paid') return 'VND / khách đã trả tiền';
+  if (key === 'arpu_full') return 'VND / khách đóng đủ';
+  if (key === 'arpu_c3') return 'VND / C3';
+  if (key === 'unattributed_revenue') return 'VND';
+  if (key === 'pl_pct' || key === 'ctr' || /^[lc]\d+\w*_per_/.test(key)) return '%';
+  if (METRIC_MAP[key]?.format === 'currency') return 'VND';
+  if (METRIC_MAP[key]?.format === 'roas') return 'Lần';
+  return 'Số lượng';
+}
+
+export function businessMetricValue(key: string, value: unknown, currency = 'VND') {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  if (businessMetricUnit(key) === '%') {
+    return new Intl.NumberFormat('vi-VN', { style: 'percent', maximumFractionDigits: 2 }).format(value);
+  }
+  if (businessMetricUnit(key).startsWith('VND') && !METRIC_MAP[key]) return formatMetricValue('spend', value, currency, 'vi');
+  return formatMetricValue(key, value, currency, 'vi');
+}
+
+export function dimensionLabel(field: Dimension, row: ReportRow) {
+  const raw = row[field];
+  if (field === 'platform' && raw === 'meta') return 'Meta Ads';
+  if (field === 'platform' && raw === 'tiktok') return 'TikTok Ads';
+  if (raw === 'unknown' || raw === 'unmapped' || raw == null) return 'Chưa ánh xạ';
+  return row.dimensionLabels?.[field] ?? String(raw);
+}
+
+export function viDate(value: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value.split('-').reverse().join('/') : value;
+}
+
+/** The persisted report is untrusted input (URL, database, or another client). */
+const scopeSchema = z.enum(['marketing', 'sale_marketing', 'sale_all']);
+const dimensionSchema = z.enum(Object.keys(DIMENSIONS) as Dimension[]);
+const metricSchema = z.string().refine((key) => REPORT_METRICS.includes(key));
+const isoDay = z.iso.date().refine((day) => !day.startsWith('0000'));
+const dateRangeSchema = z.object({ from: isoDay, to: isoDay }).refine(({ from, to }) => from <= to);
+const DAY_MS = 86_400_000;
+const duration = ({ from, to }: BusinessContext['dateRange']) => (Date.parse(to) - Date.parse(from)) / DAY_MS;
+
+export function isBusinessDateRange(range: BusinessContext['dateRange']) {
+  return dateRangeSchema.safeParse(range).success && duration(range) <= 366;
+}
+
+function orderedKeys<T extends z.ZodType<string>>(schema: T, limit: number) {
+  return z.array(schema).max(limit).refine((values) => new Set(values).size === values.length);
+}
+
+const conditionValue = z.union([z.string(), z.number(), z.array(z.string()).max(100), z.array(z.number()).max(100)]);
+const emptyOperators = ['is_empty', 'is_not_empty'];
+const kpiStatuses = ['GOOD', 'WARNING', 'BAD', 'UNAVAILABLE', 'INSUFFICIENT_DATA', 'NOT_APPLICABLE'];
+const rowCondition = z.strictObject({
+  field: dimensionSchema,
+  operator: z.enum(['eq', 'neq', 'in', 'not_in', 'contains', 'starts_with', 'ends_with', 'is_empty', 'is_not_empty']),
+  value: conditionValue.optional(),
+}).refine(({ operator, value }) => {
+  if (emptyOperators.includes(operator)) return value === undefined || value === '';
+  if (operator === 'in' || operator === 'not_in') {
+    const entries = typeof value === 'string' ? value.split(',') : value;
+    return Array.isArray(entries) && entries.length > 0 && entries.length <= 100
+      && entries.every((entry) => typeof entry === 'string' && entry.trim().length > 0 && entry.trim().length <= 240 && !entry.includes(','));
+  }
+  return typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 240;
+});
+const metricCondition = z.strictObject({
+  field: metricSchema,
+  operator: z.enum(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between', 'status']),
+  value: conditionValue,
+}).refine(({ field, operator, value }) => {
+  if (operator === 'status') return ['pl_pct', 'cost_per_c2b', 'cost_per_c3'].includes(field)
+    && typeof value === 'string' && kpiStatuses.includes(value);
+  // The editor persists text (percent input as displayed); numeric values are already in API units.
+  const values = typeof value === 'string' ? value.split(',').map((part) => part.trim() ? Number(part) : NaN) :
+    typeof value === 'number' ? [value] : value;
+  if (!values.every((entry) => typeof entry === 'number' && Number.isFinite(entry))) return false;
+  return operator === 'between' ? values.length === 2 && Number(values[0]) <= Number(values[1])
+    : values.length === 1 && !Array.isArray(value);
+});
+
+function conditionGroup(leaf: z.ZodType<Condition>, depth = 0): z.ZodType<ConditionGroup> {
+  const child = depth < 3 ? z.union([leaf, conditionGroup(leaf, depth + 1)]) : leaf;
+  return z.strictObject({ logic: z.enum(['AND', 'OR']), conditions: z.array(child).min(1).max(20) });
+}
+
+const chartConfig = z.object({
+  grain: z.enum(['day', 'week', 'month']),
+  groupBy: orderedKeys(dimensionSchema, 3),
+  metrics: orderedKeys(metricSchema, REPORT_METRICS.length),
+  view: z.enum(['line', 'bar', 'combo']),
+  // Series IDs come from the chart and may refer to a group outside the current date range.
+  selected: z.array(z.string().min(1)).refine((values) => new Set(values).size === values.length).optional(),
+}).refine(({ groupBy, selected }) => !selected || selected.every((id) => {
+  try {
+    const key: unknown = JSON.parse(id);
+    return Array.isArray(key) && key.length === groupBy.length && key.every((part) => typeof part === 'string')
+      && JSON.stringify(key) === id;
+  } catch {
+    return false;
+  }
+}));
+const reportConfigSchema = z.object({
+  kind: z.literal('business_performance_v81'),
+  context: z.object({
+    dateRange: dateRangeSchema.refine((range) => duration(range) <= 366),
+    scope: scopeSchema,
+    groupBy: orderedKeys(dimensionSchema, 4),
+    filters: z.partialRecord(dimensionSchema, z.array(z.string().max(240)).max(100)),
+    conditions: conditionGroup(rowCondition).optional(),
+    metricConditions: conditionGroup(metricCondition).optional(),
+    // Legacy BI perspective metadata does not override the fixed date bases of Performance.
+    timePerspective: z.enum(['contact_date', 'payment_date', 'cohort_contact_date', 'ad_spend_date', 'test_date']).optional(),
+    asOfDate: isoDay.optional(),
+    compareRange: dateRangeSchema.nullable().optional(),
+  }),
+  // Grouped dimension order and metric order together define column order.
+  metrics: orderedKeys(metricSchema, REPORT_METRICS.length),
+  trend: chartConfig,
+  sort: z.object({ field: z.string(), direction: z.enum(['asc', 'desc']) }),
+  pagination: z.object({ page: z.int().min(1), pageSize: z.int().min(1).max(200) }).default({ page: 1, pageSize: 25 }),
+}).superRefine(({ context, sort }, validation) => {
+  const { dateRange, compareRange, asOfDate } = context;
+  if (asOfDate && asOfDate < dateRange.to) validation.addIssue({ code: 'custom', path: ['context', 'asOfDate'] });
+  if (compareRange && (compareRange.to >= dateRange.from || duration(compareRange) !== duration(dateRange))) {
+    validation.addIssue({ code: 'custom', path: ['context', 'compareRange'] });
+  }
+  if (!REPORT_METRICS.includes(sort.field) && !context.groupBy.some((dimension) => dimension === sort.field)) {
+    validation.addIssue({ code: 'custom', path: ['sort', 'field'] });
+  }
+});
+
+export type BusinessReportConfig = z.output<typeof reportConfigSchema>;
+
+export function parseBusinessReportConfig(input: unknown) {
+  return reportConfigSchema.safeParse(input);
+}

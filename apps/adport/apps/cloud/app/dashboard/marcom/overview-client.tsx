@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   DATE_PRESETS,
-  METRIC_MAP,
   formatMetricValue,
   resolveComparisonRange,
   resolveDatePreset,
@@ -17,15 +16,23 @@ import { adsMetricLabel } from '@/lib/i18n/ads';
 import type { V5QueryResponse } from '@/lib/marcom-v5';
 import {
   ComparisonBarChart,
-  DeltaBadge,
   PlatformBadge,
   StatusBadge,
-  TrendLineChart,
 } from '@/components/v5/ads-ui-primitives';
 import { AskAiButton } from '@/components/v7/global-copilot';
 import { useGlobalAnalysis } from '@/lib/cloud/analysis-context';
 
-const TREND_METRICS = ['spend', 'reach', 'clicks', 'impressions', 'ctr', 'cpc', 'cpm', 'conversions', 'cpa', 'roas'] as const;
+import {
+  OVERVIEW_METRICS, PRESETS, LEVELS, SALE_RATIOS, type BusinessContext, type Dimension,
+  type Scope, type Selection,
+} from '@/lib/cloud/business-report';
+import { BusinessMetricPicker, BusinessGroups, BusinessTable } from '@/components/v5/business-report-controls';
+import { BusinessTrend, DEFAULT_TREND, canCompareReportRanges, reportDay } from '@/components/v5/business-trend';
+import { BusinessCoverage, BusinessSummary, EmbeddedAds, SaleScopeSelect, overviewSections, useBusinessReport } from '@/components/v5/business-workspace';
+
+const MARKETER_METRICS = [...OVERVIEW_METRICS, 'cost_per_l4', 'cost_per_l8'];
+const MARKETER_GROUPS: Dimension[] = ['platform', 'page', 'product', 'market', 'campaign', 'ad', 'sale'];
+const SALE_GROUPS: Dimension[] = ['source', 'product', 'market', 'marketer', 'page', 'platform'];
 
 export function OverviewClient({
   initialAccountData,
@@ -49,7 +56,16 @@ export function OverviewClient({
   const [dateFrom, setDateFrom] = useState(initialFrom);
   const [dateTo, setDateTo] = useState(initialTo);
   const [compareMode, setCompareMode] = useState<ComparisonMode>('prev_period');
-  const [trendMetric, setTrendMetric] = useState<string>('spend');
+  const [metrics, setMetrics] = useState(OVERVIEW_METRICS);
+  const [channelMetrics, setChannelMetrics] = useState(PRESETS[1]!.metrics);
+  const [marketerMetrics, setMarketerMetrics] = useState(MARKETER_METRICS);
+  const [saleMetrics, setSaleMetrics] = useState(PRESETS[3]!.metrics);
+  const [marketerExtra, setMarketerExtra] = useState<Dimension[]>([]);
+  const [saleExtra, setSaleExtra] = useState<Dimension[]>([]);
+  const [saleScope, setSaleScope] = useState<Scope>('sale_marketing');
+  const [trend, setTrend] = useState(DEFAULT_TREND);
+  const [businessRevision, setBusinessRevision] = useState(0);
+  const [detail, setDetail] = useState<{ section: string; groups: Dimension[]; scope: Scope; rows: Selection[] }>();
   const { locale, t, text: tx } = useLocale();
 
   // Sync reversible Copilot UI filter updates live onto Overview
@@ -67,37 +83,40 @@ export function OverviewClient({
   const [campaignData, setCampaignData] = useState<V5QueryResponse | null>(initialCampaignData);
   const [adData, setAdData] = useState<V5QueryResponse | null>(initialAdData);
   const [platformData, setPlatformData] = useState<V5QueryResponse | null>(initialPlatformData);
-  const [biSummary, setBiSummary] = useState<Record<string, number | null> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let alive = true;
-    fetch('/api/marcom/v6/bi', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        mode: 'overview',
-        dateRange: { from: dateFrom, to: dateTo },
-        platform,
-      }),
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { summary?: Record<string, number | null> } | null) => {
-        if (alive && d?.summary) setBiSummary(d.summary);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [dateFrom, dateTo, platform]);
-
-  const compareRange = useMemo(
-    () => resolveComparisonRange(dateFrom, dateTo, compareMode),
-    [dateFrom, dateTo, compareMode],
-  );
+  const selectedAccount = accountData?.availableAccounts.find((item) => item.account_id === accountId);
+  const businessContext: BusinessContext = {
+    dateRange: { from: dateFrom, to: dateTo }, scope: 'marketing', groupBy: [],
+    filters: {
+      ...(platform === 'all' ? {} : { platform: [platform] }),
+      ...(selectedAccount ? { account: [`${selectedAccount.provider}|${selectedAccount.account_id}`] } : {}),
+    },
+  };
+  const sectionRequests = overviewSections(saleScope, ['marketer', ...marketerExtra], ['sale', ...saleExtra]);
+  const daySpan = reportDay(dateTo) - reportDay(dateFrom) + 1;
+  const validRange = daySpan >= 1 && daySpan <= 367;
+  const compareRange = useMemo(() => {
+    if (!validRange) return null;
+    const prior = resolveComparisonRange(dateFrom, dateTo, compareMode);
+    return prior && canCompareReportRanges({ from: dateFrom, to: dateTo }, prior) ? prior : null;
+  }, [dateFrom, dateTo, compareMode, validRange]);
+  const business = useBusinessReport(validRange ? {
+    ...businessContext, mode: 'bi', view: 'performance', sections: sectionRequests, pagination: { page: 1, pageSize: 100 },
+    compareRange,
+    trend: { grain: trend.grain, groupBy: trend.groupBy, metrics: trend.metrics },
+  } : null, businessRevision);
+  const prior = business.data?.comparison as (NonNullable<typeof business.data>['comparison'] & { coverage?: Record<string, unknown> }) | undefined;
+  const comparison = compareRange && prior?.dateRange.from === compareRange.from && prior.dateRange.to === compareRange.to
+    && Array.isArray(business.data?.trend?.comparisonRows)
+    ? { range: prior.dateRange, rows: business.data.trend.comparisonRows } : undefined;
+  const contextKey = JSON.stringify(businessContext);
+  useEffect(() => { setDetail(undefined); }, [contextKey, marketerExtra, saleExtra, saleScope]);
+  const [sectionSort, setSectionSort] = useState<Record<string, { field: string; direction: 'asc' | 'desc' }>>({});
 
   const refresh = useCallback(async () => {
+    if (!validRange) return;
     setLoading(true);
     setError(null);
     const platforms: AdsPlatform[] = platform === 'all' ? ['meta', 'tiktok'] : [platform];
@@ -106,6 +125,7 @@ export function OverviewClient({
       accountIds: accountId ? [accountId] : [],
       dateRange: { from: dateFrom, to: dateTo },
       compareRange,
+      includeBusinessMetrics: false,
     };
     try {
       const [accRes, campRes, adRes, platRes] = await Promise.all([
@@ -146,7 +166,7 @@ export function OverviewClient({
     } finally {
       setLoading(false);
     }
-  }, [platform, accountId, dateFrom, dateTo, compareRange]);
+  }, [platform, accountId, dateFrom, dateTo, compareRange, validRange]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -165,7 +185,6 @@ export function OverviewClient({
   };
 
   const totals = accountData?.totals ?? {};
-  const deltas = accountData?.deltas ?? {};
   const currency = typeof totals.currency === 'string' ? totals.currency : 'VND';
   const accounts = accountData?.availableAccounts ?? [];
   const platformRows = platformData?.rows ?? [];
@@ -184,29 +203,19 @@ export function OverviewClient({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, letterSpacing: '-0.02em' }}>
-            Tổng quan Hiệu quả Quảng cáo Meta &amp; TikTok
+            Tổng quan hiệu quả Marketing &amp; Sale
           </h1>
-          <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
-            Báo cáo tổng hợp trực tiếp từ PostgreSQL · Giá trị chuyển đổi nền tảng được tách biệt hoàn toàn với Học phí thực thu
-          </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <AskAiButton
             label="Hỏi Copilot tóm tắt"
             prompt={`Tóm tắt hiệu quả quảng cáo Meta và TikTok từ ${dateFrom} đến ${dateTo}, so sánh chi tiêu, CTR, CPA, C3 và học phí thực thu.`}
           />
-          <Link href={explorerLink({ level: 'campaign' })} className="btn btn-sm btn-ghost">
-            Mở Quảng cáo →
-          </Link>
-          <Link href="/dashboard/marcom/bi" className="btn btn-sm btn-ghost">
-            Báo cáo kinh doanh
-          </Link>
-          <Link href="/dashboard/marcom/sync" className="btn btn-sm btn-ghost">
-            Đồng bộ dữ liệu
-          </Link>
-          <button type="button" className="btn btn-sm btn-primary" disabled={loading} onClick={() => void refresh()}>
-            {loading ? 'Đang tải...' : 'Làm mới'}
-          </button>
+          <Link href="/dashboard/marcom/bi" className="btn btn-sm btn-ghost">Mở báo cáo kinh doanh</Link>
+          <button type="button" className="btn btn-sm btn-primary" disabled={loading || !validRange} onClick={() => {
+            setBusinessRevision((value) => value + 1);
+            void refresh();
+          }}>{loading ? 'Đang tải…' : 'Làm mới'}</button>
         </div>
       </div>
 
@@ -214,7 +223,7 @@ export function OverviewClient({
       <div className="v5-toolbar">
         <div className="v5-toolbar-group">
           <select
-            aria-label="Overview platform filter"
+            aria-label="Kênh quảng cáo"
             value={platform}
             onChange={(e) => {
               const v = e.target.value as 'all' | AdsPlatform;
@@ -230,7 +239,7 @@ export function OverviewClient({
           </select>
 
           <select
-            aria-label="Overview account filter"
+            aria-label="Tài khoản quảng cáo"
             value={accountId}
             onChange={(e) => setAccountId(e.target.value)}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff', maxWidth: 230 }}
@@ -259,6 +268,7 @@ export function OverviewClient({
           <div className="v5-date-pair">
             <input
               type="date"
+              aria-label="Từ ngày"
               value={dateFrom}
               onChange={(e) => {
                 setDatePreset('custom');
@@ -269,6 +279,7 @@ export function OverviewClient({
             <span style={{ fontSize: '0.78rem', color: '#64748b' }}>→</span>
             <input
               type="date"
+              aria-label="Đến ngày"
               value={dateTo}
               onChange={(e) => {
                 setDatePreset('custom');
@@ -298,95 +309,66 @@ export function OverviewClient({
         </div>
       )}
 
-      {/* KPI Strip — Compact Ads + Real EDURA Business Outcomes (no duplicate AI button clutter) */}
-      {accountData?.comparisonCoverage && !accountData.comparisonCoverage.complete && (
-        <div style={{ fontSize: '0.76rem', color: '#64748b', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '6px 10px' }}>
-          {accountData.comparisonCoverage.note}
+      {!validRange && <p role="alert">Chọn khoảng ngày hợp lệ (tối đa 367 ngày).</p>}
+      {validRange && compareMode !== 'none' && !compareRange && <p role="status">Kỳ so sánh phải đứng trước kỳ hiện tại và có cùng số ngày.</p>}
+      {compareRange && business.data && !comparison && <p role="status">Báo cáo không trả dữ liệu kỳ so sánh cho khoảng ngày này.</p>}
+      {business.loading && <p role="status">Đang tải dữ liệu kinh doanh…</p>}
+      {business.error && <p role="alert">{business.error}</p>}
+      <section className="business-panel">
+        <div className="business-section-head"><h2>Hiệu quả kinh doanh</h2>
+          <BusinessMetricPicker value={metrics} change={setMetrics} defaults={OVERVIEW_METRICS} />
         </div>
-      )}
-      <div className="v5-kpi-strip">
-        {([
-          ['spend', 'Chi tiêu'],
-          ['reach', 'C1 (Reach)'],
-          ['clicks', 'C2 (Click)'],
-          ['impressions', 'Hiển thị'],
-          ['ctr', 'CTR'],
-          ['conversions', 'Chuyển đổi nền tảng'],
-          ['cpa', 'CPA nền tảng'],
-        ] as const).map(([mk, viLabel]) => {
-          const def = METRIC_MAP[mk];
-          const showDelta = compareRange && accountData?.comparisonCoverage?.complete !== false;
-          return (
-            <div key={mk} className="v5-kpi">
-              <div className="v5-kpi-label">{viLabel}</div>
-              <div className="v5-kpi-value">{formatMetricValue(mk, totals[mk] as number | null | undefined, currency, locale)}</div>
-              {mk === 'reach' && <div style={{ fontSize: '0.68rem', color: '#64748b' }}>Chưa loại trùng người xem</div>}
-              {showDelta && <DeltaBadge deltaPct={deltas[mk]?.deltaPct} higherIsBetter={def?.higherIsBetter ?? true} />}
-            </div>
-          );
-        })}
-      </div>
-
-      {biSummary && (
-        <section style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '10px 14px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155' }}>
-              Kết quả kinh doanh thực tế EDURA (Google Sheets MKT &amp; Sale)
-            </span>
-            <Link href="/dashboard/marcom/bi" style={{ fontSize: '0.76rem', color: '#2563eb', fontWeight: 600 }}>
-              Xem chi tiết phễu &amp; doanh thu →
-            </Link>
-          </div>
-          <div className="v5-kpi-strip">
-            {([
-              ['c3', 'C3 (Contact MKT)', biSummary.c3],
-              ['cost_per_c3', 'Giá C3', biSummary.cost_per_c3],
-              ['l4', 'L4 (Lên lịch test)', biSummary.l4],
-              ['l8', 'L8 (Đóng đủ HP)', biSummary.l8],
-              ['collected_revenue', 'Học phí thực thu', biSummary.collected_revenue],
-              ['pl_pct', 'Tỷ lệ PL', biSummary.pl_pct],
-              ['business_roas', 'Business ROAS', biSummary.business_roas],
-            ] as const).map(([mk, lbl, val]) => (
-              <div key={mk} className="v5-kpi" style={{ background: '#fff' }}>
-                <div className="v5-kpi-label">{lbl}</div>
-                <div className="v5-kpi-value">{formatMetricValue(mk, val, 'VND', locale)}</div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Main Trend Chart */}
-      <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: '1rem' }}>Biểu đồ xu hướng theo ngày</h2>
-            <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
-              {dateFrom} → {dateTo}
-              {compareRange ? ` · Nét đứt: ${compareRange.from} → ${compareRange.to}` : ''}
-            </div>
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-            {TREND_METRICS.map((mk) => (
-              <button
-                key={mk}
-                type="button"
-                className={`btn btn-sm ${trendMetric === mk ? 'btn-primary' : 'btn-ghost'}`}
-                onClick={() => setTrendMetric(mk)}
-              >
-                {adsMetricLabel(mk, locale, true)}
-              </button>
-            ))}
-          </div>
-        </div>
-        <TrendLineChart
-          series={accountData?.timeSeries ?? []}
-          comparisonSeries={accountData?.comparisonTimeSeries ?? []}
-          metricKey={trendMetric}
-          currency={currency}
-          height={240}
-        />
+        <BusinessCoverage report={business.data} />
+        <BusinessSummary summary={business.data?.summary} metrics={metrics} />
       </section>
+
+      {sectionRequests.map((section) => {
+        const config = section.key === 'channels'
+          ? { title: 'Hiệu quả theo kênh', metrics: channelMetrics, defaults: PRESETS[1]!.metrics, change: setChannelMetrics }
+          : section.key === 'marketers'
+            ? { title: 'Hiệu quả theo nhân sự Marketing', metrics: marketerMetrics, defaults: MARKETER_METRICS, change: setMarketerMetrics }
+            : { title: 'Hiệu quả theo nhân sự Sale', metrics: saleMetrics, defaults: [...LEVELS, ...SALE_RATIOS, 'collected_revenue', 'arpu_paid'], change: setSaleMetrics };
+        const block = business.data?.sections?.[section.key];
+        const sort = sectionSort[section.key];
+        const activeRows = detail?.section === section.key ? detail.rows : [];
+        const ordered = block && sort ? { ...block, rows: [...block.rows].sort((a, b) => {
+          const av = a[sort.field];
+          const bv = b[sort.field];
+          if (typeof av !== 'number') return typeof bv === 'number' ? 1 : 0;
+          if (typeof bv !== 'number') return -1;
+          return sort.direction === 'asc' ? av - bv : bv - av;
+        }) } : block;
+        return <section className="business-panel" key={section.key}>
+          <div className="business-section-head"><h2>{config.title}</h2>
+            <div className="business-inline">
+              {section.key === 'marketers' && <BusinessGroups value={marketerExtra} change={setMarketerExtra} allowed={MARKETER_GROUPS} limit={3} />}
+              {section.key === 'sales' && <><SaleScopeSelect value={saleScope} change={setSaleScope} />
+                <BusinessGroups value={saleExtra} change={setSaleExtra} allowed={SALE_GROUPS} limit={3} /></>}
+              <BusinessMetricPicker value={config.metrics} change={config.change} defaults={config.defaults} />
+            </div>
+          </div>
+          <BusinessTable block={ordered} groupBy={section.groupBy} metrics={config.metrics} sort={sort} sortBy={(field) => setSectionSort({
+            ...sectionSort, [section.key]: { field, direction: sort?.field === field && sort.direction === 'desc' ? 'asc' : 'desc' },
+          })} selection={activeRows} toggle={(row) => {
+            const key = JSON.stringify(row);
+            const rows = activeRows.some((item) => JSON.stringify(item) === key)
+              ? activeRows.filter((item) => JSON.stringify(item) !== key) : [...activeRows, row];
+            setDetail(rows.length ? { section: section.key, groups: section.groupBy, scope: section.scope, rows } : undefined);
+          }} />
+          {block?.pagination && block.pagination.totalRows > block.rows.length && <Link href="/dashboard/marcom/bi">Xem tất cả nhóm trong báo cáo</Link>}
+        </section>;
+      })}
+      {detail && <div>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => setDetail(undefined)}>Bỏ chọn {detail.rows.length} nhóm</button>
+        <EmbeddedAds context={{ ...businessContext, groupBy: detail.groups, scope: detail.scope }} selection={detail.rows} compareRange={compareRange} />
+      </div>}
+      {comparison && prior && <div className="business-coverage" aria-label="Độ phủ so sánh">
+        <ComparisonCoverage label="Kỳ hiện tại" summary={business.data?.summary} coverage={business.data?.coverage} />
+        <ComparisonCoverage label="Kỳ trước" summary={prior.summary} coverage={prior.coverage} />
+        <span>Chỉ hiển thị giá trị quan sát được, không tính % thay đổi.</span>
+        {trend.grain === 'day' && comparison.rows.length === 0 && <span>Không có điểm dữ liệu trong kỳ trước.</span>}
+      </div>}
+      <BusinessTrend trend={trend} change={setTrend} rows={business.data?.trend?.rows ?? []} range={businessContext.dateRange} comparison={comparison} />
 
       {/* Platform & Account Comparisons */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
@@ -589,4 +571,12 @@ export function OverviewClient({
       </div>
     </div>
   );
+}
+
+function ComparisonCoverage({ label, summary, coverage }: {
+  label: string; summary?: Record<string, unknown>; coverage?: Record<string, unknown>;
+}) {
+  const adsComplete = (summary?.coverage as { adsComplete?: boolean } | undefined)?.adsComplete;
+  const status = (covered: unknown) => covered === true ? 'đã phủ kỳ' : covered === false ? 'chưa phủ hết kỳ' : 'chưa xác minh độ phủ';
+  return <span>{label}: Ads {status(adsComplete)} · Marketing {status(coverage?.marketingThroughWindow)} · Thanh toán {status(coverage?.receiptsThroughWindow)}.</span>;
 }

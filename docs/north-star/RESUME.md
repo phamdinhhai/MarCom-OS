@@ -1,5 +1,19 @@
 # Resume checkpoint — update each session
 
+## Checkpoint 2026-12-14 · V81-01 · REVIEW
+
+- Phiên 14/12: sao lưu DB (76,06 MB), áp migration `20261212000100`, sửa phân loại Ads theo cây Ad/Ad Set/Campaign (519/519 Ads live), C1/C2 hiển thị theo ADR-0013, độ phủ chi tiêu theo ngày đã đồng bộ. Python 79/79, `tsc` 0 lỗi, build đạt, E2E có đăng nhập qua `scratch/verify_v81_e2e.py` (0 console/page/5xx), ảnh trong `docs/evidence/V8-1/`.
+- Việc tiếp: (1) kiểm tra vì sao Meta Ads không đồng bộ sau 09/12 (TikTok và 2 Sheets đã tới 14/12); (2) Owner xác nhận ARPU, C2, bảng Page; (3) QA nhiều bước các tương tác bộ lọc/biểu đồ trên dữ liệu live; (4) Owner UAT. Không ghi quảng cáo, không bật AI thay Owner.
+
+## Checkpoint 2026-12-12 · V81-01 · IN_PROGRESS (lịch sử)
+
+- Working tree V8.1 tiếp nối phiên Codex `Inspect MarCom OS workspace`; [evidence](../evidence/V8-1-review.md). Không dùng evidence V8.0 bên dưới để xác nhận runtime V8.1.
+- Đã kiểm tra payment/spend, SQL KPI trên PostgreSQL cô lập (rollback verified), Python 63/63, Cloud typecheck và 28 test tập trung. Xem evidence để phân biệt fixture và các cổng chưa đạt.
+- Full Cloud với URL fixture và DB tests tắt: **1114 pass / 187 skip / 0 fail** sau khi sửa đường dẫn PDF.js trên Windows và tái tạo bundle. Launcher `python -B scripts/local_dashboard.py --test --browser --port 4174` không có output và đã dừng; chưa đạt browser/DB integration.
+- Remote staging đã dựng tại `/srv/marcom-os` trên VPS project02 bằng source snapshot đã lọc; build/typecheck pass, focused Cloud 24/24, Python 48 passed + 2 subtests, `/login` 200 và protected MarCom routes 307 trên loopback `3301`. Supabase REST read-only trả 401 với publishable key; chưa có authenticated session nên chưa chạy browser UAT/DB-RLS. Full remote suite có 17 OAuth fixture failures do base URL mismatch, không dùng làm acceptance. Tiếp theo: owner xác nhận publishable key/session, browser có xác thực, đối soát nguồn được ủy quyền và DB integration cô lập. Không apply lên DB thật hoặc dùng workbook/PII làm fixture.
+
+### Checkpoint V8.0 (lịch sử)
+
 Checkpoint: 2026-12-09 (**V8.0 — PRODUCTION DATA INTEGRITY, LIVE GOOGLE SHEETS `SERIAL_NUMBER`, OWNER-CONTROLLED AI HUB & VIETNAMESE UX** on `main`, [ADR-0014](../adr/0014-v8-production-real-data-and-owner-ai-hub.md)), running live on `localhost:3110` + `127.0.0.1:4173/healthz` + 60s headless scheduler (`marcom-engine-pgdata`).
 
 - **V8.0 Verified Outcomes (`V8-01..V8-07`):**
@@ -62,3 +76,22 @@ Safe resume commands / environment notes:
 Release gate and remaining required goals:
 
 
+
+## V81-REMOTE-02 — 2026-12-12
+- Completed remote staging initialization on project02: filtered source snapshot, Node/pnpm/Python toolchain, Cloud build/typecheck, focused Cloud/Python tests, loopback runtime and empty Supabase schema initialization.
+- DB evidence: 14/14 migrations, 31 public tables, 31 RLS tables, 31 policies, KPI rows remain zero; rollback probe passed. No provider writes or PII import.
+- Next: authenticated browser UAT with an owner-approved staging user/session, read-only source reconciliation, then Owner review. Keep V81-01 in REVIEW/IN_PROGRESS until those gates are evidenced.
+
+## V81-REMOTE-03 — 2026-12-12
+- Configured the staged product runtime with Supabase pooler TLS and restarted Cloud loopback-only at `127.0.0.1:3301`; login/auth redirect smoke checks and runtime secret scan passed.
+- Product staging is runnable. Remaining gates are authenticated browser UAT, authorized source reconciliation and Owner approval; no production deployment or provider write.
+
+## V81-PUBLIC-STAGING-04 — 2026-12-12
+- Published staging endpoint `https://marcom.os.losa247.vn` via Nginx and Let’s Encrypt. Public HTTP/HTTPS/auth redirect checks pass; renewal dry-run pass.
+- Keep public endpoint classified as staging/development. Next gate is authenticated browser UAT and Owner approval; do not perform provider writes or call this production-ready.
+
+## Checkpoint 2026-12-14 · V81-01 · live QA follow-up
+
+- Force scheduler tick confirmed TikTok Business, TikTok Social and both EDURA Sheets sync successfully. Meta MCP remains blocked by upstream `Error POSTing to endpoint: Internal Server Error`; last successful Meta window ends 2026-12-09 and no provider write was attempted.
+- Authenticated browser E2E now has `GOOD=9`, `BAD=5`, `UNAVAILABLE=4`, `INSUFFICIENT_DATA=12`, 17 selectable rows, embedded Ads detail and BI summary with zero console/page/5xx errors. Python focused suites 44 passed, focused Cloud Vitest 28 passed, TypeScript passed.
+- Continue with Meta MCP recovery, Owner confirmation of ARPU/C2/Page semantics, and formal UAT. Evidence is [V8.1 live QA](../evidence/V8-1-live-qa-20261214.md).

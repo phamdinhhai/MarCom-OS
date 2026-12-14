@@ -1,0 +1,949 @@
+"""Validated business performance view of the existing V6 reporting engine."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
+import json
+import math
+import re
+
+from v5_reporting import _accumulate, _new_bucket, finalize_metrics, fetch_paginated
+from v8_1_ad_classification import MARKETER_CODES, PAGE_CODES, SALE_CODES, classify_ad_hierarchy, classify_ad_name
+from v81_kpi import attach_kpis, load_kpi_policies
+from v6_sheets_connector import _normalize_marketer, _normalize_sale
+
+
+DIMENSIONS = {
+    "platform": "Kênh", "marketer": "Nhân sự Marketing", "sale": "Nhân sự Sale",
+    "page": "Page", "product": "Sản phẩm", "market": "Thị trường", "source": "Nguồn contact",
+    "account": "Tài khoản", "campaign": "Chiến dịch", "adset": "Nhóm quảng cáo", "ad": "Quảng cáo",
+}
+DIMENSION_VALUES = {
+    "platform": {"meta": "Meta Ads", "tiktok": "TikTok Ads", "ga_legacy": "Google Ads (lịch sử)", "hotline": "Hotline", "referral": "Giới thiệu", "unknown": "Chưa xác định"},
+    "product": {"kaiwa": "Kaiwa", "jlpt": "JLPT", "unknown": "Chưa xác định"},
+    "market": {"jp": "Nhật Bản", "vn": "Việt Nam", "unknown": "Chưa xác định"},
+    "source": {"mkt": "Marketing", "hotline": "Hotline", "network": "Network", "referral": "Giới thiệu", "other": "Nguồn khác", "unknown": "Chưa xác định"},
+}
+AD_DIMENSIONS = {"platform", "marketer", "page", "account", "campaign", "adset", "ad"}
+AD_HIERARCHY = {"account", "campaign", "adset", "ad"}
+LEVELS = tuple(f"l{i}" for i in range(1, 9))
+RATIOS = {
+    "l8_per_c3": ("l8", "c3"), "l8_per_l6": ("l8", "l6"), "l6_per_l4": ("l6", "l4"),
+    "l4_per_c3": ("l4", "c3"), "l2_per_c3": ("l2", "c3"), "l2_per_l1": ("l2", "l1"),
+    "l4_per_l1": ("l4", "l1"), "l5_per_l4": ("l5", "l4"), "l8_per_l1": ("l8", "l1"),
+    "l8_per_l4": ("l8", "l4"),
+}
+ADS_METRICS = frozenset(finalize_metrics(_new_bucket())) - {"currencies", "currency"}
+METRICS = ADS_METRICS | {
+    "c1", "c2", "c2b", "c3", *LEVELS, *RATIOS, "c3_per_c2b", "c2_per_c1",
+    "paid_any", "cohort_revenue", "collected_revenue", "unattributed_revenue", "pl_pct", "business_roas",
+    "arpu_paid", "arpu_full", "arpu_c3", "cost_per_c2b", "cost_per_c3",
+    *(f"cost_per_{key}" for key in LEVELS),
+}
+DEFAULT_COLUMNS = (
+    "collected_revenue", "spend", "pl_pct", "arpu_paid", "l8", "l6", "l4", "c3", "c2b", "c2", "c1",
+    "l8_per_c3", "l8_per_l6", "l6_per_l4", "l4_per_c3", "c3_per_c2b", "c2_per_c1", "cost_per_c2b", "cost_per_c3",
+)
+EXPORT_COLUMN_LABELS = {
+    **DIMENSIONS,
+    "c1": "C1 (Reach)", "c2": "C2 (Click)", "c2b": "C2B (Tin nhắn)", "c3": "C3 (Contact Marketing)",
+    **{key: key.upper() for key in LEVELS},
+    "paid_any": "Khách đã thanh toán", "collected_revenue": "Doanh thu theo ngày thanh toán",
+    "unattributed_revenue": "Doanh thu chưa ánh xạ Ads",
+    "cohort_revenue": "Doanh thu cohort", "spend": "Chi phí quảng cáo", "business_roas": "ROAS kinh doanh",
+    "pl_pct": "PL", "arpu_paid": "ARPU trên khách đã thanh toán",
+    "arpu_full": "ARPU trên khách đóng đủ", "arpu_c3": "Doanh thu cohort trên C3",
+    "cost_per_c2b": "Giá C2B", "cost_per_c3": "Giá C3", **{f"cost_per_{key}": f"Giá {key.upper()}" for key in LEVELS},
+    **{key: f"{parts[0].upper()}/{parts[1].upper()}" for key, parts in RATIOS.items()},
+    "c3_per_c2b": "C3/C2B · Tỷ số số lượng trong kỳ", "c2_per_c1": "C2/C1",
+}
+ACTIVE_PLATFORMS = {"meta", "tiktok"}
+SPEND_METRICS = ("spend", "cpc", "cpm", "cpa", "cpl", "cost_per_lpv", "cost_per_message", "roas")
+CONTACT_FIELDS = (
+    "contact_key,source_group,mkt_created_at,sale_intake_at,marketer_code,current_sale_code,"
+    "product_code,market_code,channel,tracking_raw,matched_provider,matched_ad_id,"
+    "has_mkt_source,has_sale_source,l4_verified,l5_verified,synced_at"
+)
+FACT_FIELDS = (
+    "provider,account_id,entity_level,entity_id,report_date,source_timezone,currency,"
+    "spend,impressions,reach,frequency,clicks,link_clicks,outbound_clicks,landing_page_views,"
+    "conversions,conversion_value,leads,purchases,video_views,thruplay,engagements,messages_started,extra_metrics,ingested_at"
+)
+
+
+def _iso_day(value):
+    try:
+        return date.fromisoformat(value).isoformat()
+    except (ValueError, TypeError):
+        raise ValueError("Ngày báo cáo phải có dạng YYYY-MM-DD.") from None
+
+
+def _unique_keys(raw, allowed, label, limit):
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > limit or any(not isinstance(key, str) or key not in allowed for key in raw):
+        raise ValueError(f"{label} có trường chưa hỗ trợ hoặc vượt quá giới hạn {limit} trường.")
+    return list(dict.fromkeys(raw))
+
+
+def _read_filters(raw):
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or set(raw) - DIMENSIONS.keys():
+        raise ValueError("Bộ lọc chứa trường phân tích chưa hỗ trợ.")
+    filters = {}
+    for field, values in raw.items():
+        if not isinstance(values, list) or len(values) > 100 or any(not isinstance(v, str) or len(v) > 240 for v in values):
+            raise ValueError(f"{DIMENSIONS[field]} cần danh sách tối đa 100 giá trị hợp lệ.")
+        if values:
+            filters[field] = set(values)
+    return filters
+
+
+def _conditions(node, allowed, *, metric=False, depth=0):
+    if node is None:
+        return lambda _row: True
+    if not isinstance(node, dict) or depth > 4:
+        raise ValueError("Nhóm điều kiện phải được lồng tối đa bốn cấp.")
+    if "conditions" in node:
+        children = node["conditions"]
+        logic = node.get("logic", "AND")
+        if logic not in ("AND", "OR") or not isinstance(children, list) or not 0 < len(children) <= 20:
+            raise ValueError("Nhóm điều kiện cần AND hoặc OR cùng 1–20 điều kiện.")
+        predicates = [_conditions(child, allowed, metric=metric, depth=depth + 1) for child in children]
+        combine = all if logic == "AND" else any
+        return lambda row: combine(p(row) for p in predicates)
+    field = node.get("field")
+    op = node.get("operator")
+    value = node.get("value")
+    if not isinstance(field, str) or field not in allowed or not isinstance(op, str):
+        raise ValueError("Trường điều kiện chưa hỗ trợ tại phạm vi này.")
+    if op in ("is_empty", "is_not_empty"):
+        return lambda row: (row.get(field) in (None, "unknown", "")) == (op == "is_empty")
+    if metric:
+        if op in ("status", "kpi_status") and field in ("pl_pct", "cost_per_c2b", "cost_per_c3") and value in (
+            "GOOD", "WARNING", "BAD", "UNAVAILABLE", "INSUFFICIENT_DATA", "NOT_APPLICABLE",
+        ):
+            return lambda row: row.get("kpi", {}).get(field, {}).get("status") == value
+        if op == "between" and isinstance(value, list) and len(value) == 2:
+            lo, hi = (_number(item) for item in value)
+            if lo is not None and hi is not None and lo <= hi:
+                return lambda row: (actual := _number(row.get(field))) is not None and lo <= actual <= hi
+        target = _number(value)
+        comparisons = {
+            "eq": lambda a, b: a == b, "neq": lambda a, b: a != b, "gt": lambda a, b: a > b,
+            "gte": lambda a, b: a >= b, "lt": lambda a, b: a < b, "lte": lambda a, b: a <= b,
+        }
+        if op in comparisons and target is not None:
+            return lambda row: (actual := _number(row.get(field))) is not None and comparisons[op](actual, target)
+    else:
+        if op in ("in", "not_in") and isinstance(value, list) and 0 < len(value) <= 100 and all(isinstance(v, str) for v in value):
+            targets = set(value)
+            return lambda row: (row.get(field) in targets) == (op == "in")
+        if isinstance(value, str) and value and len(value) <= 240:
+            checks = {
+                "eq": lambda a: a == value, "neq": lambda a: a != value,
+                "contains": lambda a: value.casefold() in a.casefold(),
+                "starts_with": lambda a: a.casefold().startswith(value.casefold()),
+                "ends_with": lambda a: a.casefold().endswith(value.casefold()),
+            }
+            if op in checks:
+                return lambda row: field in row and checks[op](row[field])
+    raise ValueError("Toán tử hoặc giá trị điều kiện chưa hỗ trợ.")
+
+
+def _number(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        value = float(value)
+        return value if math.isfinite(value) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _ratio(num, den):
+    return num / den if num is not None and den is not None and den > 0 else None
+
+
+def _ad_key(provider, account, ad):
+    return f"{provider}|{account}|{ad}" if provider and account and ad else None
+
+
+def _window(row, key, start, end):
+    value = row.get(key)
+    return bool(value and start <= value[:10] <= end)
+
+
+def _grain(day, grain):
+    if grain == "week":
+        point = date.fromisoformat(day)
+        return (point - timedelta(days=point.weekday())).isoformat()
+    return f"{day[:7]}-01" if grain == "month" else day
+
+
+def _fetch_inputs(fetch, token, tenant, start, end, cutoff):
+    tenant_filter = {"tenant_id": f"eq.{tenant}"}
+    period = [f"gte.{start}", f"lte.{end}"]
+    live_filters = {**tenant_filter, "provider": "in.(meta,tiktok)", "source_type": "eq.live"}
+    requests = {
+        "sources": ("v_business_data_sources", "template_code,source_kind,status,last_synced_at,source_max_date", "template_code", tenant_filter),
+        "contacts": ("v_business_contacts", CONTACT_FIELDS, "contact_key", {
+            **tenant_filter, "or": f"(and(mkt_created_at.gte.{start},mkt_created_at.lte.{end}),and(sale_intake_at.gte.{start},sale_intake_at.lte.{end}))",
+        }),
+        "payments": ("v_business_payments", "tx_key,contact_key,paid_at,amount,currency,payment_status,payment_status_raw,source_sheet,product_code,marketer_code,sale_code,market_code,channel,tracking_raw,is_authoritative,synced_at", "tx_key", {
+            **tenant_filter, "is_authoritative": "eq.true", "paid_at": [f"gte.{start}", f"lte.{max(end, cutoff)}"],
+        }),
+        "messages": ("v_message_events", "event_date,marketer_code,channel,tracking_key,market_code,message_count,synced_at", "event_date,marketer_code,channel,tracking_key,market_code", {**tenant_filter, "event_date": period}),
+        "maps": ("v_ad_tracking_map", "tracking_key,provider,account_id,ad_id,ad_name,match_tier,status,marketer_code,product_code,market_code,updated_at", "tracking_key", {**tenant_filter, "status": "eq.verified"}),
+        "ads": ("v_ad_entities", "provider,account_id,entity_id,name,parent_campaign_id,parent_campaign_name,parent_adset_id,parent_adset_name", "provider,account_id,entity_id", {
+            **live_filters, "entity_level": "eq.ad",
+        }),
+        "facts": ("v_ad_fact_daily", FACT_FIELDS, "report_date,provider,account_id,entity_level,entity_id", {
+            **live_filters, "entity_level": "in.(account,ad)", "report_date": period,
+        }),
+        "events": ("v_contact_level_events", "contact_key,level_code,event_kind,occurred_at,observed_at,evidence", "contact_key,level_code,event_kind", {
+            **tenant_filter, "or": f"(and(event_kind.eq.verified_source_date,occurred_at.gte.{start},occurred_at.lte.{cutoff}),and(event_kind.eq.observed_snapshot_change,observed_at.gte.{start},observed_at.lt.{(date.fromisoformat(cutoff) + timedelta(days=1)).isoformat()}))",
+        }),
+    }
+
+    def fetch_input(item):
+        key, (view, fields, order, filters) = item
+        return key, fetch(token, view, fields, order, **filters)
+
+    if fetch is fetch_paginated:
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            data = dict(executor.map(fetch_input, requests.items()))
+    else:
+        data = dict(map(fetch_input, requests.items()))
+
+    # Period receipts may reference older contacts. Fetch their dimensions by key without joining
+    # or copying those transactions into cohorts outside the requested window.
+    contacts = {row["contact_key"]: row for row in data["contacts"]}
+    additional_keys = sorted({
+        p["contact_key"] for p in data["payments"]
+        if _window(p, "paid_at", start, end) and p["contact_key"] not in contacts
+    })
+    for pos in range(0, len(additional_keys), 100):
+        # Keys are source records rather than request input. Reject PostgREST grammar metacharacters.
+        safe = [key for key in additional_keys[pos:pos + 100] if re.fullmatch(r"[\w:./@+\-=]+", key)]
+        if safe:
+            data["contacts"].extend(fetch(
+                token, "v_business_contacts", CONTACT_FIELDS, "contact_key",
+                **tenant_filter, contact_key=f"in.({','.join(safe)})",
+            ))
+    return data
+
+
+def _canonical(field, value):
+    if not isinstance(value, str):
+        return "unknown"
+    code = value.strip().lower()
+    if field in DIMENSION_VALUES:
+        return code if code in DIMENSION_VALUES[field] else "unknown"
+    if field == "marketer":
+        code = _normalize_marketer(code)
+        return code if code in MARKETER_CODES else "unknown"
+    if field == "page":
+        return code.upper() if code.upper() in PAGE_CODES else "unknown"
+    if field == "sale":
+        code = _normalize_sale(code)
+        return code if code in SALE_CODES else "unknown"
+    return "unknown"
+
+
+def _display(field, value, labels):
+    if value == "unknown":
+        return "Chưa xác định"
+    return labels.get((field, value), DIMENSION_VALUES.get(field, {}).get(value, value))
+
+
+def _ad_indexes(data):
+    verified_maps = {}
+    manual = defaultdict(set)
+    for row in data["maps"]:
+        if row.get("status") != "verified":
+            continue
+        key = _ad_key(row.get("provider"), row.get("account_id"), row.get("ad_id"))
+        if row.get("tracking_key"):
+            verified_maps[row["tracking_key"].strip().casefold()] = key
+        if key and row.get("match_tier") == 7:
+            code = _canonical("marketer", row.get("marketer_code"))
+            if code != "unknown":
+                manual[key].add(code)
+    ad_dimensions = {}
+    labels = {}
+    for row in data["ads"]:
+        provider = row["provider"]
+        account = row["account_id"]
+        key = _ad_key(provider, account, row["entity_id"])
+        classification = classify_ad_hierarchy(
+            row.get("name") or "",
+            adset_name=row.get("parent_adset_name"),
+            campaign_name=row.get("parent_campaign_name"),
+            provider=provider,
+        )
+        marketer = _canonical("marketer", classification.get("marketer_code"))
+        if key in manual:
+            marketer = next(iter(manual[key])) if len(manual[key]) == 1 else "unknown"
+        dims = {
+            "platform": provider, "marketer": marketer,
+            "page": _canonical("page", classification.get("page_code")),
+            "account": f"{provider}|{account}",
+            "campaign": _ad_key(provider, account, row.get("parent_campaign_id")) or "unknown",
+            "adset": _ad_key(provider, account, row.get("parent_adset_id")) or "unknown",
+            "ad": key,
+            "classification_status": classification["classification_status"] if key not in manual else (
+                "manual_verified" if len(manual[key]) == 1 else "manual_conflict"
+            ),
+        }
+        for field, name in (("ad", "name"), ("campaign", "parent_campaign_name"), ("adset", "parent_adset_name")):
+            if dims[field] != "unknown":
+                labels[(field, dims[field])] = row.get(name) or dims[field].rsplit("|", 1)[-1]
+        ad_dimensions[key] = dims
+    return verified_maps, ad_dimensions, labels
+
+
+def _business_dimensions(row, links, ad_dimensions, contact=None, *, message=False):
+    contact = contact or {}
+    raw = row.get("tracking_key" if message else "tracking_raw") or contact.get("tracking_raw") or ""
+    ad = ad_dimensions.get(links.get(raw.strip().casefold()), {})
+    classification = classify_ad_name(raw, provider=ad.get("platform"))
+    platform = ad.get("platform") or _canonical("platform", row.get("matched_provider") or row.get("channel") or contact.get("channel"))
+    if platform == "unknown":
+        platform = _canonical("platform", classification.get("name_provider"))
+    marketer = _canonical("marketer", row.get("marketer_code") or contact.get("marketer_code"))
+    if marketer == "unknown":
+        marketer = ad.get("marketer") or _canonical("marketer", classification.get("marketer_code"))
+    page = ad.get("page") or _canonical("page", classification.get("page_code"))
+    dims = {
+        **ad,
+        "platform": platform, "marketer": marketer, "page": page,
+        "market": _canonical("market", row.get("market_code") or contact.get("market_code")),
+    }
+    if not message:
+        dims.update({
+            "sale": _canonical("sale", row.get("sale_code") or row.get("current_sale_code") or contact.get("current_sale_code")),
+            "product": _canonical("product", row.get("product_code") or contact.get("product_code")),
+            "source": _canonical("source", row.get("source_group") or contact.get("source_group")),
+        })
+    return dims
+
+
+def _eligible(scope, contact, dimensions):
+    marketing = contact.get("has_mkt_source") or dimensions.get("source") == "mkt"
+    if scope == "sale_all":
+        return bool(contact.get("has_sale_source"))
+    if scope == "sale_marketing":
+        return bool(contact.get("has_sale_source") and marketing)
+    return bool(marketing)
+
+
+def _prepare(data, start, end, cutoff):
+    links, ad_dimensions, labels = _ad_indexes(data)
+    contacts = {row["contact_key"]: row for row in data["contacts"]}
+    payments = {row["tx_key"]: row for row in data["payments"] if row.get("is_authoritative") is True}
+    events = defaultdict(dict)
+    marketing_contact_keys = set()
+    through_cutoff = defaultdict(list)
+    for row in data["events"]:
+        proven = row["event_kind"] == "verified_source_date"
+        if _window(row, "occurred_at" if proven else "observed_at", start, cutoff):
+            level = row["level_code"].lower()
+            if level == "c3" and proven:
+                marketing_contact_keys.add(row["contact_key"])
+            if level in LEVELS:
+                test_code = str(row.get("evidence") or "").rsplit(":", 1)[-1].strip().upper()
+                if level in ("l4", "l5") and test_code.startswith("T") and not test_code.startswith(("T2.1", "T2.2", "T2.3", "T3")):
+                    continue
+                day = row["occurred_at" if proven else "observed_at"][:10]
+                contact_events = events[row["contact_key"]]
+                contact_events[level] = max(day, contact_events.get(level, day))
+    for row in payments.values():
+        if _window(row, "paid_at", start, cutoff):
+            through_cutoff[row["contact_key"]].append(row)
+
+    rows = {"marketing": [], "sale_marketing": [], "sale_all": []}
+    for key, contact in contacts.items():
+        dims = _business_dimensions(contact, links, ad_dimensions)
+        transactions = through_cutoff[key]
+        for scope in rows:
+            if scope == "marketing" and key not in marketing_contact_keys:
+                continue
+            cohort_date = "mkt_created_at" if scope == "marketing" else "sale_intake_at"
+            if _eligible(scope, contact, dims) and _window(contact, cohort_date, start, end):
+                intake = contact[cohort_date]
+                levels = {level for level, day in events.get(key, {}).items() if day >= intake}
+                if not contact.get("l4_verified"):
+                    levels.discard("l4")
+                if not contact.get("l5_verified"):
+                    levels.discard("l5")
+                cohort_transactions = [
+                    p for p in transactions if p["paid_at"] >= intake
+                    and (dims["product"] == "unknown" or _canonical("product", p.get("product_code")) == dims["product"])
+                ]
+                # L8new is receipt-only even if SQL preserves a stale status on
+                # replay. Legacy snapshot-derived statuses cannot date a milestone.
+                status_transactions = [
+                    p for p in cohort_transactions if p.get("source_sheet") != "SALE:L8new"
+                    and not str(p.get("payment_status_raw") or "").startswith("sale_level:")
+                    and (_payment_value(p)[0] or 0) > 0
+                ]
+                if any(p.get("payment_status") == "full" for p in status_transactions):
+                    levels.add("l8")
+                if any(p.get("payment_status") == "partial" for p in status_transactions):
+                    levels.add("l7")
+                if "l8" in levels:
+                    levels.discard("l7")
+                if _window(contact, "sale_intake_at", intake, cutoff) and contact.get("has_sale_source"):
+                    levels.add("l1")
+                rows[scope].append(("contact", intake, dims, (levels, cohort_transactions)))
+
+    for row in payments.values():
+        if not _window(row, "paid_at", start, end):
+            continue
+        contact = contacts.get(row["contact_key"], {})
+        dims = _business_dimensions(row, links, ad_dimensions, contact)
+        for scope in rows:
+            has_sale_payment = dims.get("sale") != "unknown" and str(row.get("source_sheet") or "").startswith("SALE:")
+            include_unlinked = not contact and (scope == "marketing" or (scope == "sale_all" and has_sale_payment))
+            if _eligible(scope, contact, dims) or include_unlinked:
+                rows[scope].append(("payment", row["paid_at"], dims, row))
+    for row in data["messages"]:
+        if _window(row, "event_date", start, end):
+            dims = _business_dimensions(row, links, ad_dimensions, message=True)
+            rows["marketing"].append(("message", row["event_date"], dims, row))
+    for row in data["facts"]:
+        if not _window(row, "report_date", start, end) or row.get("provider") not in ACTIVE_PLATFORMS:
+            continue
+        provider = row["provider"]
+        account = row["account_id"]
+        if row["entity_level"] == "account":
+            dims = {"platform": provider, "account": f"{provider}|{account}"}
+            labels.setdefault(("account", dims["account"]), account)
+        elif row["entity_level"] == "ad":
+            key = _ad_key(provider, account, row.get("entity_id"))
+            dims = ad_dimensions.get(key, {"platform": provider, "account": f"{provider}|{account}", "ad": key})
+        else:
+            continue
+        rows["marketing"].append(("ads", row["report_date"], dims, row))
+    return rows, labels, ad_dimensions
+
+
+def _money_total(parts):
+    if len(parts) != 1:
+        return None
+    return next(iter(parts.values()))
+
+
+class _Bucket:
+    def __init__(self):
+        self.ads = _new_bucket()
+        self.spend_days = defaultdict(set)
+        self.missing_spend_days = defaultdict(set)
+        self.ads_keys = set()
+        self.counts = defaultdict(int)
+        self.intersections = defaultdict(int)
+        self.business_days = defaultdict(set)
+        self.period = defaultdict(float)
+        self.paid_period = defaultdict(float)
+        self.cohort = defaultdict(float)
+        self.paying_cohort = defaultdict(float)
+        self.fully_paid = defaultdict(float)
+        self.ad_keys = set()
+        self.missing_ads = 0
+        self.unattributed = defaultdict(float)
+
+    def add(self, event):
+        kind, day, dims, row = event
+        key = dims.get("ad")
+        if key and key != "unknown":
+            self.ad_keys.add(key)
+        if kind == "ads":
+            provider = row["provider"]
+            spend = _number(row.get("spend"))
+            valid_spend = spend is not None and spend >= 0
+            _accumulate(self.ads, {**row, "spend": spend if valid_spend else None})
+            self.ads_keys.add((provider, row["account_id"], row["entity_id"]))
+            (self.spend_days if valid_spend else self.missing_spend_days)[provider].add(day)
+        elif kind == "message":
+            self.business_days["c2b"].add(day)
+            self.counts["message_rows"] += 1
+            self.counts["c2b"] += row["message_count"]
+        elif kind == "payment":
+            amount, currency = _payment_value(row)
+            if amount is not None:
+                self.period[currency] += amount
+                if dims.get("source") == "mkt" and dims.get("platform") in ACTIVE_PLATFORMS:
+                    self.paid_period[currency] += amount
+                    self.business_days["receipts"].add(day)
+                if not key or key == "unknown":
+                    self.unattributed[currency] += amount
+        else:
+            levels, txs = row
+            self.business_days["cohort"].add(day)
+            self.counts["contacts"] += 1
+            self.missing_ads += not key or key == "unknown"
+            for level in levels:
+                self.counts[level] += 1
+            for metric, (num, den) in RATIOS.items():
+                if num in levels and den in levels:
+                    self.intersections[metric] += 1
+            paid_any = False
+            contact_revenue = defaultdict(float)
+            for txn in txs:
+                amount, currency = _payment_value(txn)
+                if amount is not None:
+                    contact_revenue[currency] += amount
+                    paid_any |= amount > 0
+            for currency, amount in contact_revenue.items():
+                self.cohort[currency] += amount
+                if paid_any:
+                    self.paying_cohort[currency] += amount
+                if "l8" in levels:
+                    self.fully_paid[currency] += amount
+            self.counts["paid_any"] += paid_any
+
+
+def _payment_value(row):
+    amount = _number(row.get("amount"))
+    currency = str(row.get("currency") or "").upper()
+    if not re.fullmatch(r"[A-Z]{3}", currency):
+        return None, None
+    if row.get("payment_status") == "refund" and amount is not None:
+        amount = -abs(amount)
+    return amount, currency
+
+
+def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms, *, ads_supported, platform_days=None):
+    # Reach follows Owner-confirmed ADR-0013 (exact single-row reach on 1 grain, daily-summed C1 across multiple rows,
+    # None if any active row is missing reach). C2 follows Owner-confirmed ADR-0013 (all platform clicks).
+    metrics = finalize_metrics(bucket.ads)
+    days = (date.fromisoformat(dates["to"]) - date.fromisoformat(dates["from"])).days + 1
+    window = {(date.fromisoformat(dates["from"]) + timedelta(days=offset)).isoformat() for offset in range(days)}
+    observed = platform_days or {}
+    spend_days = {p: len(bucket.spend_days[p] - bucket.missing_spend_days[p]) for p in expected_platforms}
+    bucket_has_invalid_spend = any(bool(bucket.missing_spend_days[p]) for p in expected_platforms)
+    if not dims:
+        # Overall totals need every expected platform synced on every day of the window at some entity level
+        # (account rows alone may be absent for zero-delivery days), and no invalid spend inside this bucket.
+        ads_complete = (
+            ads_supported
+            and bool(expected_platforms)
+            and not bucket_has_invalid_spend
+            and all(window <= observed.get(p, set()) for p in expected_platforms)
+            and bucket.ads["row_count"] > 0
+        )
+    else:
+        # Scoped entity/channel/marketer/page/ad rows: valid whenever the platform has synced facts in the window and
+        # this bucket holds no invalid spend rows, without requiring each entity to spend on every calendar day.
+        platform_dim = dims.get("platform")
+        platform_ok = platform_dim is None or bool(window & observed.get(platform_dim, set()))
+        ads_complete = (
+            ads_supported
+            and platform_ok
+            and not bucket_has_invalid_spend
+            and bucket.ads["row_count"] > 0
+        )
+    if not ads_complete:
+        for field in SPEND_METRICS:
+            metrics[field] = None
+    ads_currency = metrics["currency"] if bucket.ads["currencies"] else None
+    payment_currency = next(iter(bucket.period)) if len(bucket.period) == 1 else None
+    currency = ads_currency or payment_currency
+    if ads_currency == "MIXED" or len(bucket.period) > 1 or (ads_currency and payment_currency and ads_currency != payment_currency):
+        currency = "MIXED"
+        for field in (*SPEND_METRICS, "conversion_value", "aov"):
+            metrics[field] = None
+    counts = bucket.counts
+    contacts_observed = counts["contacts"] > 0
+    messages_observed = counts["message_rows"] > 0
+    marketing = scope == "marketing"
+    metrics.update({key: counts[key] if contacts_observed else None for key in LEVELS})
+    metrics.update(
+        c3=counts["contacts"] if marketing and contacts_observed else None,
+        c2b=counts["c2b"] if messages_observed else None,
+        c1=metrics["reach"] if ads_supported else None,
+        c2=metrics["clicks"] if ads_supported else None,
+        c1_is_daily_sum=bool(ads_supported and metrics["reach"] is not None and bucket.ads["row_count"] > 1),
+        paid_any=counts["paid_any"] if contacts_observed else None,
+        collected_revenue=_money_total(bucket.period),
+        cohort_revenue=_money_total(bucket.cohort),
+        unattributed_revenue=_money_total(bucket.unattributed),
+        currency=currency,
+    )
+    metrics["arpu_paid"] = _ratio(_money_total(bucket.paying_cohort), metrics["paid_any"])
+    metrics["arpu_full"] = _ratio(_money_total(bucket.fully_paid), metrics["l8"])
+    metrics["arpu_c3"] = _ratio(metrics["cohort_revenue"], metrics["c3"])
+    for field, (numerator, denominator) in RATIOS.items():
+        numerator_value = metrics[numerator] if denominator == "c3" else bucket.intersections[field]
+        metrics[field] = _ratio(numerator_value, metrics[denominator])
+    metrics["c3_per_c2b"] = _ratio(metrics["c3"], metrics["c2b"])
+    metrics["c2_per_c1"] = _ratio(metrics["c2"], metrics["c1"])
+    attributed_cash = _money_total(bucket.paid_period) if ads_currency in bucket.paid_period else None
+    metrics["pl_pct"] = _ratio(metrics["spend"], attributed_cash)
+    metrics["business_roas"] = _ratio(attributed_cash, metrics["spend"])
+    for field in ("c2b", "c3", *LEVELS):
+        metrics[f"cost_per_{field}"] = _ratio(metrics["spend"], metrics[field])
+    ads_classifiable = marketing and all(dims.get(key) != "unknown" for key in ("marketer", "page") if key in dims)
+    attach_kpis(
+        metrics, date_range=dates, policies=policies,
+        coverage={
+            "pl_pct": ads_complete and coverage["receiptsThroughWindow"],
+            "cost_per_c3": ads_complete and coverage["marketingThroughWindow"],
+            "cost_per_c2b": ads_complete and coverage["marketingThroughWindow"],
+        },
+        applicable=ads_supported and ads_classifiable and ads_currency in (None, "VND"),
+        scope={
+            "platform": dims.get("platform"),
+            "marketer_code": dims.get("marketer"),
+            "sale_code": dims.get("sale"),
+            "market_code": dims.get("market"),
+            "product_code": dims.get("product"),
+        },
+        denominators={"pl_pct": attributed_cash},
+    )
+    metrics["coverage"] = {
+        "adsDays": dict(sorted(spend_days.items())),
+        "adsComplete": ads_complete,
+        "contactsObserved": contacts_observed,
+        "messagesObserved": messages_observed,
+        "c1IsDailySum": metrics["c1_is_daily_sum"],
+    }
+    return metrics
+
+
+def _identity(dims, group_by):
+    return tuple(dims.get(field) or "unknown" for field in group_by)
+
+
+def _sort_rows(rows, field, direction, group_by):
+    if field in group_by:
+        order = lambda row: row["dimensionLabels"][field].casefold()
+    else:
+        order = lambda row: row[field]
+    present = [row for row in rows if row.get(field) is not None]
+    absent = [row for row in rows if row.get(field) is None]
+    return sorted(present, key=order, reverse=direction == "desc") + absent
+
+
+def _bounds(point, grain, raw_from, raw_to):
+    start = date.fromisoformat(point)
+    if grain == "week":
+        end = start + timedelta(days=6)
+    elif grain == "month":
+        end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    else:
+        end = start
+    incomplete = point < raw_from or end.isoformat() > raw_to
+    return {"from": max(point, raw_from), "to": min(end.isoformat(), raw_to)}, incomplete
+
+
+def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_membership=None):
+    """Shared reporting view. Aggregate facts prior to evaluating metric predicates."""
+    now = datetime.now(timezone.utc).date()
+    dates = req.get("dateRange") or {}
+    if not isinstance(dates, dict):
+        raise ValueError("Khoảng ngày báo cáo không hợp lệ.")
+    start = _iso_day(dates.get("from", (now - timedelta(days=29)).isoformat()))
+    end = _iso_day(dates.get("to", now.isoformat()))
+    cutoff = _iso_day(req.get("asOfDate", max(end, now.isoformat())))
+    if start > end or end > cutoff or (date.fromisoformat(end) - date.fromisoformat(start)).days > 366:
+        raise ValueError("Chọn khoảng tối đa 367 ngày và ngày chốt từ cuối kỳ trở đi.")
+    dates = {"from": start, "to": end}
+    compare_range = req.get("compareRange")
+    if compare_range is not None:
+        if not isinstance(compare_range, dict):
+            raise ValueError("Khoảng ngày so sánh không hợp lệ.")
+        compare_from = _iso_day(compare_range.get("from"))
+        compare_to = _iso_day(compare_range.get("to"))
+        current_duration = date.fromisoformat(end) - date.fromisoformat(start)
+        if compare_to >= start or date.fromisoformat(compare_to) - date.fromisoformat(compare_from) != current_duration:
+            raise ValueError("Kỳ so sánh cần đứng trước kỳ hiện tại và có cùng số ngày.")
+    scope = req.get("scope", "marketing")
+    scopes = ("marketing", "sale_marketing", "sale_all")
+    if scope not in scopes:
+        raise ValueError("Phạm vi Marketing hoặc Sale chưa hợp lệ.")
+    filters = _read_filters(req.get("filters"))
+    group_by = _unique_keys(req.get("groupBy"), DIMENSIONS, "Nhóm theo", 4)
+    columns = _unique_keys(req.get("columns"), METRICS | DIMENSIONS.keys(), "Cột", 150)
+    trend = req.get("trend") or {}
+    if not isinstance(trend, dict):
+        raise ValueError("Cấu hình xu hướng không hợp lệ.")
+    grain = trend.get("grain", "day")
+    if grain not in ("day", "week", "month"):
+        raise ValueError("Xu hướng hỗ trợ ngày, tuần và tháng.")
+    trend_groups = _unique_keys(trend.get("groupBy"), DIMENSIONS, "Nhóm xu hướng", 3)
+    trend_metrics = _unique_keys(trend.get("metrics"), METRICS, "Chỉ số xu hướng", 150)
+    trend_picks = trend.get("series") or []
+    if not isinstance(trend_picks, list) or len(trend_picks) > 100 or any(not isinstance(code, str) for code in trend_picks):
+        raise ValueError("Danh sách chuỗi xu hướng không hợp lệ.")
+    if not isinstance(req.get("sort") or {}, dict) or not isinstance(req.get("pagination") or {}, dict):
+        raise ValueError("Cấu hình sắp xếp hoặc phân trang không hợp lệ.")
+    sort = req.get("sort") or {}
+    field = sort.get("field", "c3" if scope == "marketing" else "l1")
+    direction = sort.get("direction", "desc")
+    if not isinstance(field, str) or field not in METRICS | set(group_by) or direction not in ("asc", "desc"):
+        raise ValueError("Cột hoặc chiều sắp xếp chưa hợp lệ.")
+    paging = req.get("pagination") or {}
+    try:
+        page = max(1, int(paging.get("page", 1)))
+        size = min(200, max(1, int(paging.get("pageSize", 50))))
+    except (ValueError, TypeError):
+        raise ValueError("Thông số phân trang phải là số.") from None
+    sections = req.get("sections") or []
+    if not isinstance(sections, list) or len(sections) > 5:
+        raise ValueError("Báo cáo hỗ trợ tối đa năm phần tổng hợp.")
+    section_specs = {}
+    for section in sections:
+        if not isinstance(section, dict):
+            raise ValueError("Phần tổng hợp chưa hợp lệ.")
+        key, section_scope = section.get("key"), section.get("scope", scope)
+        if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z][\w-]{0,30}", key) or key in section_specs or section_scope not in scopes:
+            raise ValueError("Tên hoặc phạm vi phần tổng hợp chưa hợp lệ.")
+        section_specs[key] = (section_scope, _unique_keys(section.get("groupBy"), DIMENSIONS, "Nhóm theo", 4))
+    detail_selection = req.get("detailSelection") or []
+    if not isinstance(detail_selection, list) or len(detail_selection) > 100 or any(
+        not isinstance(row, dict) or set(row) != set(group_by) or any(not isinstance(v, str) for v in row.values())
+        for row in detail_selection
+    ):
+        raise ValueError("Phạm vi chi tiết cần khớp các cột phân nhóm.")
+    detail_level = req.get("detailLevel")
+    if detail_level and detail_level not in AD_HIERARCHY:
+        raise ValueError("Cấp chi tiết cần là tài khoản, chiến dịch, nhóm quảng cáo hoặc quảng cáo.")
+    dim_filter = _conditions(req.get("conditions"), DIMENSIONS)
+    metric_filter = _conditions(req.get("metricConditions"), METRICS, metric=True)
+    condition_fields = set()
+
+    def collect_fields(condition):
+        if isinstance(condition, dict):
+            if "field" in condition:
+                condition_fields.add(condition["field"])
+            for nested in condition.get("conditions") or []:
+                collect_fields(nested)
+
+    collect_fields(req.get("conditions"))
+    filter_fields = filters.keys() | condition_fields
+    fetch = fetcher or fetch_paginated
+    data = _fetch_inputs(fetch, token, tenant, start, end, cutoff)
+    policies = load_kpi_policies(fetch, token, tenant)
+    inputs, labels, ads = _prepare(data, start, end, cutoff)
+    latest = {
+        row["template_code"]: row.get("source_max_date")
+        for row in data["sources"] if row["status"] == "connected"
+        and row.get("source_kind") in ("google_sheets", "xlsx_local") and row.get("last_synced_at")
+    }
+    platform_days = defaultdict(set)
+    for fact_row in data["facts"]:
+        prov = fact_row.get("provider")
+        sp = _number(fact_row.get("spend"))
+        if prov in ACTIVE_PLATFORMS and _window(fact_row, "report_date", start, end) and sp is not None and sp >= 0:
+            platform_days[prov].add(fact_row["report_date"][:10])
+    synced_platforms = {p for p, observed in platform_days.items() if observed}
+    coverage = {
+        "sources": data["sources"],
+        "marketingThroughWindow": bool(latest.get("EDURA_MARKETING_V1") and latest["EDURA_MARKETING_V1"] >= end),
+        "receiptsThroughWindow": bool(latest.get("EDURA_SALE_V1") and latest["EDURA_SALE_V1"] >= end),
+        "nonMarketingSaleObserved": any(
+            row.get("has_sale_source") and row.get("source_group") in ("hotline", "network", "referral", "other")
+            for row in data["contacts"]
+        ),
+        "clickDefinition": "owner_confirmed_clicks_adr0013",
+        "c1ReachMode": "daily_sum_adr0013",
+        "syncedPlatforms": sorted(synced_platforms),
+        "currency": "provider_reported",
+    }
+
+    def matches(dims, *, omit=None):
+        return all(field == omit or (dims.get(field) or "unknown") in values for field, values in filters.items()) and dim_filter(dims)
+
+    def platform_scope(dims):
+        expected = filters.get("platform", ACTIVE_PLATFORMS) & ACTIVE_PLATFORMS
+        if "platform" in dims:
+            return {dims["platform"]} & expected
+        for field in AD_HIERARCHY:
+            if dims.get(field) not in (None, "unknown"):
+                return {dims[field].split("|", 1)[0]} & expected
+        for field in AD_HIERARCHY & filters.keys():
+            if "unknown" not in filters[field]:
+                expected &= {value.split("|", 1)[0] for value in filters[field]}
+        return expected
+
+    def presentation(bucket, write_scope, dims, sub_dates, *, ads_supported=True):
+        return _metrics(
+            bucket, write_scope, dims, sub_dates, policies, coverage, platform_scope(dims),
+            ads_supported=ads_supported, platform_days=platform_days,
+        )
+
+    def fact_allowed(event, fields, basis):
+        kind, _, dims, row = event
+        if kind == "ads":
+            return fields <= AD_DIMENSIONS and row["entity_level"] == basis
+        if kind == "message":
+            return fields <= AD_DIMENSIONS and all(field in dims for field in fields - AD_HIERARCHY)
+        return True
+
+    def aggregate(write_scope, groups, sub_dates, *, with_trend=False, detail=False, ordered=True):
+        fields = set(groups) | filter_fields
+        basis = "ad" if fields & {"marketer", "page", "campaign", "adset", "ad"} else "account"
+        ads_supported = write_scope == "marketing" and fields <= AD_DIMENSIONS
+        eligible = [event for event in inputs[write_scope] if matches(event[2])]
+        buckets = defaultdict(_Bucket)
+        aggregate_events = []
+        for event in eligible:
+            if fact_allowed(event, fields, basis):
+                buckets[_identity(event[2], groups)].add(event)
+                aggregate_events.append(event)
+        if not groups:
+            buckets[()]
+        rows = []
+        retained = set()
+        for key, bucket in sorted(buckets.items()):
+            dims = dict(zip(groups, key))
+            values = presentation(bucket, write_scope, dims, sub_dates, ads_supported=ads_supported)
+            if (comparison_membership is None or key in comparison_membership) and metric_filter(values):
+                retained.add(key)
+                rows.append({
+                    "key": json.dumps(key, ensure_ascii=False, separators=(",", ":")),
+                    **dims, "dimensionLabels": {f: _display(f, val, labels) for f, val in dims.items()},
+                    **values,
+                })
+        if ordered:
+            rows = _sort_rows(rows, field, direction, groups)
+        totals = _Bucket()
+        for event in aggregate_events:
+            if _identity(event[2], groups) in retained:
+                totals.add(event)
+        take_all = bool(req.get("exportAll")) and req.get("mode") == "export"
+        offset = (page - 1) * size if ordered else 0
+        result = {
+            "summary": presentation(totals, write_scope, {}, sub_dates, ads_supported=ads_supported),
+            "rows": rows if take_all else rows[offset:offset + size],
+            "pagination": {
+                "page": page if ordered else 1, "pageSize": size, "total": len(rows), "totalRows": len(rows),
+                "totalPages": max(1, (len(rows) + size - 1) // size),
+            },
+            "spendBasis": basis if ads_supported else None,
+        }
+        if detail:
+            selected = {_identity(row, groups) for row in detail_selection}
+            detail_bucket = _Bucket()
+            detail_by_entity = defaultdict(_Bucket)
+            for event in eligible:
+                identity = _identity(event[2], groups)
+                if (identity not in retained or (selected and identity not in selected)):
+                    continue
+                if event[0] == "ads" and event[3]["entity_level"] != "ad":
+                    continue
+                if event[0] != "ads" or fields <= AD_DIMENSIONS:
+                    detail_bucket.add(event)
+                    entity_key = event[2].get(detail_level)
+                    if entity_key and entity_key != "unknown":
+                        detail_by_entity[entity_key].add(event)
+            result["detailScope"] = {"adKeys": sorted(detail_bucket.ad_keys), "unlinked": detail_bucket.missing_ads}
+            if detail_level:
+                detail_rows = {}
+                for key, bucket in detail_by_entity.items():
+                    dims = ads.get(key, {}) if detail_level == "ad" else {}
+                    detail_row = presentation(
+                        bucket, write_scope, {**dims, "platform": key.split("|", 1)[0]}, sub_dates,
+                        ads_supported=ads_supported,
+                    )
+                    if dims:
+                        detail_row.update(
+                            page_code=dims.get("page"),
+                            marketer_code=dims.get("marketer"),
+                            classification_status=dims.get("classification_status"),
+                        )
+                    detail_rows[key] = detail_row
+                result["detailRows"] = detail_rows
+        if with_trend:
+            chart_fields = fields | set(trend_groups)
+            chart_basis = "ad" if chart_fields & {"marketer", "page", "campaign", "adset", "ad"} else basis
+            chart = defaultdict(_Bucket)
+            series = {}
+            for event in eligible:
+                if _identity(event[2], groups) not in retained or not fact_allowed(event, chart_fields, chart_basis):
+                    continue
+                point = _grain(event[1], grain)
+                key = _identity(event[2], trend_groups)
+                series_id = json.dumps(key, ensure_ascii=False, separators=(",", ":"))
+                series.setdefault(series_id, " · ".join(_display(f, v, labels) for f, v in zip(trend_groups, key)) or "Tổng")
+                if not trend_picks or series_id in trend_picks:
+                    chart[(point, key)].add(event)
+            chart_rows = []
+            if len(chart) > 12000:
+                raise ValueError("Chọn ít chuỗi hơn hoặc rút ngắn khoảng ngày để xem biểu đồ.")
+            for (point, key), bucket in sorted(chart.items()):
+                dims = dict(zip(trend_groups, key))
+                series_id = json.dumps(key, ensure_ascii=False, separators=(",", ":"))
+                point_dates, partial = _bounds(point, grain, start, end)
+                values = presentation(bucket, write_scope, dims, point_dates, ads_supported=chart_fields <= AD_DIMENSIONS)
+                if trend_metrics:
+                    values = {key: value for key, value in values.items() if key in trend_metrics or key in ("kpi", "currency", "coverage")}
+                chart_rows.append({
+                    "date": point, "seriesKey": series_id, **dims, "dimensionLabels": {f: _display(f, v, labels) for f, v in dims.items()},
+                    "incompletePeriod": partial, **values,
+                })
+            result["trend"] = {"rows": chart_rows, "grain": grain, "groupBy": trend_groups, "series": series, "spendBasis": chart_basis}
+        return result, retained
+
+    result, retained = aggregate(scope, group_by, dates, with_trend="trend" in req, detail=comparison_membership is None)
+    if compare_range is not None:
+        # Align cohort maturity across periods and apply the metric predicate to the
+        # current retained group keys only. The previous window uses the same filter scope.
+        maturity = date.fromisoformat(cutoff) - date.fromisoformat(end)
+        comparison = query_v81_performance(token, tenant, {
+            **req, "dateRange": {"from": compare_from, "to": compare_to}, "compareRange": None,
+            "asOfDate": (date.fromisoformat(compare_to) + maturity).isoformat(),
+            "detailLevel": None, "detailSelection": [], "sections": [], "metricConditions": None,
+        }, fetcher=fetcher, comparison_membership=retained)
+        result["comparison"] = {
+            "dateRange": comparison["dateRange"], "snapshot": comparison["snapshot"],
+            "summary": comparison["summary"], "coverage": comparison["coverage"],
+        }
+        if "trend" in result:
+            result["trend"]["comparisonRows"] = comparison["trend"]["rows"]
+    options = {field: set() for field in DIMENSIONS}
+    for event in inputs[scope]:
+        dims = event[2]
+        for option in DIMENSIONS:
+            if option in dims and matches(dims, omit=option):
+                options[option].add(dims[option])
+    options = {field: sorted(values, key=lambda val: _display(field, val, labels).casefold()) for field, values in options.items()}
+    revision_parts = {
+        name: [len(rows), max((r.get("last_synced_at") or r.get("synced_at") or r.get("ingested_at") or r.get("updated_at") or r.get("observed_at") or "" for r in rows), default="")]
+        for name, rows in data.items()
+    }
+    snapshot = sha256(json.dumps([tenant, start, end, cutoff, revision_parts], sort_keys=True).encode()).hexdigest()[:24]
+    return {
+        **result, "view": "performance", "dateRange": dates, "scope": scope, "groupBy": group_by, "asOfDate": cutoff,
+        "columns": columns or list(group_by) + list(DEFAULT_COLUMNS),
+        "sections": {
+            key: aggregate(write_scope, groups, dates, ordered=False)[0] for key, (write_scope, groups) in section_specs.items()
+        },
+        "filterOptions": {field: [{"value": val, "label": _display(field, val, labels)} for val in values] for field, values in options.items()},
+        "filterLabels": {field: {val: _display(field, val, labels) for val in values} for field, values in options.items()},
+        "coverage": coverage,
+        "snapshot": snapshot,
+        "queryEngine": "v6_v81_windowed",
+        "capabilities": {
+            "dimensions": DIMENSIONS,
+            "metrics": sorted(METRICS),
+            "adsDimensions": sorted(AD_DIMENSIONS),
+            "timePerspectives": {"revenue": "payment_date", "funnel": "marketing_cohort" if scope == "marketing" else "sale_cohort", "spend": "provider_date"},
+            "arpuDenominator": "cohort_paid_any",
+            "plBasis": "provider_spend_over_marketing_ads_channel_cash_receipts",
+            "definitions": {
+                "c1": "C1 (Reach) lấy Reach ngày từ Meta/TikTok theo quy ước ADR-0013 (cộng theo ngày khi xem nhiều ngày, chưa loại trùng người xem).",
+                "c2": "C2 (Click) lấy tổng lượt nhấp theo nền tảng theo quy ước ADR-0013; lượt click liên kết vẫn chọn xem độc lập.",
+                "l4": "Số contact có bằng chứng T2.1–T3 hoặc lịch test. Ánh xạ trạng thái vẫn cần xác nhận.",
+                "l8_per_l6": "Tỷ lệ giao nhau các contact có bằng chứng đồng thời cả L6 và L8 trong kỳ (không suy diễn mốc L6 bị thiếu từ snapshot L8).",
+                "c3_per_c2b": "Tỷ số giữa số C3 duy nhất và số lượt nhắn trong kỳ, hai phép đếm độc lập.",
+                "unattributed_revenue": "Học phí thực thu chưa có liên kết quảng cáo đã xác minh.",
+            },
+        },
+    }

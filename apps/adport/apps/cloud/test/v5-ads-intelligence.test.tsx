@@ -127,8 +127,10 @@ describe('V5.0 Meta & TikTok Ads Intelligence catalog & UI', () => {
         initialTo="2026-12-07"
       />,
     );
-    expect(overviewHtml).toContain('Tổng quan Hiệu quả Quảng cáo Meta &amp; TikTok');
-    expect(overviewHtml).toContain('Biểu đồ xu hướng theo ngày');
+    expect(overviewHtml).toMatch(/<h1\b[^>]*>Tổng quan hiệu quả Marketing &amp; Sale<\/h1>/);
+    expect(overviewHtml).toMatch(/<h2\b[^>]*>Hiệu quả kinh doanh<\/h2>/);
+    expect(overviewHtml).toMatch(/<h2\b[^>]*>Xu hướng hiệu quả<\/h2>/);
+    expect(overviewHtml).toMatch(/<a\b[^>]*\shref="\/dashboard\/marcom\/bi"[^>]*>Mở báo cáo kinh doanh<\/a>/);
     expect(overviewHtml).toContain('v7-ai-inline-btn');
 
     const reportsHtml = renderToStaticMarkup(

@@ -1,6 +1,8 @@
 """Focused regression tests for apps/web/server.py and provider operation error propagation."""
 
+import csv
 from decimal import Decimal
+import io
 from http.server import ThreadingHTTPServer
 import json
 import os
@@ -42,6 +44,84 @@ def request_json(url, method="GET", headers=None, body=None):
     except HTTPError as exc:
         with exc:
             return exc.code, json.loads(exc.read().decode())
+
+
+class V81ScopedAdsBridgeTests(unittest.TestCase):
+    def setUp(self):
+        self.httpd, self.base = start_server()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+        env = patch.dict(os.environ, {
+            "MARCOM_REPORTING_TOKEN": "rep-token",
+            "MARCOM_REPORTING_READ_TOKEN": "read-token",
+            "MARCOM_REPORTING_TENANT": TENANT,
+        })
+        env.start()
+        self.addCleanup(env.stop)
+        self.headers = {"Authorization": "Bearer rep-token", "Content-Type": "application/json"}
+        self.payload = {
+            "tenant": TENANT,
+            "dateRange": {"from": "2026-12-01", "to": "2026-12-02"},
+            "compareRange": {"from": "2026-11-29", "to": "2026-11-30"},
+            "entityLevel": "ad",
+            "reportScope": {"scope": "marketing", "groupBy": ["marketer"], "selection": {"marketer": "fixture"}},
+            "columns": ["name", "spend", "cost_per_c3"],
+        }
+
+    def test_scoped_query_and_export_share_membership_and_hide_unallocated_cost(self):
+        ad_key = "meta|account|ad"
+        performance = {
+            "detailScope": {"adKeys": [ad_key], "unlinked": {}},
+            "detailRows": {ad_key: {"c3": 3, "cost_per_c3": None}},
+            "snapshot": "fixture-snapshot",
+            "spendBasis": None,
+        }
+
+        def fake_ads(token, tenant, payload, *, ad_membership, prepare_rows):
+            self.assertEqual((token, tenant), ("read-token", TENANT))
+            self.assertEqual(ad_membership, {ad_key})
+            self.assertIsNone(payload["compareRange"])
+            report = {
+                "groupBy": "entity", "entityLevel": "ad", "dateRange": payload["dateRange"],
+                "rows": [{"provider": "meta", "account_id": "account", "entity_id": "ad", "name": "Fixture ad", "spend": 50}],
+                "totals": {"spend": 50}, "timeSeries": [{"spend": 50}], "currencyBreakdown": {"VND": {"spend": 50}},
+            }
+            prepare_rows(report)
+            return report
+
+        body = json.dumps(self.payload).encode()
+        with patch.object(server, "query_v6_bi", return_value=performance) as bi, \
+             patch.object(server, "query_v5_ads", side_effect=fake_ads) as ads:
+            status, report = request_json(f"{self.base}/reporting/v5/query", "POST", self.headers, body)
+            self.assertEqual(status, 200)
+            self.assertEqual(report["reportDetail"], {"unlinked": {}, "snapshot": "fixture-snapshot", "allocatedCost": False})
+            self.assertEqual(report["rows"][0]["c3"], 3)
+            self.assertIsNone(report["rows"][0]["cost_per_c3"])
+            for row in (report["rows"][0], report["totals"], report["timeSeries"][0], report["currencyBreakdown"]["VND"]):
+                self.assertIsNone(row["spend"])
+            req = Request(f"{self.base}/reporting/v5/export", data=body, headers=self.headers, method="POST")
+            with urlopen(req, timeout=5) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers.get_content_type(), "text/csv")
+                rows = list(csv.reader(io.StringIO(response.read().decode("utf-8-sig"))))
+            self.assertEqual(rows[1], ["Fixture ad", "", ""])
+            self.assertTrue(ads.call_args.args[2]["exportAll"])
+            self.assertEqual(bi.call_count, 2)
+            for call in bi.call_args_list:
+                token, tenant, params = call.args
+                self.assertEqual((token, tenant), ("read-token", TENANT))
+                self.assertEqual(params["view"], "performance")
+                self.assertEqual(params["detailLevel"], "ad")
+                self.assertEqual(params["detailSelection"], self.payload["reportScope"]["selection"])
+
+    def test_other_tenant_never_reaches_reporting_engines(self):
+        body = json.dumps({**self.payload, "tenant": str(UUID(int=0x3001))}).encode()
+        with patch.object(server, "query_ads_workspace") as workspace:
+            for suffix in ("query", "export"):
+                with self.subTest(suffix=suffix):
+                    status, _ = request_json(f"{self.base}/reporting/v5/{suffix}", "POST", self.headers, body)
+                    self.assertEqual(status, 403)
+            workspace.assert_not_called()
 
 
 class ReportingSummarySpendAggregationTests(unittest.TestCase):

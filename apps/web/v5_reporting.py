@@ -16,6 +16,7 @@ from uuid import UUID
 from xml.sax.saxutils import escape as xml_escape
 
 from csv_import import supabase_request
+from v81_kpi import KPI_BANDS, KPI_COLORS, KPI_STATUS_LABELS
 
 VALID_PLATFORMS = ("meta", "tiktok")
 VALID_ENTITY_LEVELS = ("account", "campaign", "adset", "ad", "creative")
@@ -154,6 +155,9 @@ COLUMN_LABELS = {
     "add_to_cart": "Add to Cart",
     "initiate_checkout": "Initiate Checkout",
     "associated_ads_count": "Ads Using Creative",
+    "pl_pct": "PL (%)",
+    "cost_per_c2b": "Giá C2B (VND)",
+    "cost_per_c3": "Giá C3 (VND)",
 }
 
 
@@ -328,6 +332,9 @@ def finalize_metrics(bucket: dict) -> dict:
     currencies = sorted(bucket["currencies"])
     out["currency"] = currencies[0] if len(currencies) == 1 else ("MIXED" if len(currencies) > 1 else "VND")
     out["currencies"] = currencies
+    if len(currencies) > 1 or "MIXED" in currencies:
+        for key in ("spend", "conversion_value", "cpm", "cpc", "cost_per_lpv", "cpa", "roas", "aov", "cpl", "cost_per_message"):
+            out[key] = None
     return out
 
 
@@ -498,7 +505,7 @@ def _sort_rows(rows: list[dict], sort_field: str, direction: str) -> list[dict]:
     return non_null + nulls
 
 
-def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None) -> dict:
+def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None, *, ad_membership=None, prepare_rows=None) -> dict:
     """Unified V5 reporting query engine for all dashboards, explorer tabs, reports, creatives, and exports."""
     fetch = fetcher or fetch_paginated
 
@@ -560,7 +567,7 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None) -> dict:
 
     # Fetch entity metadata for accounts + target entity level (plus ads & creatives when creative level)
     entity_levels_needed = {"account", entity_level}
-    if entity_level == "creative":
+    if entity_level == "creative" or ad_membership is not None:
         entity_levels_needed.add("ad")
     ent_filters = dict(base_filters)
     ent_filters["entity_level"] = f"in.({','.join(sorted(entity_levels_needed))})"
@@ -601,6 +608,8 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None) -> dict:
 
     # Filter entities by parentFilter (hierarchical drill-down)
     def entity_matches_parent(er: dict) -> bool:
+        if parent_filter.get("adId") and er.get("entity_id") != str(parent_filter["adId"]):
+            return False
         if parent_filter.get("accountId") and er.get("account_id") != str(parent_filter["accountId"]):
             return False
         if parent_filter.get("provider") and er.get("provider") != str(parent_filter["provider"]):
@@ -613,9 +622,11 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None) -> dict:
             return False
         return True
 
-    fact_level = "ad" if entity_level == "creative" else entity_level
+    fact_level = "ad" if entity_level == "creative" or ad_membership is not None else entity_level
 
     def load_facts(d_from: str, d_to: str) -> list[dict]:
+        if ad_membership is not None and not ad_membership:
+            return []
         if group_by in PROVIDER_BREAKDOWNS:
             b_filters = dict(base_filters)
             b_filters["breakdown_type"] = f"eq.{group_by}"
@@ -723,8 +734,23 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None) -> dict:
             prov = fr["provider"]
             acc = fr["account_id"]
             eid = fr["entity_id"]
+            if ad_membership is not None:
+                if f"{prov}|{acc}|{eid}" not in ad_membership:
+                    continue
+                ad_meta = ads_by_key.get((prov, acc, eid), {})
+                if not entity_matches_parent(ad_meta or {"provider": prov, "account_id": acc, "entity_id": eid}):
+                    continue
+                eid = {
+                    "account": acc,
+                    "campaign": ad_meta.get("parent_campaign_id"),
+                    "adset": ad_meta.get("parent_adset_id"),
+                    "ad": eid,
+                    "creative": eid,
+                }[entity_level]
+                if not eid:
+                    continue
             meta = resolve_meta(prov, acc, eid)
-            if not entity_matches_parent(meta):
+            if ad_membership is None and not entity_matches_parent(meta):
                 continue
 
             rdate = str(fr.get("report_date") or "")
@@ -784,7 +810,7 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None) -> dict:
             _accumulate(currency_buckets[curr_key], fr)
 
         # Include entities that exist in ad_entities even if they had 0 spend rows in the selected range
-        if include_zero_entities and group_by == "entity":
+        if include_zero_entities and group_by == "entity" and ad_membership is None:
             entity_source = creatives_by_key if entity_level == "creative" else entities_by_key
             for (prov, acc, eid), er in entity_source.items():
                 meta = resolve_meta(prov, acc, eid)
@@ -823,6 +849,9 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None) -> dict:
     cmp_by_key = {r["_bucket_key"]: r for r in cmp_rows}
 
     # Apply search & multi-condition filters
+    if prepare_rows:
+        prepare_rows({"entityLevel": entity_level, "groupBy": group_by,
+                      "dateRange": {"from": date_from, "to": date_to}, "rows": rows})
     filtered_rows = apply_filters(rows, filters, search)
 
     # Compute accurate summary totals strictly across the filtered rows!
@@ -947,7 +976,7 @@ def export_v5_csv(report: dict, columns: list[str] | None = None) -> bytes:
     cols = _export_columns(report, columns)
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow([COLUMN_LABELS.get(c, c) for c in cols])
+    writer.writerow(_export_labels(report, cols))
     for row in rows:
         writer.writerow([_csv_cell(row.get(c)) for c in cols])
     # Append totals row
@@ -956,7 +985,7 @@ def export_v5_csv(report: dict, columns: list[str] | None = None) -> bytes:
         total_row = []
         for idx, c in enumerate(cols):
             if idx == 0:
-                total_row.append(f"TOTAL ({len(rows)} rows)")
+                total_row.append(_export_total_label(report, len(rows)))
             elif c in totals and c not in ("provider", "account_id", "entity_id", "name", "status"):
                 total_row.append(_csv_cell(totals.get(c)))
             else:
@@ -968,6 +997,15 @@ def export_v5_csv(report: dict, columns: list[str] | None = None) -> bytes:
 def _export_columns(report: dict, columns: list[str] | None) -> list[str]:
     requested = columns or _default_export_columns(report.get("entityLevel", "campaign"), report.get("groupBy", "entity"))
     return list(dict.fromkeys("reach" if column == "reach_daily_sum" else column for column in requested))
+
+
+def _export_labels(report, columns):
+    labels = report.get("columnLabels") or {}
+    return [labels.get(column) or COLUMN_LABELS.get(column, column) for column in columns]
+
+
+def _export_total_label(report, row_count):
+    return report.get("totalLabel") or f"TOTAL ({row_count} rows)"
 
 
 def _default_export_columns(entity_level: str, group_by: str) -> list[str]:
@@ -993,8 +1031,8 @@ def _default_export_columns(entity_level: str, group_by: str) -> list[str]:
 def _csv_cell(val) -> str:
     if val is None:
         return ""
-    if isinstance(val, float):
-        return f"{val:.6f}".rstrip("0").rstrip(".")
+    if isinstance(val, str) and val.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + val
     return str(val)
 
 
@@ -1007,7 +1045,20 @@ def _excel_col_letter(idx: int) -> str:
     return res
 
 
-def _build_sheet_xml(headers: list[str], data_rows: list[list]) -> str:
+# Styles 0 and 1 are the default and the header. Each palette pair then gets two
+# styles, one percent and one VND, so the cell stays numeric in the workbook.
+_XLSX_KPI_PALETTES = list(dict.fromkeys(KPI_COLORS.values()))
+_XLSX_DATE_STYLE = 2 + 2 * len(_XLSX_KPI_PALETTES)
+
+
+def _xlsx_kpi_style(metric, evaluation):
+    palette = KPI_COLORS.get((evaluation or {}).get("status"))
+    if palette is None or metric not in KPI_BANDS:
+        return 0
+    return 2 + 2 * _XLSX_KPI_PALETTES.index(palette) + (metric != "pl_pct")
+
+
+def _build_sheet_xml(headers: list[str], data_rows: list[list], cell_styles=None) -> str:
     lines = [
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
@@ -1023,13 +1074,20 @@ def _build_sheet_xml(headers: list[str], data_rows: list[list]) -> str:
     for ri, row in enumerate(data_rows, start=2):
         lines.append(f'<row r="{ri}">')
         for ci, val in enumerate(row):
-            if val is None or val == "":
-                continue
+            style = (cell_styles or {}).get((ri - 2, ci), 0)
+            if type(val) is date:
+                style = _XLSX_DATE_STYLE
+                val = (val - date(1899, 12, 30)).days
+            attrs = f' s="{style}"' if style else ""
             ref = f"{_excel_col_letter(ci)}{ri}"
-            if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
-                lines.append(f'<c r="{ref}"><v>{val}</v></c>')
+            if val is None or val == "":
+                if style:
+                    lines.append(f'<c r="{ref}"{attrs}/>')
+                continue
+            if isinstance(val, (int, float, Decimal)) and not isinstance(val, bool) and math.isfinite(val):
+                lines.append(f'<c r="{ref}"{attrs}><v>{val}</v></c>')
             else:
-                lines.append(f'<c r="{ref}" t="inlineStr"><is><t>{xml_escape(str(val))}</t></is></c>')
+                lines.append(f'<c r="{ref}" t="inlineStr"{attrs}><is><t>{xml_escape(str(val))}</t></is></c>')
         lines.append("</row>")
 
     lines.append("</sheetData></worksheet>")
@@ -1040,37 +1098,73 @@ def export_v5_xlsx(report: dict, columns: list[str] | None = None, report_title:
     """Pure-stdlib OOXML .xlsx generator (zero external dependencies) with Report Data + Metadata sheets."""
     rows = report.get("rows") or []
     cols = _export_columns(report, columns)
-    headers = [COLUMN_LABELS.get(c, c) for c in cols]
-    data_rows = [[row.get(c) for c in cols] for row in rows]
+    headers = _export_labels(report, cols)
+    id_fields = {column for column in cols if column == "id" or column.endswith("_id")}
+
+    def export_value(field, value):
+        if value is None:
+            return None
+        if field in id_fields:
+            return str(value)
+        if field in ("date", "report_date") and isinstance(value, str):
+            try:
+                return date.fromisoformat(value)
+            except ValueError:
+                return value
+        return value
+
+    data_rows = [[export_value(c, row.get(c)) for c in cols] for row in rows]
 
     totals = report.get("totals") or {}
     if rows:
         total_row = []
         for idx, c in enumerate(cols):
             if idx == 0:
-                total_row.append(f"TOTAL ({len(rows)} rows)")
+                total_row.append(_export_total_label(report, len(rows)))
             elif c in totals and c not in ("provider", "account_id", "entity_id", "name", "status"):
                 total_row.append(totals.get(c))
             else:
                 total_row.append("")
         data_rows.append(total_row)
 
-    meta_headers = ["Property", "Value"]
+    meta_headers = ["Thuộc tính", "Giá trị"]
     dr = report.get("dateRange") or {}
     meta_rows = [
-        ["Report Title", report_title],
-        ["Generated At (UTC)", datetime.now(timezone.utc).isoformat()],
-        ["Entity Level", report.get("entityLevel", "")],
-        ["Group By", report.get("groupBy", "")],
-        ["Platforms", ", ".join(report.get("platforms") or [])],
-        ["Date Range", f"{dr.get('from', '')} to {dr.get('to', '')}"],
-        ["Total Matching Rows", len(rows)],
-        ["Currency", totals.get("currency", "VND")],
-        ["Source Provenance", "verified_live (PostgreSQL Data Engine)"],
-        ["Revenue Notice", "Conversion values are platform-reported, separate from settled revenue."],
+        ["Báo cáo", report_title],
+        ["Thời điểm xuất (UTC)", datetime.now(timezone.utc).isoformat()],
+        ["Cấp báo cáo", report.get("entityLevel", "")],
+        ["Nhóm", report.get("groupBy", "")],
+        ["Nền tảng", ", ".join(report.get("platforms") or [])],
+        ["Khoảng ngày", f"{dr.get('from', '')} – {dr.get('to', '')}"],
+        ["Số dòng xuất", len(rows)],
+        ["Số dòng phù hợp", (report.get("pagination") or {}).get("totalRows", len(rows))],
+        ["Tiền tệ", totals.get("currency")],
+        ["Nguồn", report.get("sourceType")],
+        ["Phiên dữ liệu", report.get("snapshot")],
+        ["Góc nhìn thời gian", report.get("timePerspective")],
+        ["Doanh thu", "Học phí thực thu và giá trị chuyển đổi nền tảng được báo cáo riêng."],
     ]
+    styles = {}
+    status_rows = []
+    status_cols = [c for c in cols if c in KPI_BANDS]
+    for ri, row in enumerate([*rows, totals] if rows else rows):
+        evaluations = row.get("kpi") or {}
+        status_row = [ri + 2]
+        for ci, metric in enumerate(cols):
+            evaluation = evaluations.get(metric)
+            if metric in KPI_BANDS:
+                status_row.append((evaluation or {}).get("label") or KPI_STATUS_LABELS.get((evaluation or {}).get("status")))
+            style = _xlsx_kpi_style(metric, evaluation)
+            if style and (ri < len(rows) or ci > 0):
+                styles[(ri, ci)] = style
+        if evaluations:
+            status_rows.append(status_row)
 
-    sheet1_xml = _build_sheet_xml(headers, data_rows)
+    if status_rows:
+        meta_rows += [["Màu KPI", "Xanh: Đạt · Vàng: Theo dõi · Đỏ: Vượt ngưỡng · Xám: Chưa đánh giá"],
+                      [], ["Dòng dữ liệu", *_export_labels(report, status_cols)], *status_rows]
+
+    sheet1_xml = _build_sheet_xml(headers, data_rows, styles)
     sheet2_xml = _build_sheet_xml(meta_headers, meta_rows)
 
     content_types = (
@@ -1107,20 +1201,31 @@ def export_v5_xlsx(report: dict, columns: list[str] | None = None, report_title:
         '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
         "</Relationships>"
     )
+    palette_fonts = "".join(f'<font><sz val="11"/><color rgb="FF{fg}"/><name val="Calibri"/></font>'
+                            for _, fg in _XLSX_KPI_PALETTES)
+    palette_fills = "".join(f'<fill><patternFill patternType="solid"><fgColor rgb="FF{bg}"/><bgColor indexed="64"/></patternFill></fill>'
+                            for bg, _ in _XLSX_KPI_PALETTES)
+    palette_styles = "".join(
+        f'<xf numFmtId="{num_fmt}" fontId="{idx}" fillId="{idx}" borderId="0" xfId="0" applyFont="1" applyFill="1" applyNumberFormat="1"/>'
+        for idx, _ in enumerate(_XLSX_KPI_PALETTES, start=2) for num_fmt in (164, 165)
+    )
     styles_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-        '<fonts count="2">'
+        '<numFmts count="3"><numFmt numFmtId="164" formatCode="0.00%"/><numFmt numFmtId="165" formatCode="#,##0.## &quot;₫&quot;"/><numFmt numFmtId="166" formatCode="dd/mm/yyyy"/></numFmts>'
+        f'<fonts count="{2 + len(_XLSX_KPI_PALETTES)}">'
         '<font><sz val="11"/><name val="Calibri"/></font>'
         '<font><b/><sz val="11"/><name val="Calibri"/></font>'
-        "</fonts>"
-        '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+        f'{palette_fonts}</fonts>'
+        f'<fills count="{2 + len(_XLSX_KPI_PALETTES)}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>{palette_fills}</fills>'
         '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
         '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-        '<cellXfs count="2">'
+        f'<cellXfs count="{_XLSX_DATE_STYLE + 1}">'
         '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
         '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
-        "</cellXfs></styleSheet>"
+        f'{palette_styles}'
+        '<xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+        '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'
     )
 
     out = io.BytesIO()

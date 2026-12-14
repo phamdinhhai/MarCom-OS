@@ -14,6 +14,7 @@ from typing import Any
 
 from csv_import import supabase_request
 from v5_reporting import fetch_paginated, query_v5_ads
+from v81_kpi import KPI_BANDS, attach_kpis
 
 
 def _to_float(val: Any) -> float | None:
@@ -70,26 +71,48 @@ def compute_data_readiness(coverage: dict[str, Any], sources: list[dict[str, Any
     if not sources or mapping_rate < 0.05:
         level = "insufficient"
         label = "Chưa đủ độ tin cậy tự động hóa"
-        auto_safe = False
     elif stale_sources or mapping_rate < 0.40:
         level = "partial"
         label = "Đủ cho phân tích · Cần xác nhận thủ công"
-        auto_safe = False
     else:
         level = "ready"
         label = "Sẵn sàng tối ưu dữ liệu"
-        auto_safe = True
 
     return {
         "level": level,
         "label": label,
-        "safeForAutoMutation": auto_safe,
+        "safeForAutoMutation": False,
         "contactMappingRate": mapping_rate,
         "paymentAllocationRate": alloc_rate,
         "ambiguousHeldBackAmount": ambiguous_amt,
         "staleSources": stale_sources,
         "reasons": reasons,
     }
+
+
+def _attach_campaign_business_report(token, tenant, ads_report, fetcher=None):
+    from v6_bi_engine import query_v6_bi
+
+    rows = ads_report.get("rows") or []
+    if not rows:
+        return
+    dates = ads_report["dateRange"]
+    report = query_v6_bi(token, tenant, {
+        "view": "performance", "scope": "marketing", "dateRange": dates,
+        "filters": {"platform": ads_report["platforms"]},
+        "groupBy": ["campaign"], "detailLevel": "campaign",
+        "pagination": {"page": 1, "pageSize": 1},
+    }, fetcher=fetcher)
+    details = report.get("detailRows") or {}
+    for row in rows:
+        key = "|".join(str(row.get(field) or "") for field in ("provider", "account_id", "entity_id"))
+        values = details.get(key)
+        if values is None:
+            attach_kpis(row, date_range=dates)
+            continue
+        for field in ("c2b", "c3", "l2_per_c3", "l4", "l8", "paid_any", "collected_revenue",
+                      "business_roas", "cost_per_c2b", "cost_per_c3", "pl_pct", "kpi"):
+            row[field] = values.get(field)
 
 
 def build_v7_optimization_diagnosis(
@@ -102,7 +125,6 @@ def build_v7_optimization_diagnosis(
     with peer-group anomaly detection, structured V7 recommendation contracts, and separate performance vs confidence scores.
     """
     from v6_advanced import query_v6_mapping_coverage
-    from v6_bi_engine import enrich_ads_with_business_metrics
 
     fetch = fetcher or fetch_paginated
     req = req or {}
@@ -122,7 +144,7 @@ def build_v7_optimization_diagnosis(
         },
         fetcher=fetch,
     )
-    enrich_ads_with_business_metrics(token, tenant, ads_res, fetcher=fetcher)
+    _attach_campaign_business_report(token, tenant, ads_res, fetcher=fetcher)
 
     coverage = query_v6_mapping_coverage(token, tenant, {"dateRange": {"from": date_from, "to": date_to}}, fetcher=fetcher)
     sources = fetch(
@@ -185,11 +207,11 @@ def build_v7_optimization_diagnosis(
         seen_dedup.add(dedup_key)
         plat = str(row.get("provider") or "tiktok")
         eid = str(row.get("entity_id") or "portfolio")
-        spend = _to_float(row.get("spend")) or 0.0
-        c3 = int(_to_float(row.get("c3")) or 0)
-        l4 = int(_to_float(row.get("l4")) or 0)
-        l8 = int(_to_float(row.get("l8")) or 0)
-        rev = _to_float(row.get("collected_revenue")) or 0.0
+        spend = _to_float(row.get("spend"))
+        c3 = _to_float(row.get("c3"))
+        l4 = _to_float(row.get("l4"))
+        l8 = _to_float(row.get("l8"))
+        rev = _to_float(row.get("collected_revenue"))
         decision_queue.append({
             "dedupKey": dedup_key,
             "queueType": queue_type,
@@ -208,6 +230,7 @@ def build_v7_optimization_diagnosis(
                 "ctr": _to_float(row.get("ctr")),
                 "cpc": _to_float(row.get("cpc")),
                 "c3": c3,
+                "cost_per_c2b": _to_float(row.get("cost_per_c2b")),
                 "cost_per_c3": _to_float(row.get("cost_per_c3")),
                 "l2_per_c3": _to_float(row.get("l2_per_c3")),
                 "l4": l4,
@@ -217,9 +240,9 @@ def build_v7_optimization_diagnosis(
                 "pl_pct": _to_float(row.get("pl_pct")),
             },
             "applicableKpi": {
-                "cost_per_c3_target": kpi_map.get("cost_per_c3"),
                 "l2_per_c3_target": kpi_map.get("l2_per_c3"),
                 "business_roas_target": kpi_map.get("business_roas"),
+                **(row.get("kpi") or {}),
             },
             "comparisonBaseline": peer_medians.get(plat) or {},
             "sampleSize": {"spend": spend, "c3": c3, "l4": l4, "l8": l8},
@@ -247,7 +270,6 @@ def build_v7_optimization_diagnosis(
             }),
         })
 
-    target_cost_c3 = kpi_map.get("cost_per_c3") or 180000.0
     for r in rows:
         plat = str(r.get("provider") or "tiktok")
         eid = str(r.get("entity_id") or "")
@@ -255,7 +277,7 @@ def build_v7_optimization_diagnosis(
         spend = _to_float(r.get("spend")) or 0.0
         ctr = _to_float(r.get("ctr"))
         c3 = int(_to_float(r.get("c3")) or 0)
-        cost_c3 = _to_float(r.get("cost_per_c3"))
+        kpi = r.get("kpi") or {}
         l2_c3 = _to_float(r.get("l2_per_c3"))
         rev = _to_float(r.get("collected_revenue")) or 0.0
         broas = _to_float(r.get("business_roas"))
@@ -263,8 +285,8 @@ def build_v7_optimization_diagnosis(
         med_ctr = peer.get("median_ctr")
 
         # 1. Potential Waste (high spend with zero mapped C3 & zero conversions)
-        conv = _to_float(r.get("conversions")) or 0.0
-        if spend >= 1_500_000 and c3 == 0 and conv == 0:
+        conv = _to_float(r.get("conversions"))
+        if spend >= 1_500_000 and conv == 0 and (kpi.get("cost_per_c3") or {}).get("warning") == "NO_CONTACTS":
             push_item(
                 f"waste:{plat}:{eid}",
                 "potential_waste",
@@ -282,7 +304,7 @@ def build_v7_optimization_diagnosis(
             )
 
         # 2. High-Performing Scaling Candidate (verified Business ROAS >= 3.0x & C3 >= 20)
-        if broas is not None and broas >= 3.0 and c3 >= 20 and rev >= 15_000_000:
+        if broas is not None and broas >= 3.0 and c3 >= 20 and rev >= 15_000_000 and (kpi.get("pl_pct") or {}).get("status") == "GOOD":
             push_item(
                 f"scale:{plat}:{eid}",
                 "high_performing",
@@ -335,22 +357,30 @@ def build_v7_optimization_diagnosis(
                 "Cao (dữ liệu delivery trực tiếp từ nền tảng)",
             )
 
-        # 5. High Cost/C3 vs KPI target
-        if cost_c3 is not None and c3 >= 10 and cost_c3 > target_cost_c3 * 1.35:
+        # Diagnose the shared report signal, with an independent sample-size check.
+        for code, label, sample in (("cost_per_c3", "Giá C3", c3), ("cost_per_c2b", "Giá C2B", r.get("c2b")), ("pl_pct", "PL", r.get("paid_any"))):
+            signal = (kpi.get(code) or {}).get("status")
+            if signal not in ("WARNING", "BAD") or (_to_float(sample) or 0) < 10:
+                continue
+            band = kpi[code]
+            value = _to_float(r.get(code))
+            if value is None:
+                continue
+            observed = f"{value:.2%}" if band["unit"] == "fraction" else f"{value:,.0f} VND"
             push_item(
-                f"cost_c3:{plat}:{eid}",
+                f"{code}:{plat}:{eid}",
                 "conversion_deterioration",
-                "warning",
+                "warning" if signal == "BAD" else "info",
                 "contact_acquisition",
                 r,
-                f"Giá C3 vượt ngưỡng ({cost_c3:,.0f} VND vs mục tiêu {target_cost_c3:,.0f}): {name[:45]}",
-                ["Chi phí trên mỗi C3 xác thực cao hơn >35% so với KPI mục tiêu."],
-                "Kiểm tra chất lượng L4/L8 trước khi cắt giảm; nếu L8 thấp, xem xét giảm ngân sách 15–20%.",
-                "adjust_budget",
-                "Giả thuyết: kiểm soát Giá C3 giúp duy trì tỷ lệ PL% trong vùng mục tiêu.",
-                ["Cần đối chiếu độ chín cohort vì các contact mới có thể chưa chốt học phí."],
-                "Chi phí C3 cao",
-                "Trung bình–Cao (đủ mẫu >=10 C3)",
+                f"{label} {observed} · {band['label']} · {name[:45]}",
+                ["KPI được đánh giá theo ngưỡng có hiệu lực của báo cáo."],
+                "Đối chiếu chi phí, kết quả phễu và phạm vi gắn mã theo dõi.",
+                "review",
+                "Xác định phần chênh đến từ chi phí, chất lượng contact hay độ chín của cohort.",
+                ["Kết quả còn phụ thuộc độ mới và mức độ bao phủ nguồn."],
+                band["label"],
+                "Đã qua kiểm tra cỡ mẫu tối thiểu",
             )
 
     # Sort queue: critical -> warning -> opportunity
@@ -370,6 +400,11 @@ def build_v7_optimization_diagnosis(
             "conversionDeterioration": sum(1 for x in decision_queue if x["queueType"] == "conversion_deterioration"),
         },
         "decisionQueue": decision_queue[:40],
+        "kpiRows": [
+            {"name": row.get("name"), "entityId": row.get("entity_id"), "provider": row.get("provider"),
+             "currency": row.get("currency"), "kpi": row.get("kpi"), **{key: row.get(key) for key in KPI_BANDS}}
+            for row in rows
+        ],
         "disclaimer": "Phân tích so sánh quan sát trên dữ liệu thực tế; không khẳng định quan hệ nhân quả tuyệt đối. Điểm hiệu suất luôn tách biệt khỏi độ tin cậy dữ liệu.",
     }
 
@@ -383,8 +418,6 @@ def build_v7_budget_scenarios(
     """Generates explainable Budget Allocation Scenarios (Testing / Scaling / Reduction) grounded in live spend & business ROAS.
     Never fabricates projected revenue or assumes linear constant ROAS.
     """
-    from v6_bi_engine import enrich_ads_with_business_metrics
-
     fetch = fetcher or fetch_paginated
     req = req or {}
     today = datetime.now(timezone.utc).date()
@@ -405,7 +438,7 @@ def build_v7_budget_scenarios(
         },
         fetcher=fetch,
     )
-    enrich_ads_with_business_metrics(token, tenant, ads_res, fetcher=fetcher)
+    _attach_campaign_business_report(token, tenant, ads_res, fetcher=fetcher)
     saved_plans = fetch(
         token,
         "v_budget_plans",
@@ -416,9 +449,9 @@ def build_v7_budget_scenarios(
 
     rows = [r for r in (ads_res.get("rows") or []) if (_to_float(r.get("spend")) or 0.0) > 0]
     total_actual_spend = sum(_to_float(r.get("spend")) or 0.0 for r in rows)
-    base_budget = target_budget if (target_budget is not None and target_budget > 0) else max(total_actual_spend, 50_000_000.0)
+    base_budget = target_budget if (target_budget is not None and target_budget > 0) else total_actual_spend
 
-    by_platform: dict[str, dict[str, float]] = defaultdict(lambda: {"spend": 0.0, "c3": 0.0, "revenue": 0.0, "campaigns": 0})
+    by_platform: dict[str, dict[str, float]] = defaultdict(lambda: {"spend": 0.0, "campaigns": 0})
     delivery_by_platform: dict[str, list[dict]] = defaultdict(list)
     scaling_candidates = []
     reduction_candidates = []
@@ -427,14 +460,13 @@ def build_v7_budget_scenarios(
     for r in rows:
         plat = str(r.get("provider") or "unknown")
         sp = _to_float(r.get("spend")) or 0.0
-        c3 = _to_float(r.get("c3")) or 0.0
-        rev = _to_float(r.get("collected_revenue")) or 0.0
+        c3 = _to_float(r.get("c3"))
+        rev = _to_float(r.get("collected_revenue"))
         broas = _to_float(r.get("business_roas"))
         by_platform[plat]["spend"] += sp
-        by_platform[plat]["c3"] += c3
-        by_platform[plat]["revenue"] += rev
         by_platform[plat]["campaigns"] += 1
         delivery_by_platform[plat].append(r)
+        kpi = r.get("kpi") or {}
 
         entry = {
             "provider": plat,
@@ -445,14 +477,15 @@ def build_v7_budget_scenarios(
             "currentWindowSpend": sp,
             "reach": _to_float(r.get("reach")),
             "clicks": _to_float(r.get("clicks")),
-            "c3": int(c3),
+            "c3": int(c3) if c3 is not None else None,
             "cost_per_c3": _to_float(r.get("cost_per_c3")),
             "collected_revenue": rev,
             "business_roas": broas,
+            "kpi": kpi,
         }
-        if broas is not None and broas >= 2.5 and c3 >= 15:
+        if broas is not None and broas >= 2.5 and (c3 or 0) >= 15 and (kpi.get("pl_pct") or {}).get("status") == "GOOD":
             scaling_candidates.append({**entry, "suggestedDeltaPct": 15, "rationale": f"ROAS thực tế {broas:.2f}x với {int(c3)} C3 xác thực."})
-        elif sp >= 1_500_000 and c3 == 0:
+        elif sp >= 1_500_000 and (kpi.get("cost_per_c3") or {}).get("warning") == "NO_CONTACTS":
             reduction_candidates.append({**entry, "suggestedDeltaPct": -20, "rationale": "Chi phí cao nhưng chưa ghi nhận C3 xác thực trong kỳ."})
         elif sp < 1_500_000:
             testing_candidates.append({**entry, "suggestedDeltaPct": 0, "rationale": "Đang ở ngưỡng ngân sách thử nghiệm — tiếp tục thu thập cỡ mẫu."})
@@ -465,17 +498,19 @@ def build_v7_budget_scenarios(
 
     platform_allocations = []
     for plat, stats in sorted(by_platform.items()):
-        share = _safe_div(stats["spend"], total_actual_spend) or 0.5
+        share = _safe_div(stats["spend"], total_actual_spend)
+        platform_c3 = sum_reported_delivery(plat, "c3")
+        platform_revenue = sum_reported_delivery(plat, "collected_revenue")
         platform_allocations.append({
             "platform": plat,
             "actualSpend": stats["spend"],
             "reach": sum_reported_delivery(plat, "reach"),
             "clicks": sum_reported_delivery(plat, "clicks"),
             "actualShare": share,
-            "suggestedBudget": round(base_budget * share, 0),
-            "c3": int(stats["c3"]),
-            "collectedRevenue": stats["revenue"],
-            "observedBusinessRoas": _safe_div(stats["revenue"], stats["spend"]),
+            "suggestedBudget": round(base_budget * share, 0) if share is not None else None,
+            "c3": int(platform_c3) if platform_c3 is not None else None,
+            "collectedRevenue": platform_revenue,
+            "observedBusinessRoas": _safe_div(platform_revenue, stats["spend"]),
             "campaigns": int(stats["campaigns"]),
         })
 

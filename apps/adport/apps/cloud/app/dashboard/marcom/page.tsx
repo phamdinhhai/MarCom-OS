@@ -41,7 +41,7 @@ export default async function MarcomAnalyticsPage({
     let initialAdData = null;
     let initialPlatformData = null;
     if (v5Config) {
-      const base = { platforms: ['meta', 'tiktok'] as ['meta', 'tiktok'], dateRange: range };
+      const base = { platforms: ['meta', 'tiktok'] as ['meta', 'tiktok'], dateRange: range, includeBusinessMetrics: false };
       [initialAccountData, initialCampaignData, initialAdData, initialPlatformData] = await Promise.all([
         queryV5Ads(v5Config, { ...base, entityLevel: 'account', groupBy: 'entity', pagination: { page: 1, pageSize: 20 } }).catch(() => null),
         queryV5Ads(v5Config, { ...base, entityLevel: 'campaign', groupBy: 'entity', pagination: { page: 1, pageSize: 10 } }).catch(() => null),

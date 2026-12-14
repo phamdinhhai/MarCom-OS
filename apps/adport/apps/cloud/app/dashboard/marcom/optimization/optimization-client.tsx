@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { formatMetricValue } from '@/lib/cloud/ads-metric-catalog';
 import { PlatformBadge, StatusBadge } from '@/components/v5/ads-ui-primitives';
+import { KpiValue, type KpiEvaluations } from '@/components/v5/kpi-value';
 import { AskAiButton } from '@/components/v7/global-copilot';
 import { MarkdownView } from '@/components/v7/markdown-view';
 import { useGlobalAnalysis } from '@/lib/cloud/analysis-context';
@@ -85,10 +86,15 @@ export function OptimizationClient({
 
   // KPI Target form state
   const [kpiCode, setKpiCode] = useState('cost_per_c3');
-  const [kpiLabel, setKpiLabel] = useState('Mục tiêu Giá C3 (Kaiwa Nhật Bản)');
-  const [kpiVal, setKpiVal] = useState(150000);
-  const [kpiProduct, setKpiProduct] = useState('kaiwa');
-  const [kpiMarket, setKpiMarket] = useState('jp');
+  const [kpiLabel, setKpiLabel] = useState('');
+  const [kpiVal, setKpiVal] = useState('');
+  const [kpiWarningMax, setKpiWarningMax] = useState('');
+  const [kpiProduct, setKpiProduct] = useState('all');
+  const [kpiMarket, setKpiMarket] = useState('all');
+  const [kpiPlatform, setKpiPlatform] = useState('all');
+  const [kpiEffectiveFrom, setKpiEffectiveFrom] = useState('');
+  const [kpiEffectiveTo, setKpiEffectiveTo] = useState('');
+  const kpiUsesBands = ['cost_per_c3', 'cost_per_c2b', 'pl_pct'].includes(kpiCode);
 
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -402,7 +408,11 @@ export function OptimizationClient({
   const saveKpi = async () => {
     setBusy('save_kpi');
     setNotice(null);
+    setError(null);
     try {
+      if (!kpiVal.trim() || (kpiUsesBands && (!kpiWarningMax.trim() || Number(kpiWarningMax) < Number(kpiVal)))) {
+        throw new Error('Nhập ngưỡng hợp lệ. Cận trên phải lớn hơn hoặc bằng cận dưới.');
+      }
       const res = await fetch('/api/marcom/v6/optimization', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -413,16 +423,22 @@ export function OptimizationClient({
           item: {
             kpi_code: kpiCode,
             label: kpiLabel.trim() || kpiCode,
-            target_value: kpiVal,
+            target_value: Number(kpiVal),
+            ...(kpiUsesBands ? { warning_max: Number(kpiWarningMax) } : {}),
             comparison_op: kpiCode.includes('cost') || kpiCode === 'pl_pct' ? 'lte' : 'gte',
             unit: kpiCode.includes('cost') ? 'VND' : kpiCode.includes('roas') ? 'x' : '%',
             product_code: kpiProduct,
             market_code: kpiMarket,
-            platform: 'all',
+            platform: kpiPlatform,
+            effective_from: kpiEffectiveFrom || undefined,
+            effective_to: kpiEffectiveTo || undefined,
           },
         }),
       });
-      if (!res.ok) throw new Error('Không thể lưu mục tiêu KPI.');
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({})) as { error?: string };
+        throw new Error(body.error || 'Không thể lưu mục tiêu KPI.');
+      }
       setNotice(`Đã lưu mục tiêu KPI "${kpiLabel}".`);
       await reload();
     } catch (err) {
@@ -433,6 +449,10 @@ export function OptimizationClient({
   };
 
   const decisionQueue = (diagnosis?.decisionQueue as Array<Record<string, unknown>>) ?? [];
+  const kpiRows = (diagnosis?.kpiRows as Array<{
+    name: string; entityId: string; provider: string; currency: string; kpi: KpiEvaluations;
+    pl_pct?: number | null; cost_per_c2b?: number | null; cost_per_c3?: number | null;
+  }> | undefined) ?? [];
   const dataReadiness = (diagnosis?.dataReadiness as { level?: string; label?: string; contactMappingRate?: number; paymentAllocationRate?: number; reasons?: string[] }) ?? null;
   const recommendations = (data?.recommendations ?? []) as Array<Record<string, unknown>>;
   const rules = (data?.rules ?? []) as Array<Record<string, unknown>>;
@@ -588,6 +608,7 @@ export function OptimizationClient({
                 .slice(0, 15)
                 .map((item) => {
                   const metrics = (item.observedMetrics as Record<string, number | null>) ?? {};
+                  const evaluations = (item.applicableKpi as KpiEvaluations) ?? {};
                   const ent = ((item.affectedEntities as Array<{ entityId?: string; name?: string }>) ?? [])[0];
                   return (
                     <div
@@ -652,8 +673,10 @@ export function OptimizationClient({
                         <span>Chi tiêu <strong>{formatViVnd(metrics.spend)}</strong></span>
                         <span>C1 (Reach) <strong>{formatViNumber(metrics.reach)}</strong></span>
                         <span>C2 (Click) <strong>{formatViNumber(metrics.clicks)}</strong></span>
-                        <span>C3: <strong>{metrics.c3 ?? 0}</strong></span>
-                        <span>Giá C3: <strong>{formatViVnd(metrics.cost_per_c3)}</strong></span>
+                        <span>C3 <strong>{formatViNumber(metrics.c3)}</strong></span>
+                        <span>Giá C3 <KpiValue evaluation={evaluations.cost_per_c3}>{formatViVnd(metrics.cost_per_c3)}</KpiValue></span>
+                        <span>Giá C2B <KpiValue evaluation={evaluations.cost_per_c2b}>{formatViVnd(metrics.cost_per_c2b)}</KpiValue></span>
+                        <span>PL <KpiValue evaluation={evaluations.pl_pct}>{formatMetricValue('pl_pct', metrics.pl_pct, 'VND', 'vi')}</KpiValue></span>
                         <span>Thực thu: <strong>{formatViVnd(metrics.collected_revenue)}</strong></span>
                         <span>{tx('ROAS thực thu', 'Business ROAS')} <strong>{metrics.business_roas != null ? `${metrics.business_roas.toFixed(2)}x` : '—'}</strong></span>
                         <span style={{ color: '#92400e' }}>Độ tin cậy: <strong>{String(item.dataConfidence ?? '')}</strong></span>
@@ -672,6 +695,26 @@ export function OptimizationClient({
                     </div>
                   );
                 })
+            )}
+            {kpiRows.length > 0 && (
+              <details>
+                <summary>Chỉ số KPI của chiến dịch</summary>
+                <div className="v5-table-wrap">
+                  <table className="v5-table">
+                    <thead><tr><th>Chiến dịch</th><th>PL</th><th>Giá C2B</th><th>Giá C3</th></tr></thead>
+                    <tbody>{kpiRows.map((row) => (
+                      <tr key={`${row.provider}:${row.entityId}`}>
+                        <td><PlatformBadge platform={row.provider} /> {row.name}</td>
+                        {(['pl_pct', 'cost_per_c2b', 'cost_per_c3'] as const).map((metric) => (
+                          <td className="is-num" key={metric}>
+                            <KpiValue evaluation={row.kpi?.[metric]}>{formatMetricValue(metric, row[metric], row.currency || 'VND', 'vi')}</KpiValue>
+                          </td>
+                        ))}
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              </details>
             )}
           </section>
 
@@ -1010,10 +1053,11 @@ export function OptimizationClient({
       {/* TAB 5: KPI TARGETS */}
       {tab === 'kpi' && (
         <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <h2 style={{ margin: 0, fontSize: '1rem' }}>Quản lý Mục tiêu KPI (Không gắn cứng ngưỡng giả định)</h2>
+          <h2 style={{ margin: 0, fontSize: '1rem' }}>Quản lý mục tiêu KPI</h2>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <select value={kpiCode} onChange={(e) => setKpiCode(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
               <option value="cost_per_c3">Giá C3 (VND)</option>
+              <option value="cost_per_c2b">Giá C2B (VND)</option>
               <option value="l2_per_c3">Tỷ lệ L2/C3 (%)</option>
               <option value="l4_per_c3">Tỷ lệ L4/C3 (%)</option>
               <option value="l8_per_c3">Tỷ lệ L8/C3 (%)</option>
@@ -1021,12 +1065,20 @@ export function OptimizationClient({
               <option value="pl_pct">PL % (Chi phí / Thực thu)</option>
             </select>
             <input value={kpiLabel} onChange={(e) => setKpiLabel(e.target.value)} placeholder="Tên mục tiêu KPI" style={{ minWidth: 220, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
-            <input type="number" value={kpiVal} onChange={(e) => setKpiVal(Number(e.target.value))} style={{ width: 130, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
+            <input type="number" min="0" step="any" aria-label={kpiUsesBands ? 'Cận dưới vùng theo dõi' : 'Giá trị mục tiêu'} placeholder={kpiUsesBands ? 'Cận dưới' : 'Giá trị mục tiêu'} value={kpiVal} onChange={(e) => setKpiVal(e.target.value)} style={{ width: 130, padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }} />
+            {kpiUsesBands && <input type="number" min="0" step="any" aria-label="Cận trên vùng theo dõi" placeholder="Cận trên" value={kpiWarningMax} onChange={(e) => setKpiWarningMax(e.target.value)} style={{ width: 130 }} />}
             <select value={kpiProduct} onChange={(e) => setKpiProduct(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
               <option value="all">Tất cả sản phẩm</option>
               <option value="kaiwa">Kaiwa</option>
               <option value="jlpt">JLPT</option>
             </select>
+            <select aria-label="Nền tảng" value={kpiPlatform} onChange={(e) => setKpiPlatform(e.target.value)}>
+              <option value="all">Tất cả nền tảng</option>
+              <option value="meta">Meta Ads</option>
+              <option value="tiktok">TikTok Ads</option>
+            </select>
+            <label>Hiệu lực từ <input type="date" value={kpiEffectiveFrom} onChange={(e) => setKpiEffectiveFrom(e.target.value)} /></label>
+            <label>Đến ngày <input type="date" min={kpiEffectiveFrom || undefined} value={kpiEffectiveTo} onChange={(e) => setKpiEffectiveTo(e.target.value)} /></label>
             <select value={kpiMarket} onChange={(e) => setKpiMarket(e.target.value)} style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
               <option value="all">Tất cả thị trường</option>
               <option value="jp">Nhật Bản (JP)</option>
@@ -1043,9 +1095,9 @@ export function OptimizationClient({
                 <tr key={String(k.id)}>
                   <td><strong>{String(k.label)}</strong></td>
                   <td><code>{String(k.kpi_code)}</code></td>
-                  <td>{String(k.product_code).toUpperCase()} · {String(k.market_code).toUpperCase()}</td>
-                  <td className="is-num"><strong>{Number(k.target_value).toLocaleString('vi-VN')} {String(k.unit)}</strong></td>
-                  <td>{String(k.effective_from)}</td>
+                  <td>{[k.platform, k.product_code, k.market_code].filter((v) => v && v !== 'all').join(' · ') || 'Toàn bộ'}</td>
+                  <td className="is-num"><strong>{Number(k.target_value).toLocaleString('vi-VN')}{k.warning_max != null && `–${Number(k.warning_max).toLocaleString('vi-VN')}`} {String(k.unit)}</strong></td>
+                  <td>{[k.effective_from, k.effective_to].filter(Boolean).map((value) => String(value).split('-').reverse().join('/')).join(' – ')}</td>
                 </tr>
               ))}
             </tbody>

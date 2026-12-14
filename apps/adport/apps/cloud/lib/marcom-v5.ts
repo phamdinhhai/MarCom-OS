@@ -1,5 +1,6 @@
 import { marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
 import type { AdsEntityLevel, AdsPlatform, BreakdownKey, FilterCondition } from '@/lib/cloud/ads-metric-catalog';
+import type { BusinessContext, BusinessReport, Selection } from '@/lib/cloud/business-report';
 
 export interface V5QueryRequest {
   entityLevel: AdsEntityLevel;
@@ -23,6 +24,8 @@ export interface V5QueryRequest {
   sort?: { field: string; direction: 'asc' | 'desc' };
   pagination?: { page: number; pageSize: number };
   exportAll?: boolean;
+  includeBusinessMetrics?: boolean;
+  reportScope?: Omit<BusinessContext, 'dateRange'> & { selection: Selection[] };
 }
 
 export interface V5MetricDelta {
@@ -104,6 +107,8 @@ export interface V5QueryResponse {
     totalPages: number;
   };
   availableAccounts: V5AvailableAccount[];
+  reportDetail?: { unlinked: number; snapshot: string; allocatedCost: boolean };
+  reportFilterOptions?: BusinessReport['filterOptions'];
 }
 
 export interface V5SavedReport {

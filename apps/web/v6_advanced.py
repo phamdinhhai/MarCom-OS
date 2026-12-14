@@ -11,6 +11,7 @@ from typing import Any
 
 from csv_import import supabase_request
 from v5_reporting import export_v5_csv, export_v5_xlsx, fetch_paginated, query_v5_ads
+from v81_kpi import KPI_BANDS
 
 _RULE_EVAL_LOCK = threading.Lock()
 
@@ -286,7 +287,7 @@ def _evaluate_scheduled_v6_rules_locked(token: str, tenant: str, fetcher=None, r
         exceptions = set(str(x) for x in (scope.get("exclude_entity_ids") or []))
 
         uses_business_metric = any(
-            str(c.get("metric") or "") in ("c3", "cost_per_c3", "l2_per_c3", "l4", "cost_per_l4", "l8", "collected_revenue", "business_roas", "pl_pct")
+            str(c.get("metric") or "") in (*KPI_BANDS, "c3", "l2_per_c3", "l4", "cost_per_l4", "l8", "collected_revenue", "business_roas")
             for c in conditions if isinstance(c, dict)
         )
         if uses_business_metric and sheets_stale:
@@ -330,8 +331,16 @@ def _evaluate_scheduled_v6_rules_locked(token: str, tenant: str, fetcher=None, r
                 thresh = _to_float(cond.get("threshold"))
                 # Support KPI-relative conditions (e.g. kpi_multiplier: 1.5 against kpi_targets!)
                 kpi_mult = _to_float(cond.get("kpi_multiplier"))
-                if kpi_mult is not None and kpi_by_code.get(mk) is not None:
-                    thresh = kpi_by_code[mk] * kpi_mult
+                if mk in KPI_BANDS:
+                    evaluation = (row.get("kpi") or {}).get(mk) or {}
+                    if evaluation.get("status") not in ("GOOD", "WARNING", "BAD"):
+                        cond_results.append(False)
+                        continue
+                    target = evaluation.get("lower")
+                else:
+                    target = kpi_by_code.get(mk)
+                if kpi_mult is not None:
+                    thresh = target * kpi_mult if target is not None else None
                 val = _to_float(row.get(mk))
                 if mk == "cpa" and val is None and spend >= min_spend and (_to_float(row.get("conversions")) or 0.0) == 0:
                     val = spend
@@ -540,7 +549,20 @@ def export_v6_bi_report(report: dict, export_format: str = "csv") -> tuple[bytes
     """Exports BI Hub rows as UTF-8 BOM CSV or pure-stdlib OOXML XLSX."""
     view = str(report.get("view") or "marketing")
     rows = report.get("rows") or []
-    if view == "sale":
+    column_labels = {}
+    total_label = None
+    if view == "performance":
+        from v81_performance import DIMENSIONS, EXPORT_COLUMN_LABELS
+        cols = report.get("columns") or []
+        column_labels = {**EXPORT_COLUMN_LABELS, "report_scope": "Phạm vi"}
+        total_label = "Tổng toàn bộ phạm vi"
+        if not cols or cols[0] not in DIMENSIONS:
+            cols = ["report_scope", *cols]
+        rows = [
+            {**row, "report_scope": "Kết quả", **row.get("dimensionLabels", {})}
+            for row in rows
+        ]
+    elif view == "sale":
         cols = ["sale", "l1", "mkt_c3", "non_mkt", "l2", "l2_per_l1", "l3", "l4", "l4_per_l3", "l5", "l5_per_l4", "l6", "l7", "l8", "l8_per_l4", "paid_any", "cohort_revenue", "period_revenue"]
     elif view == "cohort":
         cols = ["cohort", "c3", "d1_paid_rate", "d7_paid_rate", "d14_paid_rate", "d30_paid_rate", "d30_revenue"]
@@ -558,14 +580,16 @@ def export_v6_bi_report(report: dict, export_format: str = "csv") -> tuple[bytes
         "groupBy": "entity",
         "platforms": ["meta", "tiktok"],
         "dateRange": report.get("dateRange") or {},
-        "totals": {"currency": "VND"},
+        "totals": report.get("summary") or {"currency": "VND"},
         "rows": rows,
+        "columnLabels": column_labels,
+        "totalLabel": total_label,
     }
     dr = report.get("dateRange") or {}
     slug = f"marcom-bi-{view}-{dr.get('from', 'start')}-to-{dr.get('to', 'end')}"
     if export_format == "xlsx":
         return (
-            export_v5_xlsx(wrapped, columns=cols, report_title=f"MarCom OS BI — {view.upper()}"),
+            export_v5_xlsx(wrapped, columns=cols, report_title="Hiệu quả kinh doanh" if view == "performance" else f"MarCom OS BI — {view.upper()}"),
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             f"{slug}.xlsx",
         )

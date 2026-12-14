@@ -10,6 +10,7 @@ import {
   type UnifiedChatMessage,
 } from '@/lib/cloud/ai-provider-hub';
 import { METRIC_MAP } from '@/lib/cloud/ads-metric-catalog';
+import { DIMENSIONS, REPORT_METRICS } from '@/lib/cloud/business-report';
 import { queryV5Ads, type V5EngineConfig } from '@/lib/marcom-v5';
 import {
   fetchV6Sources,
@@ -105,7 +106,54 @@ interface ToolDefinition {
   parameters: Record<string, unknown>;
 }
 
+const REPORT_DIMENSION_KEYS = Object.keys(DIMENSIONS);
+const REPORT_CONDITION = {
+  type: 'object',
+  properties: {
+    field: { type: 'string' },
+    operator: { type: 'string', enum: ['eq', 'neq', 'in', 'not_in', 'contains', 'starts_with', 'ends_with',
+      'is_empty', 'is_not_empty', 'gt', 'gte', 'lt', 'lte', 'between', 'status'] },
+    value: { anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'array', items: { anyOf: [{ type: 'string' }, { type: 'number' }] } }] },
+  },
+  required: ['field', 'operator'],
+};
+const reportGroup = (nested: boolean): Record<string, unknown> => ({
+  type: 'object',
+  properties: {
+    logic: { type: 'string', enum: ['AND', 'OR'] },
+    conditions: {
+      type: 'array',
+      items: nested ? { anyOf: [REPORT_CONDITION, reportGroup(false)] } : REPORT_CONDITION,
+    },
+  },
+  required: ['logic', 'conditions'],
+});
+
 const V6_AGENT_TOOLS: ToolDefinition[] = [
+  {
+    name: 'query_business_performance',
+    description: 'Đọc cùng báo cáo Analytics với giao diện. Mặc định dùng ngữ cảnh hiện tại. Điều kiện KPI và số chỉ áp dụng trên chỉ số tổng hợp của nhóm. PL dùng phân số (30% = 0.30). KPI status nhận GOOD, WARNING, BAD, UNAVAILABLE, INSUFFICIENT_DATA, NOT_APPLICABLE. Có thể đề nghị mở báo cáo với bảng Ads chi tiết.',
+    parameters: {
+      type: 'object',
+      properties: {
+        scope: { type: 'string', enum: ['marketing', 'sale_marketing', 'sale_all'] },
+        dateFrom: { type: 'string', description: 'YYYY-MM-DD' },
+        dateTo: { type: 'string', description: 'YYYY-MM-DD' },
+        groupBy: { type: 'array', items: { type: 'string', enum: REPORT_DIMENSION_KEYS } },
+        metrics: { type: 'array', items: { type: 'string', enum: REPORT_METRICS } },
+        filters: { type: 'object', properties: Object.fromEntries(REPORT_DIMENSION_KEYS.map((key) =>
+          [key, { type: 'array', items: { type: 'string' } }])), additionalProperties: false },
+        conditions: reportGroup(true),
+        metricConditions: reportGroup(true),
+        trend: { type: 'object', properties: {
+          grain: { type: 'string', enum: ['day', 'week', 'month'] },
+          groupBy: { type: 'array', items: { type: 'string', enum: REPORT_DIMENSION_KEYS } },
+          metrics: { type: 'array', items: { type: 'string', enum: REPORT_METRICS } },
+        } },
+        openReport: { type: 'boolean' },
+      },
+    },
+  },
   {
     name: 'query_ads_performance',
     description: 'Query live Meta & TikTok Ads performance joined with verified Business Funnel metrics (spend, clicks, CTR, C3, Cost/C3, L2/C3, L4, L8, collected_revenue, business_roas, pl_pct).',
@@ -376,13 +424,50 @@ async function executeAgentTool(
   config: V5EngineConfig,
   toolName: string,
   rawArgs: Record<string, unknown>,
-  defaults: { dateFrom: string; dateTo: string },
+  defaults: { dateFrom: string; dateTo: string; businessReport?: Record<string, unknown> },
   uiActions: CopilotUiAction[],
 ): Promise<{ result: unknown; summary: string }> {
   const dateFrom = typeof rawArgs.dateFrom === 'string' && rawArgs.dateFrom ? rawArgs.dateFrom : defaults.dateFrom;
   const dateTo = typeof rawArgs.dateTo === 'string' && rawArgs.dateTo ? rawArgs.dateTo : defaults.dateTo;
 
   switch (toolName) {
+    case 'query_business_performance': {
+      const previous = defaults.businessReport ?? {};
+      const context = {
+        dateRange: { from: dateFrom, to: dateTo },
+        scope: rawArgs.scope ?? previous.scope ?? 'marketing',
+        groupBy: rawArgs.groupBy ?? previous.groupBy ?? [],
+        filters: rawArgs.filters ?? previous.filters ?? {},
+        conditions: rawArgs.conditions ?? previous.conditions,
+        metricConditions: rawArgs.metricConditions ?? previous.metricConditions,
+      };
+      const metrics = Array.isArray(rawArgs.metrics) ? rawArgs.metrics.filter((key): key is string => typeof key === 'string' && REPORT_METRICS.includes(key))
+        : ['spend', 'collected_revenue', 'pl_pct', 'c2b', 'cost_per_c2b', 'c3', 'cost_per_c3', 'l4', 'l6', 'l8'];
+      const trend = rawArgs.trend;
+      const result = await queryV6Bi(config, { ...context, view: 'performance', trend, pagination: { page: 1, pageSize: 12 } });
+      const pick = (row: Record<string, unknown>) => Object.fromEntries(Object.entries(row).filter(([key]) =>
+        metrics.includes(key) || REPORT_DIMENSION_KEYS.includes(key) || ['kpi', 'currency', 'dimensionLabels', 'date', 'incompletePeriod'].includes(key)));
+      const rows = Array.isArray(result.rows) ? result.rows.map((row) => pick(row as Record<string, unknown>)) : [];
+      if (rawArgs.openReport === true) {
+        const query = new URLSearchParams({ 'bao-cao': JSON.stringify({
+          kind: 'business_performance_v81', context, metrics, trend,
+        }) });
+        uiActions.push({
+          id: `performance_${uiActions.length}`, kind: 'navigate', label: 'Mở báo cáo và chi tiết Ads',
+          description: 'Giữ nguyên phạm vi, chỉ số và điều kiện đã kiểm tra.',
+          payload: { path: `/dashboard/marcom/bi?${query.toString()}` },
+        });
+      }
+      return {
+        result: sanitizeForLlm({
+          summary: pick((result.summary ?? {}) as Record<string, unknown>), rows, pagination: result.pagination,
+          coverage: result.coverage, snapshot: result.snapshot,
+          trend: Array.isArray((result.trend as { rows?: unknown } | undefined)?.rows)
+            ? (result.trend as { rows: Record<string, unknown>[] }).rows.slice(0, 25).map(pick) : undefined,
+        }),
+        summary: `Đã đọc ${rows.length} nhóm báo cáo từ ${dateFrom} đến ${dateTo}.`,
+      };
+    }
     case 'query_ads_performance':
     case 'compare_entities': {
       const entityLevel = (rawArgs.entityLevel as 'account' | 'campaign' | 'adset' | 'ad' | 'creative') || 'campaign';
@@ -405,6 +490,8 @@ async function executeAgentTool(
         clicks: r.clicks,
         ctr: r.ctr,
         c3: r.c3,
+        c2b: r.c2b,
+        cost_per_c2b: r.cost_per_c2b,
         cost_per_c3: r.cost_per_c3,
         l2_per_c3: r.l2_per_c3,
         l4: r.l4,
@@ -413,6 +500,7 @@ async function executeAgentTool(
         collected_revenue: r.collected_revenue,
         business_roas: r.business_roas,
         pl_pct: r.pl_pct,
+        kpi: r.kpi,
       }));
       return {
         result: sanitizeForLlm({ entityLevel, dateRange: res.dateRange, totals: res.totals, rows: compactRows }),
@@ -674,8 +762,8 @@ NGUYÊN TẮC BẮT BUỘC:
 4. PHÂN BIỆT RÕ: Platform Conversions/ROAS (nền tảng báo cáo) vs Học phí thực thu (collected_revenue / business_roas); PHÂN BIỆT L8 (đóng đủ học phí) vs paid_any (L7 đóng một phần + L8 đóng đủ).
 5. KHÔNG phân bổ doanh thu từ mã tracking mơ hồ (ambiguous); nêu rõ Data Readiness & tỷ lệ Tracking Coverage khi đưa ra khuyến nghị.
 6. KHÔNG đề xuất chỉnh ngân sách ở cấp "ad" (chỉ chỉnh ở cấp "campaign" hoặc "adset"). KHÔNG bao giờ nói rằng đã thực thi thay đổi live lên Meta/TikTok.
-7. Khi người dùng yêu cầu lọc báo cáo, bật/tắt cột, mở trang khác, soạn quy tắc tự động, hoặc xem trước hành động — HÃY gọi các tool ui_set_filters / ui_set_columns / ui_navigate / ui_draft_rule / ui_preview_action tương ứng để giao diện hiện nút áp dụng 1 chạm!
-8. Trình bày gọn gàng theo cấu trúc:
+7. Dùng query_business_performance cho các câu hỏi về báo cáo kinh doanh, nhân sự, Page, tổng hợp, hoặc KPI màu. Khi Chủ sở hữu muốn xem kết quả trên giao diện, bật openReport để dùng cùng phạm vi và điều kiện với kết quả công cụ. Với yêu cầu điều hướng, quy tắc nháp hoặc xem trước thao tác khác, dùng công cụ giao diện tương ứng.
+9. Trình bày gọn gàng theo cấu trúc:
    - **Tóm tắt chính** (dẫn số liệu thật từ tool)
    - **Chẩn đoán nguyên nhân & Điểm nghẽn** (Ads vs Chất lượng C3 vs Sale vs Tracking Coverage)
    - **Khuyến nghị hành động** (kèm giả thuyết kỳ vọng, rủi ro và yêu cầu xác nhận Chủ sở hữu).`;
@@ -693,7 +781,7 @@ async function runUnifiedProviderLoop(
   profile: ResolvedAiRuntimeProfile,
   question: string,
   config: V5EngineConfig,
-  defaults: { dateFrom: string; dateTo: string },
+  defaults: { dateFrom: string; dateTo: string; businessReport?: Record<string, unknown> },
   contextSummary: string,
   historyMessages: Array<{ role: 'user' | 'assistant'; content: string }>,
   fallbackUsed: boolean,
@@ -816,6 +904,12 @@ export async function runLiveV6AiAgent(
   const defaultTo = input.dateTo || ctxRange?.to || today.toISOString().slice(0, 10);
   const fromDt = new Date(today.getTime() - 29 * 86_400_000);
   const defaultFrom = input.dateFrom || ctxRange?.from || fromDt.toISOString().slice(0, 10);
+  const businessReport = input.context?.businessReport;
+  const defaults = {
+    dateFrom: defaultFrom, dateTo: defaultTo,
+    businessReport: businessReport && typeof businessReport === 'object' && !Array.isArray(businessReport)
+      ? businessReport as Record<string, unknown> : undefined,
+  };
   const contextSummary = JSON.stringify(sanitizeForLlm(input.context ?? { currentPage: '/dashboard/marcom' })).slice(0, 2200);
   const history = Array.isArray(input.conversationHistory) ? input.conversationHistory : [];
 
@@ -859,7 +953,7 @@ export async function runLiveV6AiAgent(
       primary,
       question,
       config,
-      { dateFrom: defaultFrom, dateTo: defaultTo },
+      defaults,
       contextSummary,
       history,
       false,
@@ -873,7 +967,7 @@ export async function runLiveV6AiAgent(
           fallback,
           question,
           config,
-          { dateFrom: defaultFrom, dateTo: defaultTo },
+          defaults,
           contextSummary,
           history,
           true,

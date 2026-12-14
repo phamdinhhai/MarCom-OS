@@ -1,0 +1,31 @@
+.value {
+  display: inline-block;
+  border-radius: 0.25rem;
+  padding: 0.12rem 0.4rem;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.value[data-kpi-status='GOOD'] {
+  background: #e5f4ea;
+  color: #166534;
+}
+
+.value[data-kpi-status='WARNING'] {
+  background: #fff3cd;
+  color: #92600b;
+}
+
+.value[data-kpi-status='BAD'] {
+  background: #fde8e7;
+  color: #b91c1c;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

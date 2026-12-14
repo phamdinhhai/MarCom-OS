@@ -303,7 +303,7 @@ class V6BusinessIntelligenceTests(unittest.TestCase):
             if view == "v_ad_entities":
                 return ents
             if view == "v_business_data_sources":
-                return [{"template_code": "EDURA_MARKETING_V1", "last_synced_at": now_iso}]
+                return [{"template_code": "EDURA_MARKETING_V1", "status": "connected", "last_synced_at": now_iso}]
             if view == "v_optimization_actions":
                 return actions
             return []
@@ -315,20 +315,18 @@ class V6BusinessIntelligenceTests(unittest.TestCase):
             return {"ok": True, "id": "b-1"}
 
         diag = build_v7_optimization_diagnosis("tok", "t1", {"dateRange": {"from": d_prev, "to": today.isoformat()}}, fetcher=mock_fetch)
-        self.assertGreaterEqual(diag["queueSummary"]["potentialWaste"], 1)
+        self.assertEqual(diag["queueSummary"]["potentialWaste"], 0)
         self.assertIn("dataReadiness", diag)
-        self.assertEqual(diag["decisionQueue"][0]["observedMetrics"]["reach"], 67000.0)
-        waste = next(item for item in diag["decisionQueue"] if item["proposedActionType"] == "pause")
-        self.assertEqual(
-            waste["deepLink"],
-            f"/dashboard/marcom/explorer?level=campaign&platform=tiktok&accountId=a1&campaignId=cmp_waste&from={d_prev}&to={today.isoformat()}",
-        )
+        self.assertEqual(diag["kpiRows"][0]["kpi"]["cost_per_c3"]["status"], "UNAVAILABLE")
+        self.assertIsNone(diag["kpiRows"][0]["kpi"]["cost_per_c3"]["warning"])
+        self.assertFalse(any(item["proposedActionType"] == "pause" for item in diag["decisionQueue"]))
 
         bud = build_v7_budget_scenarios("tok", "t1", {"dateRange": {"from": d_prev, "to": today.isoformat()}, "totalTargetBudget": 100000000}, fetcher=mock_fetch)
         self.assertEqual(bud["planningBudget"], 100000000.0)
         self.assertEqual(bud["testingReserveBudget"], 15000000.0)
-        self.assertGreaterEqual(len(bud["reductionCandidates"]), 1)
-        self.assertEqual(bud["reductionCandidates"][0]["reach"], 67000.0)
+        self.assertEqual(bud["reductionCandidates"], [])
+        self.assertEqual(bud["platformAllocations"][0]["reach"], 67000.0)
+        self.assertIsNone(bud["platformAllocations"][0]["c3"])
         self.assertEqual(bud["platformAllocations"][0]["clicks"], 350.0)
 
         brief = generate_v7_proactive_briefing("tok", "t1", "daily", fetcher=mock_fetch, rpc_caller=mock_rpc)

@@ -27,7 +27,7 @@ export function BiHubClient({
 }) {
   const { state: globalState, updateState: updateGlobalState } = useGlobalAnalysis();
   const { locale, t, text: tx } = useLocale();
-  const [tab, setTab] = useState<BiTab>('executive');
+  const [tab, setTab] = useState<BiTab>('cohort_revenue');
   const [platform, setPlatform] = useState('all');
   const [product, setProduct] = useState(globalState.product || 'all');
   const [market, setMarket] = useState(globalState.market || 'all');

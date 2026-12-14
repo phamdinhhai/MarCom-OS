@@ -244,6 +244,7 @@ export function GlobalCopilotPanel() {
               visibleColumns: state.selectedColumns.slice(0, 15),
               dataReadiness: state.dataReadinessLabel,
               attributionMappingRate: state.attributionMappingRate,
+              businessReport: state.businessReport,
             },
             conversationHistory: historyPayload,
           }),
@@ -347,7 +348,7 @@ export function GlobalCopilotPanel() {
     <aside
       id="marcom-global-copilot"
       className="v7-copilot-panel"
-      style={{ width: expanded ? 'min(720px, 94vw)' : undefined }}
+      data-expanded={expanded}
       aria-label="MarCom Copilot"
     >
       <div className="v7-copilot-head">

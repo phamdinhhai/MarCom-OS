@@ -28,6 +28,14 @@ The provider worker uses `enqueue_sync_job`, `claim_provider_job`, `provider_job
 | POST /attribution/events | Authenticated scoped CRM/n8n event batch to `ingest_attribution_events` | operator/admin connection; server-side bearer |
 | GET /reporting/attribution | Attribution run summaries with allocated and unattributed revenue | server-side reporting token + mapped tenant |
 
+## Reporting bridge — V8.1 working tree (`V81-01`)
+
+Keep the Python engine private. The Cloud proxy authenticates its session and checks the organization/role before bridging; the engine only accepts the configured reporting tenant with its server-side bearer. The tenant in a request is not an authorization claim.
+
+- `POST /reporting/v6/bi` and `/reporting/v6/bi-export` with `type: "performance"` use the same reporting engine. An optional `compareRange` must precede the selected period, not overlap, and contain the same number of days. The report carries separate comparison coverage and trend rows. CSV/XLSX output must preserve the difference between observed zero and unavailable.
+- `POST /reporting/v5/query` and `/reporting/v5/export` can take `reportScope` to derive the scoped Ads membership from BI `detailScope`. They use the same membership; unallocated spend stays `null` in JSON or blank in CSV. Scoped Ads comparison is not supported; the engine omits `compareRange` in this path.
+- `/reporting/v6/manage` KPI operations are tenant-scoped. The new optional warning band is a policy field, not an observed metric. See [V8.1 evidence](../evidence/V8-1-review.md) for which fixture, database and live gates have actually run.
+
 ## Minimal adapter contract (illustrative TypeScript)
 ```ts
 type Context = { tenantId: string; connectionId: string; requestId: string };

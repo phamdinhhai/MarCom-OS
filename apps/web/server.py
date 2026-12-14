@@ -43,6 +43,7 @@ from v5_reporting import (
     save_report_config,
 )
 from v6_sheets_connector import DEFAULT_LOCAL_WORKBOOKS, sync_v6_business_source
+from v8_1_ad_classification import classify_ad_hierarchy, classify_ad_name
 from v6_bi_engine import (
     backtest_v6_rule,
     enrich_ads_with_business_metrics,
@@ -1823,6 +1824,82 @@ def user_expiry(token):
         raise AccessDenied() from None
 
 
+def query_ads_workspace(token, tenant, payload):
+    """Resolve business membership inside the authenticated reporting scope."""
+    scope = payload.get("reportScope")
+    level = str(payload.get("entityLevel") or "campaign").lower()
+    grouping = payload.get("groupBy") or "entity"
+    supported_level = level in ("account", "campaign", "adset", "ad")
+    business_enrichment = payload.get("includeBusinessMetrics", True)
+    performance = None
+    membership = None
+    detail_rows = {}
+    if scope is not None or (supported_level and grouping == "entity" and business_enrichment):
+        if scope is not None and (not isinstance(scope, dict) or grouping not in ("entity", "date")):
+            raise ValueError("Chi tiết quảng cáo hỗ trợ kết quả theo cấp quảng cáo hoặc theo ngày.")
+        dimensions = scope if scope is not None else {"filters": {
+            "platform": [p for p in (payload.get("platforms") or []) if p in ("meta", "tiktok")],
+        }}
+        request = {
+            "view": "performance",
+            **{key: dimensions[key] for key in ("scope", "groupBy", "filters", "conditions", "metricConditions") if key in dimensions},
+            "dateRange": payload.get("dateRange"),
+            "detailSelection": dimensions.get("selection"),
+            "detailLevel": level if grouping == "entity" and supported_level else None,
+            "pagination": {"page": 1, "pageSize": 1},
+        }
+        performance = query_v6_bi(token, tenant, request)
+        detail_rows = performance.get("detailRows") or {}
+        if scope is not None:
+            membership = set(performance["detailScope"]["adKeys"])
+            # Scope comparisons require separately reconciled historical memberships.
+            payload = {**payload, "compareRange": None}
+
+    delivery_costs = ("spend", "cpc", "cpm", "cpa", "cpl", "cost_per_lpv", "cost_per_message", "roas")
+    hide_costs = bool(performance and not performance.get("spendBasis"))
+
+    def prepare_rows(response):
+        rows = response["rows"]
+        if performance is None and business_enrichment:
+            enrich_ads_with_business_metrics(token, tenant, response)
+        for row in rows:
+            provider, account, identity = (row.get(key) for key in ("provider", "account_id", "entity_id"))
+            if level == "ad" and response["groupBy"] == "entity":
+                parsed = classify_ad_hierarchy(
+                    row.get("name"),
+                    adset_name=row.get("parent_adset_name"),
+                    campaign_name=row.get("parent_campaign_name"),
+                    provider=provider,
+                )
+                for field in ("page_code", "marketer_code", "classification_status"):
+                    row[field] = parsed[field]
+            if performance is not None and grouping == "entity":
+                key = f"{provider}|{account}" if level == "account" else f"{provider}|{account}|{identity}"
+                values = detail_rows.get(key) or {}
+                if level == "ad" and values:
+                    for field in ("page_code", "marketer_code", "classification_status"):
+                        if field in values:
+                            row[field] = values[field]
+                for field in ("c2b", "c3", "l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "paid_any",
+                              "cost_per_c2b", "cost_per_c3", "cost_per_l4", "cost_per_l8",
+                              "l2_per_c3", "l4_per_c3", "l5_per_l4", "l8_per_c3", "l8_per_l4",
+                              "collected_revenue", "arpu_paid", "business_roas", "pl_pct", "kpi"):
+                    row[field] = values.get(field)
+            if hide_costs:
+                row.update(dict.fromkeys(delivery_costs))
+
+    report = query_v5_ads(token, tenant, payload, ad_membership=membership, prepare_rows=prepare_rows)
+    if performance is not None and grouping == "entity":
+        report["reportFilterOptions"] = performance.get("filterOptions")
+    if performance is not None and scope is not None:
+        report["reportDetail"] = {"unlinked": performance["detailScope"]["unlinked"],
+                                  "snapshot": performance["snapshot"], "allocatedCost": not hide_costs}
+    if hide_costs:
+        for row in [report["totals"], *report["timeSeries"], *report["currencyBreakdown"].values()]:
+            row.update(dict.fromkeys(delivery_costs))
+    return report
+
+
 class Dashboard(BaseHTTPRequestHandler):
     sessions = {}
 
@@ -2050,7 +2127,7 @@ class Dashboard(BaseHTTPRequestHandler):
                 )
                 kpis = fetch_paginated(
                     read_token, "v_kpi_targets",
-                    "id,kpi_code,label,target_value,comparison_op,unit,product_code,platform,market_code,marketer_code,sale_code,effective_from,effective_to,is_provisional,updated_at",
+                    "*",
                     "updated_at.desc", tenant_id=f"eq.{expected_tenant}",
                 )
                 local_available = {k: (ROOT / v).is_file() for k, v in DEFAULT_LOCAL_WORKBOOKS.items()}
@@ -2199,12 +2276,7 @@ class Dashboard(BaseHTTPRequestHandler):
             except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
                 return self.json(400, {"error": "Invalid V5 query payload"})
             try:
-                res_v5 = query_v5_ads(read_token, expected_tenant, payload)
-                if payload.get("includeBusinessMetrics", True):
-                    try:
-                        res_v5 = enrich_ads_with_business_metrics(read_token, expected_tenant, res_v5)
-                    except Exception:
-                        pass
+                res_v5 = query_ads_workspace(read_token, expected_tenant, payload)
                 return self.json(200, json_safe(res_v5))
             except (KeyError, ValueError) as exc:
                 return self.json(400, {"error": f"Invalid V5 query parameters: {exc}"})
@@ -2235,8 +2307,8 @@ class Dashboard(BaseHTTPRequestHandler):
                 columns = payload.get("columns") if isinstance(payload.get("columns"), list) else None
                 title = str(payload.get("title") or "MarCom OS Ads Report")[:120]
                 query_payload = dict(payload)
-                query_payload["exportAll"] = True
-                report = query_v5_ads(read_token, expected_tenant, query_payload)
+                query_payload["exportAll"] = payload.get("exportAll") is not False
+                report = query_ads_workspace(read_token, expected_tenant, query_payload)
                 dr = report.get("dateRange") or {}
                 slug = f"marcom-ads-{report.get('entityLevel', 'report')}-{dr.get('from', 'start')}-to-{dr.get('to', 'end')}"
                 if export_format == "xlsx":
@@ -2398,6 +2470,14 @@ class Dashboard(BaseHTTPRequestHandler):
                     invalidate_v6_cache(expected_tenant)
                     return self.json(200, json_safe(out))
                 if kind == "kpi":
+                    if "warning_max" in item and action != "delete":
+                        try:
+                            fetch_paginated(read_token, "v_kpi_targets", "warning_max", tenant_id=f"eq.{expected_tenant}")
+                        except HTTPError as error:
+                            if error.code == 400:
+                                error.close()
+                                return self.json(503, {"error": "Kho dữ liệu chưa hỗ trợ lưu dải ngưỡng KPI."})
+                            raise
                     out = supabase_request("rpc/manage_v6_kpi_target", read_token, {"p_tenant_id": expected_tenant, "p_action": action, "p_item": item})
                     invalidate_v6_cache(expected_tenant)
                     return self.json(200, json_safe(out))
