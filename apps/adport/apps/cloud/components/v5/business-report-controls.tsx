@@ -5,7 +5,7 @@ import { KpiValue } from './kpi-value';
 import {
   DIMENSIONS, METRIC_CATEGORIES, businessMetricLabel, businessMetricUnit, businessMetricValue,
   dimensionLabel, type BusinessReport, type Condition, type ConditionGroup, type Dimension,
-  type FilterValues, type ReportBlock, type ReportRow, type Selection,
+  type FilterValues, type KpiFilterSpec, type ReportBlock, type ReportRow, type Selection,
 } from '@/lib/cloud/business-report';
 
 const dimensionKeys = Object.keys(DIMENSIONS) as Dimension[];
@@ -69,6 +69,127 @@ export function BusinessGroups({ value, change, allowed = dimensionKeys, limit =
       ))}</ol>}
     </div>
   </details>;
+}
+
+/**
+ * Single unified "Phân tích theo" popover combining 1-click analytical presets AND multi-level Pivot breakdown.
+ * Eliminates the duplicate [Phân tích theo] + [Phân nhóm] button pair.
+ */
+export function AnalyzeByPicker({
+  modes,
+  groupBy,
+  onSelectMode,
+  onChangeGroupBy,
+  allowed = dimensionKeys,
+  limit = 4,
+}: {
+  modes: { id: string; label: string; groupBy: Dimension[]; metrics: string[] }[];
+  groupBy: Dimension[];
+  onSelectMode: (mode: { id: string; label: string; groupBy: Dimension[]; metrics: string[] }) => void;
+  onChangeGroupBy: (next: Dimension[]) => void;
+  allowed?: Dimension[];
+  limit?: number;
+}) {
+  const currentLabel = groupBy.length ? groupBy.map((k) => DIMENSIONS[k]).join(' → ') : 'Tổng hợp toàn kỳ';
+  return (
+    <details className="business-picker">
+      <summary aria-label="Phân tích theo">
+        <span style={{ color: '#64748b', fontWeight: 500, marginRight: 4 }}>Phân tích theo:</span>
+        <strong>{currentLabel}</strong>
+      </summary>
+      <div className="business-picker-popover" style={{ minWidth: 320 }}>
+        <div className="business-settings-block">
+          <span className="business-settings-label">Góc nhìn nhanh (1 chạm)</span>
+          <div className="analyze-mode-grid">
+            {modes.map((m) => {
+              const active = JSON.stringify(m.groupBy) === JSON.stringify(groupBy);
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={active ? 'business-chip is-active' : 'business-chip'}
+                  aria-pressed={active}
+                  onClick={() => onSelectMode(m)}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="business-settings-block" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
+          <span className="business-settings-label">Tách thêm tầng con · Pivot (tối đa {limit} tầng)</span>
+          <div className="business-picker-options" style={{ maxHeight: 160 }}>
+            {allowed.map((key) => (
+              <label key={key}>
+                <input
+                  type="checkbox"
+                  checked={groupBy.includes(key)}
+                  disabled={!groupBy.includes(key) && groupBy.length >= limit}
+                  onChange={(e) => onChangeGroupBy(e.target.checked ? [...groupBy, key] : groupBy.filter((item) => item !== key))}
+                />{' '}
+                {DIMENSIONS[key]}
+              </label>
+            ))}
+          </div>
+          {groupBy.length > 1 && (
+            <ol className="business-column-order">
+              {groupBy.map((key, index) => (
+                <li key={key}>
+                  <span>{index + 1}. {DIMENSIONS[key]}</span>
+                  <button
+                    type="button"
+                    disabled={index === 0}
+                    aria-label={`Đưa ${DIMENSIONS[key]} lên`}
+                    onClick={() => {
+                      const next = [...groupBy];
+                      [next[index - 1], next[index]] = [key, next[index - 1]!];
+                      onChangeGroupBy(next);
+                    }}
+                  >
+                    ↑
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      </div>
+    </details>
+  );
+}
+
+/** Table-scoped KPI row filter placed directly on the table toolbar (never mixed into Overview global bar). */
+export function KpiRowQuickFilter({
+  value,
+  onChange,
+}: {
+  value?: KpiFilterSpec | null;
+  onChange: (next: KpiFilterSpec | null) => void;
+}) {
+  const activeMode = value?.mode ?? 'all';
+  return (
+    <div className="ufb-kpi-quick" role="group" aria-label="Lọc dòng bảng theo trạng thái KPI">
+      {([
+        ['all', 'Mọi KPI', '', 'Hiển thị tất cả các dòng'],
+        ['any_bad', 'Vượt ngưỡng', 'is-bad', 'Chỉ hiện dòng có ít nhất 1 KPI vượt ngưỡng (Đỏ)'],
+        ['warning_only', 'Theo dõi', 'is-warn', 'Chỉ hiện dòng có KPI ở mức theo dõi (Vàng) và không có Đỏ'],
+        ['all_good', 'Đạt toàn bộ', 'is-good', 'Chỉ hiện dòng đạt toàn bộ KPI áp dụng (Xanh)'],
+      ] as const).map(([mode, lbl, cls, tip]) => (
+        <button
+          key={mode}
+          type="button"
+          title={tip}
+          className={activeMode === mode ? `ufb-kpi-btn is-active ${cls}` : `ufb-kpi-btn ${cls}`}
+          aria-pressed={activeMode === mode}
+          onClick={() => onChange(mode === 'all' ? null : { mode })}
+        >
+          {mode !== 'all' && <i className={`ufb-dot ${cls}`}>●</i>}
+          {lbl}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 export function BusinessFilters({ values, options, change, allowed = dimensionKeys, conditions, metricConditions, changeConditions }: {

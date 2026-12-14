@@ -36,10 +36,11 @@ import {
 } from '@/lib/cloud/business-report';
 import type { V5SavedReport } from '@/lib/marcom-v5';
 import {
-  BusinessGroups,
+  AnalyzeByPicker,
   BusinessMetricPicker,
   BusinessTable,
   BusinessValue,
+  KpiRowQuickFilter,
   conditionPayload,
 } from './business-report-controls';
 import { BusinessTrend, DEFAULT_TREND } from './business-trend';
@@ -962,7 +963,6 @@ export function BusinessWorkspace({
   const validRange = isBusinessDateRange(context.dateRange);
   const totalPages = report.data?.pagination?.totalPages ?? 1;
   const analysisModes = isSale ? SALE_ANALYSIS_MODES : MARKETING_ANALYSIS_MODES;
-  const activeModeId = analysisModes.find((m) => JSON.stringify(m.groupBy) === JSON.stringify(context.groupBy))?.id ?? 'custom';
 
   const headerMeta: Record<ReportWorkspaceMode, { title: string; subtitle: string; quickFields: Dimension[] }> = {
     marketing: {
@@ -997,7 +997,7 @@ export function BusinessWorkspace({
           <h1>{meta.title}</h1>
           <p className="business-section-hint">{meta.subtitle}</p>
         </div>
-        <div className="business-inline">
+        <div className="business-inline" style={{ flexWrap: 'wrap' }}>
           {isSale && (
             <div className="business-segmented" role="group" aria-label="Phạm vi contact Sale">
               <button
@@ -1016,51 +1016,8 @@ export function BusinessWorkspace({
               </button>
             </div>
           )}
-          {effectiveMode === 'marketing' && (
-            <div className="business-inline">
-              <Link href={buildReportHref('cohort', { from: context.dateRange.from, to: context.dateRange.to, filters: context.filters })} className="btn btn-sm btn-ghost">
-                Cohort →
-              </Link>
-              <Link href={buildReportHref('revenue', { from: context.dateRange.from, to: context.dateRange.to, filters: context.filters })} className="btn btn-sm btn-ghost">
-                Doanh thu →
-              </Link>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Shared Context-Aware UnifiedFilterBar (DD/MM/YYYY + Relational Facets + Exact KPI Filter) */}
-      <UnifiedFilterBar
-        dateRange={context.dateRange}
-        onDateRangeChange={(dateRange) => {
-          const nextValid = isBusinessDateRange(dateRange);
-          updateContext({
-            dateRange,
-            asOfDate: context.asOfDate && context.asOfDate >= dateRange.to ? context.asOfDate : undefined,
-            compareRange: context.compareRange && nextValid ? resolveComparisonRange(dateRange.from, dateRange.to, 'prev_period') : null,
-          });
-          if (nextValid) updateGlobal({ dateRange });
-        }}
-        scope={context.scope}
-        filters={context.filters}
-        onFiltersChange={(filters) => {
-          updateContext({ filters });
-          const platforms = filters.platform?.filter((item): item is 'meta' | 'tiktok' => item === 'meta' || item === 'tiktok');
-          updateGlobal({ platforms: platforms?.length ? platforms : ['meta', 'tiktok'] });
-        }}
-        conditions={context.conditions}
-        metricConditions={context.metricConditions}
-        onConditionsChange={isTabular ? (conditions, metricConditions) => updateContext({ conditions, metricConditions }) : undefined}
-        kpiFilter={context.kpiFilter ?? null}
-        onKpiFilterChange={effectiveMode === 'marketing' ? (kpiFilter) => updateContext({ kpiFilter }) : undefined}
-        options={isTabular ? report.options : auxOptions}
-        quickFields={meta.quickFields}
-        allowedFields={dimensionKeys}
-        showKpiQuickFilter={effectiveMode === 'marketing'}
-        unsupportedFilters={!isTabular ? unsupportedNotice : undefined}
-        rightSlot={
-          isTabular ? (
-            <div className="business-inline">
+          {isTabular && (
+            <>
               <select
                 aria-label="Báo cáo đã lưu"
                 className="ufb-select"
@@ -1101,9 +1058,40 @@ export function BusinessWorkspace({
                   </div>
                 </div>
               </details>
-            </div>
-          ) : undefined
-        }
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* ONE Single Page-Level Data Filter Bar (Applies 100% to Every Section Below) */}
+      <UnifiedFilterBar
+        dateRange={context.dateRange}
+        onDateRangeChange={(dateRange) => {
+          const nextValid = isBusinessDateRange(dateRange);
+          updateContext({
+            dateRange,
+            asOfDate: context.asOfDate && context.asOfDate >= dateRange.to ? context.asOfDate : undefined,
+            compareRange: context.compareRange && nextValid ? resolveComparisonRange(dateRange.from, dateRange.to, 'prev_period') : null,
+          });
+          if (nextValid) updateGlobal({ dateRange });
+        }}
+        scope={context.scope}
+        filters={context.filters}
+        onFiltersChange={(filters) => {
+          updateContext({ filters });
+          const platforms = filters.platform?.filter((item): item is 'meta' | 'tiktok' => item === 'meta' || item === 'tiktok');
+          updateGlobal({ platforms: platforms?.length ? platforms : ['meta', 'tiktok'] });
+        }}
+        conditions={context.conditions}
+        metricConditions={context.metricConditions}
+        onConditionsChange={isTabular ? (conditions, metricConditions) => updateContext({ conditions, metricConditions }) : undefined}
+        kpiFilter={context.kpiFilter ?? null}
+        onKpiFilterChange={effectiveMode === 'marketing' ? (kpiFilter) => updateContext({ kpiFilter }) : undefined}
+        options={isTabular ? report.options : auxOptions}
+        quickFields={meta.quickFields}
+        allowedFields={dimensionKeys}
+        showKpiQuickFilter={false}
+        unsupportedFilters={!isTabular ? unsupportedNotice : undefined}
       />
 
       {message && <p role="status" className="business-inline-note">{message}</p>}
@@ -1122,52 +1110,46 @@ export function BusinessWorkspace({
           <section className={report.loading ? 'business-panel is-fetching' : 'business-panel'}>
             <div className="business-section-head">
               <h2>Kết quả toàn phạm vi</h2>
-              <div className="business-inline">
-                {report.loading && <span className="business-meta-pill">Đang cập nhật…</span>}
-                <BusinessMetricPicker label="Chỉ số" value={metrics} change={setMetrics} defaults={OVERVIEW_METRICS} />
-              </div>
+              {report.loading && <span className="business-meta-pill">Đang cập nhật…</span>}
             </div>
             <BusinessCoverage report={report.data} />
             <BusinessSummary summary={report.data?.summary} metrics={metrics} />
           </section>
 
-          {/* Grouped Analytical Table with Wireframe 7.2 "Phân tích theo" Selector */}
+          {/* Grouped Analytical Table with ONE Unified "Phân tích theo" + Table-Scoped KPI Filter + Column Picker */}
           <section className={report.loading ? 'business-panel is-fetching' : 'business-panel'}>
             <div className="business-section-head">
               <div className="business-inline" style={{ flexWrap: 'wrap', gap: 10 }}>
-                <label className="business-analyze-by">
-                  <span>Phân tích theo</span>
-                  <select
-                    aria-label="Phân tích theo"
-                    className="ufb-select"
-                    value={activeModeId}
-                    onChange={(e) => {
-                      const picked = analysisModes.find((m) => m.id === e.target.value);
-                      if (!picked) return;
-                      updateContext({ groupBy: picked.groupBy });
-                      setMetrics(picked.metrics);
-                      setSort(isSale ? saleDefaultSort : defaultSort);
-                    }}
-                  >
-                    {analysisModes.map((m) => (
-                      <option key={m.id} value={m.id}>{m.label}</option>
-                    ))}
-                    {activeModeId === 'custom' && (
-                      <option value="custom">Tùy chỉnh ({context.groupBy.map((g) => DIMENSIONS[g]).join(' · ')})</option>
-                    )}
-                  </select>
-                </label>
-                <BusinessGroups value={context.groupBy} change={(groupBy) => updateContext({ groupBy })} allowed={dimensionKeys} />
+                <AnalyzeByPicker
+                  modes={analysisModes}
+                  groupBy={context.groupBy}
+                  allowed={dimensionKeys}
+                  onSelectMode={(picked) => {
+                    updateContext({ groupBy: picked.groupBy });
+                    setMetrics(picked.metrics);
+                    setSort(isSale ? saleDefaultSort : defaultSort);
+                  }}
+                  onChangeGroupBy={(groupBy) => updateContext({ groupBy })}
+                />
+                {effectiveMode === 'marketing' && (
+                  <div className="table-kpi-filter-wrap">
+                    <span className="table-kpi-filter-label">Lọc dòng:</span>
+                    <KpiRowQuickFilter value={context.kpiFilter ?? null} onChange={(kpiFilter) => updateContext({ kpiFilter })} />
+                  </div>
+                )}
               </div>
-              {effectiveMode === 'marketing' && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  onClick={() => setAdsExpanded((v) => !v)}
-                >
-                  {adsExpanded ? 'Ẩn Chi tiết quảng cáo' : 'Hiện Chi tiết quảng cáo'}
-                </button>
-              )}
+              <div className="business-inline">
+                <BusinessMetricPicker label="Cột hiển thị" value={metrics} change={setMetrics} defaults={OVERVIEW_METRICS} />
+                {effectiveMode === 'marketing' && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => setAdsExpanded((v) => !v)}
+                  >
+                    {adsExpanded ? 'Ẩn Chi tiết Ads' : 'Chi tiết Ads'}
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* V8.3 Section 14 Explicit Contextual Selection Bar (No auto-modal on checkbox!) */}

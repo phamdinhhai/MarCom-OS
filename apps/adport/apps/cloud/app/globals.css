@@ -3768,3 +3768,19 @@ button.business-chip.is-active { background: #fff7ed; border-color: #f97316; col
   font-size: 0.72rem;
   font-weight: 500;
 }
+.analyze-mode-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.table-kpi-filter-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.table-kpi-filter-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #64748b;
+}

@@ -42,7 +42,7 @@ import { AdQuickPreview, type QuickPreviewAd } from '@/components/v5/ad-quick-pr
 const MARKETER_METRICS = [...OVERVIEW_METRICS, 'cost_per_l4', 'cost_per_l8'];
 const MARKETER_GROUPS: Dimension[] = ['platform', 'page', 'product', 'market', 'campaign', 'ad', 'sale'];
 const SALE_GROUPS: Dimension[] = ['source', 'product', 'market', 'marketer', 'page', 'platform'];
-const OVERVIEW_QUICK_FIELDS: Dimension[] = ['platform', 'account', 'marketer', 'page', 'product', 'market'];
+const OVERVIEW_QUICK_FIELDS: Dimension[] = ['platform', 'product'];
 
 export function OverviewClient({
   initialAccountData,
@@ -280,7 +280,7 @@ export function OverviewClient({
         onKpiFilterChange={setKpiFilter}
         options={business.options}
         quickFields={OVERVIEW_QUICK_FIELDS}
-        showKpiQuickFilter
+        showKpiQuickFilter={false}
         rightSlot={
           <button
             type="button"
@@ -472,17 +472,18 @@ export function OverviewClient({
         comparison={comparison}
       />
 
-      {/* 6–9. Four Preserved Final Overview Sections (Exact V8.1 Requirement 7.6 + V8.3 Scope Disclosure) */}
-      {activeBusinessOnlyFilters.length > 0 && (
-        <div className="ufb-guard-notice" role="status">
-          <span>
-            Lưu ý phạm vi: 4 khối dữ liệu nền tảng bên dưới lọc theo Ngày, Kênh và Tài khoản quảng cáo (chưa áp dụng bộ lọc nghiệp vụ cấp contact/tracking: {activeBusinessOnlyFilters.join(', ')}). Để xem Ads theo bộ lọc nghiệp vụ, mở{' '}
-            <Link href={buildReportHref('marketing', { from: dateFrom, to: dateTo, filters, kpiFilter })} style={{ fontWeight: 600, color: '#92400e', textDecoration: 'underline' }}>
-              Hiệu quả Marketing →
-            </Link>
-          </span>
+      {/* 6–9. Four Preserved Final Overview Sections (Exact V8.1 Requirement 7.6 + Clear Scope Header) */}
+      <div className="business-section-head" style={{ marginTop: 4 }}>
+        <div className="business-inline">
+          <h2 style={{ margin: 0, fontSize: '1.02rem' }}>Chi tiết hiệu suất quảng cáo nền tảng</h2>
+          <span className="business-meta-pill">Phạm vi áp dụng: Ngày · Kênh · Tài khoản</span>
         </div>
-      )}
+        {activeBusinessOnlyFilters.length > 0 && (
+          <Link href={buildReportHref('marketing', { from: dateFrom, to: dateTo, filters, kpiFilter })} style={{ fontSize: '0.78rem', fontWeight: 600, color: '#ea580c' }}>
+            Đang lọc thêm ({activeBusinessOnlyFilters.join(', ')}) · Xem Ads theo bộ lọc nghiệp vụ →
+          </Link>
+        )}
+      </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(360px, 100%), 1fr))', gap: 16 }}>
         <section className="business-panel">
           <div className="business-section-head">

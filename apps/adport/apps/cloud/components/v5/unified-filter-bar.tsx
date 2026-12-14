@@ -71,7 +71,7 @@ export function UnifiedFilterBar({
   options,
   quickFields,
   allowedFields = ALL_DIM_KEYS,
-  showKpiQuickFilter = true,
+  showKpiQuickFilter = false,
   enableCascadingFacets = true,
   unsupportedFilters,
   rightSlot,
@@ -431,7 +431,7 @@ export function UnifiedFilterBar({
               className={advancedCount > 0 ? 'ufb-pill is-active' : 'ufb-pill'}
               onClick={openAdvancedDrawer}
             >
-              + Bộ lọc{advancedCount > 0 ? ` (${advancedCount})` : ''}
+              + Thêm bộ lọc{advancedCount > 0 ? ` (${advancedCount})` : ''}
             </button>
           )}
         </div>

@@ -520,18 +520,22 @@ export function AdsExplorerClient({
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowColumnModal(true)}>
             Tùy chỉnh cột ({columns.length})
           </button>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowFilters((v) => !v)}>
-            Bộ lọc {filterConditions.length > 0 ? `(${filterConditions.length})` : ''}
-          </button>
+          {!embedded && (
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowFilters((v) => !v)}>
+              Bộ lọc {filterConditions.length > 0 ? `(${filterConditions.length})` : ''}
+            </button>
+          )}
           <button type="button" className="btn btn-sm btn-ghost" disabled={exporting !== null || !validRange} onClick={() => void handleExport('csv')}>
             {exporting === 'csv' ? 'Đang xuất...' : 'Xuất CSV'}
           </button>
           <button type="button" className="btn btn-sm btn-ghost" disabled={exporting !== null || !validRange} onClick={() => void handleExport('xlsx')}>
             {exporting === 'xlsx' ? 'Đang xuất...' : 'Xuất Excel'}
           </button>
-          <button type="button" className="btn btn-sm btn-primary" disabled={loading || !validRange} onClick={() => void runQuery()}>
-            {loading ? 'Đang tải...' : 'Làm mới'}
-          </button>
+          {!embedded && (
+            <button type="button" className="btn btn-sm btn-primary" disabled={loading || !validRange} onClick={() => void runQuery()}>
+              {loading ? 'Đang tải...' : 'Làm mới'}
+            </button>
+          )}
         </div>
       </div>
 
