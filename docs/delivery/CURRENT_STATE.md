@@ -1,5 +1,23 @@
 # Current state — handoff snapshot
 
+## 2026-12-14 · V8.2 Unified UX, Recharts Dual-Axis Trends, Side-Drawer Ads Detail & 120s Snapshot Cache · REVIEW
+
+- Nền `dc3e509` (V8.1). Thực hiện trọn vẹn 4 quyết định UX/Hiệu năng đã được Owner phê duyệt trực tiếp ([ADR-0016](../adr/0016-v82-unified-ux-recharts-and-snapshot-cache.md)):
+  1. **Gom gọn nút bấm & giữ nguyên 5 khối kinh doanh + 4 khối Ads cuối trên Tổng quan:** Gộp toàn bộ tùy chỉnh từng khối vào 1 nút `⚙ Tùy chỉnh` duy nhất; xóa sạch nút thừa/trùng lặp; tích hợp lọc toàn trang từ 1 thanh lọc duy nhất.
+  2. **Biểu đồ xu hướng Recharts chuẩn phân tích (`components/v5/business-trend.tsx`):** Cài đặt `recharts` (MIT), hỗ trợ **Dual-Axis Combo** (Cột Chi tiêu/Thực thu trục trái + Đường PL/tỷ lệ trục phải, nhãn trục gọn tiếng Việt `25 Tr`, `100 Tr`, `220%`), vùng ngưỡng KPI (`ReferenceArea`/`ReferenceLine`: PL 28–30%, Giá C2B 70k–90k, Giá C3 180k–200k), Tooltip nổi gắn màu KPI + biến động kỳ trước, thanh thu phóng `Brush`, **Đa chuỗi**, **Small Multiples đồng bộ (`syncId`)**, và **Chuẩn hóa (% mốc đầu kỳ)**.
+  3. **Hệ thống Bộ lọc Hợp nhất (`components/v5/unified-filter-bar.tsx`) + Backend Snapshot Cache 120s & Cascading Facets (`apps/web/v81_performance.py`):**
+     - 1 thanh lọc dính chung xuyên suốt Tổng quan, Báo cáo kinh doanh và Quảng cáo: Ngày + So sánh + các Pill đa chọn có tìm kiếm & `count` sống + **Lọc nhanh 1 chạm theo màu KPI** (`Mọi KPI | Vượt ngưỡng | Theo dõi | Đạt`) + **Ngăn trượt phải `Bộ lọc nâng cao`** (`createPortal`, `z-index: 120`) cho điều kiện `VÀ / HOẶC` trên thuộc tính nguồn và chỉ số sau tổng hợp.
+     - **Snapshot Cache 120s** (single-flight lock, tự động invalidate khi đồng bộ hoặc thay đổi KPI/mapping) + **Cascading Facets API (`view="facets"`)** kèm **Conflict Auto-Guard** kiểm chứng phân tầng từ trên xuống (`platform → account → product → market → source → marketer → sale → page → campaign → adset → ad`).
+     - Benchmark thực tế (IPv4 trực tiếp): `performance` ấm đạt **`225,3 ms`** (nhanh gấp ~25–30× so với truy vấn lạnh `5,78 s`); `facets` + Conflict Auto-Guard đạt **`38,7 ms`**.
+  4. **Ngăn trượt phải `Chi tiết quảng cáo` & hợp nhất Tab BI:**
+     - Tích chọn 1+ dòng trên Tổng quan / BI mở **Ngăn trượt phải `Chi tiết quảng cáo`** (`components/v5/ads-detail-drawer.tsx`, `min(1080px, 92vw)`, `createPortal`, đóng bằng `Esc`) thay vì chèn bảng khổng lồ vào giữa trang.
+     - Hợp nhất **`Cohort D1–D30`** và **`Doanh thu 3 góc nhìn`** thành 2 tab đồng bộ ngay trong `Báo cáo kinh doanh` (`/dashboard/marcom/bi`), giữ đúng ngữ nghĩa chưa đủ ngày (`Chưa đủ D1/D7/D14/D30`) và tách riêng doanh thu chưa gán Ads (`337.663.268 đ = 273.277.100 đ xác thực + 64.386.168 đ chưa gán`, độ lệch `0 đ`).
+- **Kiểm thử & Bằng chứng trực quan (`docs/evidence/V8-2/v82-01..08-*.png`):**
+  - Python `pytest tests/`: **81/81 pass (6.79s)**; `tsc --noEmit`: **0 lỗi**; Cloud Vitest (`7` files): **46/46 pass**; `npm run build`: **0 lỗi (63/63 routes)**.
+  - Live runtime đang chạy tại `http://localhost:3110` + `http://127.0.0.1:4173/healthz` + scheduler 60s.
+  - Playwright Chromium có đăng nhập thật (Desktop `1440x900` + Tablet `768x900`): **`console_errors=0`, `page_errors=0`, `http_5xx=0`**, xác minh đủ 8 ảnh chụp trực quan (`Overview`, `Recharts Dual-Axis Trend`, `Ads Side Drawer 50 rows`, `BI Workspace`, `Advanced Filter Drawer`, `Cohort D1–D30`, `Doanh thu 3 góc nhìn`, `Overview Tablet`).
+- **Hạng mục chờ Owner:** Nghiệm thu UAT chính thức (`V82-01`/`V81-01`/`V8-07`), kích hoạt AI Provider Key trong `/dashboard/marcom/settings`, và cấp quyền ghi Ads (`V7-07` vẫn giữ Read-Only `BLOCKED_EXTERNAL`).
+
 ## 2026-12-14 · V8.1 Business Reporting & Analytics Workspace · REVIEW
 
 - Nền `a5418ac` (V8.0). Hoàn thiện toàn diện Master Instruction V8.1; bằng chứng QA trước đó ở [V8-1-review.md](../evidence/V8-1-review.md), [ADR-0015](../adr/0015-v81-business-reporting-and-kpi-evidence.md).

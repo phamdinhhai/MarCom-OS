@@ -286,3 +286,16 @@ def test_succeeded_sync_ledger_covers_zero_delivery_days_for_paused_platform():
     assert summary["spend"] == 380_000
     assert summary["cost_per_c3"] == 190_000
     assert summary["kpi"]["cost_per_c3"]["status"] == "WARNING"
+
+
+def test_cascading_facets_and_conflict_auto_guard():
+    # Selecting marketer=xuandt must narrow page options to P130 only (excluding nhannv's P132),
+    # and passing conflicting page=P132 must flag it in droppedInvalid and sanitize it out.
+    facets = _report(view="facets", filters={"marketer": ["xuandt"], "page": ["P132"]})
+    assert facets["view"] == "facets"
+    pages = {opt["value"]: opt for opt in facets["filterOptions"]["page"]}
+    assert "P130" in pages and pages["P130"]["count"] > 0
+    assert "P132" not in pages
+    assert facets["sanitizedFilters"] == {"marketer": ["xuandt"]}
+    assert len(facets["droppedInvalid"]) == 1
+    assert facets["droppedInvalid"][0]["field"] == "page" and facets["droppedInvalid"][0]["value"] == "P132"

@@ -136,7 +136,7 @@ export function BusinessFilters({ values, options, change, allowed = dimensionKe
   </div>;
 }
 
-function validGroup(group: ConditionGroup | undefined, numeric = false): boolean {
+export function validGroup(group: ConditionGroup | undefined, numeric = false): boolean {
   return !group || group.conditions.every((item) => 'conditions' in item
     ? item.conditions.length > 0 && validGroup(item, numeric)
     : ['is_empty', 'is_not_empty'].includes(item.operator) || validConditionValue(item, numeric));
@@ -150,7 +150,7 @@ function validConditionValue(item: Condition, numeric: boolean) {
   return item.operator === 'between' ? values.length === 2 && Number(values[0]) <= Number(values[1]) : values.length === 1;
 }
 
-function ConditionEditor({ group, change, fields, numeric = false, depth = 0 }: {
+export function ConditionEditor({ group, change, fields, numeric = false, depth = 0 }: {
   group?: ConditionGroup; change: (next: ConditionGroup) => void; fields: [string, string][]; numeric?: boolean; depth?: number;
 }) {
   const state = group ?? { logic: 'AND', conditions: [] };

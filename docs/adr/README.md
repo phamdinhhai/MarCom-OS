@@ -17,5 +17,6 @@ Baseline decisions are **proposed**, not proof of implemented infrastructure. Ac
 | [0013](0013-reach-daily-sum.md) | Dùng Reach cộng theo ngày trong các báo cáo hiệu suất quảng cáo V5 | Owner xác nhận quy ước |
 | [0014](0014-v8-production-real-data-and-owner-ai-hub.md) | V8.0 Real-Data-Only, Google Sheets SERIAL_NUMBER, Master Dictionaries & Owner-Controlled AI Hub | Accepted for V8.0 |
 | [0015](0015-v81-business-reporting-and-kpi-evidence.md) | V8.1: Bằng chứng và phạm vi báo cáo Marketing–Sale | Đề xuất; đang kiểm chứng |
+| [0016](0016-v82-unified-ux-recharts-and-snapshot-cache.md) | V8.2: Unified Filter UX, Recharts Dual-Axis Trends, Side-Drawer Ads Detail & 120s Snapshot Cache | Owner đã duyệt hướng thiết kế; chờ UAT |
 
 Use [ADR template](../templates/ADR_TEMPLATE.md) for new decisions.

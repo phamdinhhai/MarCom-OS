@@ -35,6 +35,7 @@ import { useGlobalAnalysis } from '@/lib/cloud/analysis-context';
 import type { BusinessContext, BusinessReport, Dimension, FilterValues, Selection } from '@/lib/cloud/business-report';
 import { KpiValue, type KpiEvaluations } from '@/components/v5/kpi-value';
 import { BusinessFilters } from '@/components/v5/business-report-controls';
+import { UnifiedFilterBar } from '@/components/v5/unified-filter-bar';
 import { canCompareReportRanges, reportDay } from '@/components/v5/business-trend';
 
 const ENTITY_TABS = ['account', 'campaign', 'adset', 'ad', 'creative'] as const;
@@ -516,10 +517,6 @@ export function AdsExplorerClient({
               prompt={`Phân tích quảng cáo đã chọn từ ${dateFrom} đến ${dateTo}. Cấp: ${entityLevel}. Mã theo nền tảng, tài khoản và đối tượng: ${selectedIds.join(', ')}. Phạm vi báo cáo: ${JSON.stringify(buildPayload().reportScope ?? {})}`}
             />
           )}
-          {!embedded && <AskAiButton
-            label="Hỏi AI về bảng này"
-            prompt={`Phân tích top ${entityLevel} đang hiển thị trên Ads Explorer (${dateFrom} → ${dateTo}), tìm điểm lãng phí và ứng viên nhân rộng theo Business ROAS.`}
-          />}
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowColumnModal(true)}>
             Tùy chỉnh cột ({columns.length})
           </button>
@@ -667,8 +664,33 @@ export function AdsExplorerClient({
         {comparisonCoverage ? `Kỳ hiện tại: ${comparisonCoverage.currentDays}/${daySpan} ngày; kỳ trước: ${comparisonCoverage.priorDays}/${daySpan} ngày. ` : 'Chưa xác minh độ phủ dữ liệu. '}
         Không hiển thị % thay đổi.
       </p>}
-      {!embedded && breakdown === 'none' && <BusinessFilters key={optionScopeKey} values={businessFilters} options={businessOptions} allowed={ADS_BUSINESS_FIELDS}
-        change={(next) => { setBusinessFilters(next); if (Object.values(next).some((values) => values.length)) setCompareMode('none'); setPage(1); setSelectedIds([]); }} />}
+      {!embedded && breakdown === 'none' && (
+        <UnifiedFilterBar
+          key={optionScopeKey}
+          dateRange={{ from: dateFrom, to: dateTo }}
+          onDateRangeChange={(next) => {
+            setDatePreset('custom');
+            setDateFrom(next.from);
+            setDateTo(next.to);
+            setPage(1);
+          }}
+          datePreset={datePreset}
+          onDatePresetChange={handlePresetChange}
+          scope="marketing"
+          filters={businessFilters}
+          onFiltersChange={(next) => {
+            setBusinessFilters(next);
+            if (Object.values(next).some((values) => values.length)) setCompareMode('none');
+            setPage(1);
+            setSelectedIds([]);
+          }}
+          options={businessOptions}
+          quickFields={['marketer', 'page', 'product', 'market']}
+          allowedFields={ADS_BUSINESS_FIELDS}
+          showKpiQuickFilter={false}
+          enableCascadingFacets
+        />
+      )}
 
       {/* Filter Builder Panel */}
       {showFilters && (

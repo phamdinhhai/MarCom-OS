@@ -112,7 +112,8 @@ describe('V5.0 Meta & TikTok Ads Intelligence catalog & UI', () => {
         initialTo="2026-12-07"
       />,
     );
-    expect(explorerHtml).toContain('Ads Explorer');
+    expect(explorerHtml).toContain('Quảng cáo');
+    expect(explorerHtml).toContain('Phân tích đầy đủ 5 cấp Meta Ads');
     expect(explorerHtml).toContain('EDA90 Lead Gen');
     expect(explorerHtml).toContain('Xuất CSV');
     expect(explorerHtml).toContain('Xuất Excel');
@@ -130,8 +131,8 @@ describe('V5.0 Meta & TikTok Ads Intelligence catalog & UI', () => {
     expect(overviewHtml).toMatch(/<h1\b[^>]*>Tổng quan hiệu quả Marketing &amp; Sale<\/h1>/);
     expect(overviewHtml).toMatch(/<h2\b[^>]*>Hiệu quả kinh doanh<\/h2>/);
     expect(overviewHtml).toMatch(/<h2\b[^>]*>Xu hướng hiệu quả<\/h2>/);
-    expect(overviewHtml).toMatch(/<a\b[^>]*\shref="\/dashboard\/marcom\/bi"[^>]*>Mở báo cáo kinh doanh<\/a>/);
-    expect(overviewHtml).toContain('v7-ai-inline-btn');
+    expect(overviewHtml).toMatch(/<h2\b[^>]*>So sánh Meta Ads &amp; TikTok Ads<\/h2>/);
+    expect(overviewHtml).toContain('Bộ lọc nâng cao');
 
     const reportsHtml = renderToStaticMarkup(
       <ReportsBuilderClient

@@ -9,6 +9,8 @@ from hashlib import sha256
 import json
 import math
 import re
+import threading
+import time
 
 from v5_reporting import _accumulate, _new_bucket, finalize_metrics, fetch_paginated
 from v8_1_ad_classification import MARKETER_CODES, PAGE_CODES, SALE_CODES, classify_ad_hierarchy, classify_ad_name
@@ -72,6 +74,107 @@ FACT_FIELDS = (
     "spend,impressions,reach,frequency,clicks,link_clicks,outbound_clicks,landing_page_views,"
     "conversions,conversion_value,leads,purchases,video_views,thruplay,engagements,messages_started,extra_metrics,ingested_at"
 )
+
+_V81_CACHE_LOCK = threading.Lock()
+_V81_LOAD_LOCK = threading.Lock()
+_V81_SNAPSHOT_CACHE: dict[tuple[str, str, str, str], tuple[float, dict]] = {}
+_V81_CACHE_TTL_SEC = 120.0
+_V81_CACHE_MAX_ENTRIES = 16
+
+
+def invalidate_v81_cache(tenant: str | None = None) -> None:
+    """Clear V8.1 prepared window snapshots whenever upstream sync or policy writes occur."""
+    with _V81_CACHE_LOCK:
+        if tenant is None:
+            _V81_SNAPSHOT_CACHE.clear()
+        else:
+            for key in [k for k in _V81_SNAPSHOT_CACHE if k[0] == tenant]:
+                _V81_SNAPSHOT_CACHE.pop(key, None)
+
+
+def _load_prepared_window(fetch, token, tenant, start, end, cutoff):
+    """Fetch, prepare, and cache a live tenant reporting window (bypassed for custom test fetchers)."""
+    use_cache = fetch is fetch_paginated
+    cache_key = (tenant, start, end, cutoff)
+    if use_cache:
+        with _V81_CACHE_LOCK:
+            hit = _V81_SNAPSHOT_CACHE.get(cache_key)
+            if hit and (time.monotonic() - hit[0]) < _V81_CACHE_TTL_SEC:
+                return hit[1], True
+
+    def build():
+        data = _fetch_inputs(fetch, token, tenant, start, end, cutoff)
+        policies = load_kpi_policies(fetch, token, tenant)
+        inputs, labels, ads = _prepare(data, start, end, cutoff)
+        latest = {
+            row["template_code"]: row.get("source_max_date")
+            for row in data["sources"] if row["status"] == "connected"
+            and row.get("source_kind") in ("google_sheets", "xlsx_local") and row.get("last_synced_at")
+        }
+        platform_days = defaultdict(set)
+        for fact_row in data["facts"]:
+            prov = fact_row.get("provider")
+            sp = _number(fact_row.get("spend"))
+            if prov in ACTIVE_PLATFORMS and _window(fact_row, "report_date", start, end) and sp is not None and sp >= 0:
+                platform_days[prov].add(fact_row["report_date"][:10])
+        win_start_dt = date.fromisoformat(start)
+        win_end_dt = date.fromisoformat(end)
+        for job in data.get("sync_ledger") or []:
+            prov = str(job.get("provider") or "").lower()
+            if prov not in ACTIVE_PLATFORMS or job.get("status") != "succeeded":
+                continue
+            w_from, w_to = job.get("window_start"), job.get("window_end")
+            if not w_from or not w_to:
+                continue
+            try:
+                j_from = max(win_start_dt, date.fromisoformat(str(w_from)[:10]))
+                j_to = min(win_end_dt, date.fromisoformat(str(w_to)[:10]))
+            except ValueError:
+                continue
+            if j_from <= j_to:
+                cur = j_from
+                while cur <= j_to:
+                    platform_days[prov].add(cur.isoformat())
+                    cur += timedelta(days=1)
+        synced_platforms = {p for p, observed in platform_days.items() if observed}
+        coverage = {
+            "sources": data["sources"],
+            "marketingThroughWindow": bool(latest.get("EDURA_MARKETING_V1") and latest["EDURA_MARKETING_V1"] >= end),
+            "receiptsThroughWindow": bool(latest.get("EDURA_SALE_V1") and latest["EDURA_SALE_V1"] >= end),
+            "nonMarketingSaleObserved": any(
+                row.get("has_sale_source") and row.get("source_group") in ("hotline", "network", "referral", "other")
+                for row in data["contacts"]
+            ),
+            "clickDefinition": "owner_confirmed_clicks_adr0013",
+            "c1ReachMode": "daily_sum_adr0013",
+            "syncedPlatforms": sorted(synced_platforms),
+            "currency": "provider_reported",
+        }
+        revision_parts = {
+            name: [len(rows), max((r.get("last_synced_at") or r.get("synced_at") or r.get("ingested_at") or r.get("updated_at") or r.get("observed_at") or "" for r in rows), default="")]
+            for name, rows in data.items()
+        }
+        snapshot = sha256(json.dumps([tenant, start, end, cutoff, revision_parts], sort_keys=True).encode()).hexdigest()[:24]
+        return {
+            "policies": policies, "inputs": inputs, "labels": labels, "ads": ads,
+            "coverage": coverage, "platform_days": platform_days, "snapshot": snapshot,
+        }
+
+    if not use_cache:
+        return build(), False
+
+    with _V81_LOAD_LOCK:
+        with _V81_CACHE_LOCK:
+            hit = _V81_SNAPSHOT_CACHE.get(cache_key)
+            if hit and (time.monotonic() - hit[0]) < _V81_CACHE_TTL_SEC:
+                return hit[1], True
+        bundle = build()
+        with _V81_CACHE_LOCK:
+            if len(_V81_SNAPSHOT_CACHE) >= _V81_CACHE_MAX_ENTRIES:
+                oldest = min(_V81_SNAPSHOT_CACHE, key=lambda k: _V81_SNAPSHOT_CACHE[k][0])
+                _V81_SNAPSHOT_CACHE.pop(oldest, None)
+            _V81_SNAPSHOT_CACHE[cache_key] = (time.monotonic(), bundle)
+        return bundle, False
 
 
 def _iso_day(value):
@@ -731,55 +834,14 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
     collect_fields(req.get("conditions"))
     filter_fields = filters.keys() | condition_fields
     fetch = fetcher or fetch_paginated
-    data = _fetch_inputs(fetch, token, tenant, start, end, cutoff)
-    policies = load_kpi_policies(fetch, token, tenant)
-    inputs, labels, ads = _prepare(data, start, end, cutoff)
-    latest = {
-        row["template_code"]: row.get("source_max_date")
-        for row in data["sources"] if row["status"] == "connected"
-        and row.get("source_kind") in ("google_sheets", "xlsx_local") and row.get("last_synced_at")
-    }
-    platform_days = defaultdict(set)
-    for fact_row in data["facts"]:
-        prov = fact_row.get("provider")
-        sp = _number(fact_row.get("spend"))
-        if prov in ACTIVE_PLATFORMS and _window(fact_row, "report_date", start, end) and sp is not None and sp >= 0:
-            platform_days[prov].add(fact_row["report_date"][:10])
-    # Succeeded provider sync windows prove zero-delivery days (e.g. paused Meta campaigns) were actually queried
-    # rather than unsynced, so overall spend and KPI badges remain accurate across the full synced range.
-    win_start_dt = date.fromisoformat(start)
-    win_end_dt = date.fromisoformat(end)
-    for job in data.get("sync_ledger") or []:
-        prov = str(job.get("provider") or "").lower()
-        if prov not in ACTIVE_PLATFORMS or job.get("status") != "succeeded":
-            continue
-        w_from, w_to = job.get("window_start"), job.get("window_end")
-        if not w_from or not w_to:
-            continue
-        try:
-            j_from = max(win_start_dt, date.fromisoformat(str(w_from)[:10]))
-            j_to = min(win_end_dt, date.fromisoformat(str(w_to)[:10]))
-        except ValueError:
-            continue
-        if j_from <= j_to:
-            cur = j_from
-            while cur <= j_to:
-                platform_days[prov].add(cur.isoformat())
-                cur += timedelta(days=1)
-    synced_platforms = {p for p, observed in platform_days.items() if observed}
-    coverage = {
-        "sources": data["sources"],
-        "marketingThroughWindow": bool(latest.get("EDURA_MARKETING_V1") and latest["EDURA_MARKETING_V1"] >= end),
-        "receiptsThroughWindow": bool(latest.get("EDURA_SALE_V1") and latest["EDURA_SALE_V1"] >= end),
-        "nonMarketingSaleObserved": any(
-            row.get("has_sale_source") and row.get("source_group") in ("hotline", "network", "referral", "other")
-            for row in data["contacts"]
-        ),
-        "clickDefinition": "owner_confirmed_clicks_adr0013",
-        "c1ReachMode": "daily_sum_adr0013",
-        "syncedPlatforms": sorted(synced_platforms),
-        "currency": "provider_reported",
-    }
+    bundle, cache_hit = _load_prepared_window(fetch, token, tenant, start, end, cutoff)
+    policies = bundle["policies"]
+    inputs = bundle["inputs"]
+    labels = bundle["labels"]
+    ads = bundle["ads"]
+    coverage = bundle["coverage"]
+    platform_days = bundle["platform_days"]
+    snapshot = bundle["snapshot"]
 
     def matches(dims, *, omit=None):
         return all(field == omit or (dims.get(field) or "unknown") in values for field, values in filters.items()) and dim_filter(dims)
@@ -931,29 +993,30 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
         }
         if "trend" in result:
             result["trend"]["comparisonRows"] = comparison["trend"]["rows"]
-    options = {field: set() for field in DIMENSIONS}
+    options_counts: dict[str, dict[str, int]] = {field: defaultdict(int) for field in DIMENSIONS}
     for event in inputs[scope]:
         dims = event[2]
         for option in DIMENSIONS:
             if option in dims and matches(dims, omit=option):
-                options[option].add(dims[option])
-    options = {field: sorted(values, key=lambda val: _display(field, val, labels).casefold()) for field, values in options.items()}
-    revision_parts = {
-        name: [len(rows), max((r.get("last_synced_at") or r.get("synced_at") or r.get("ingested_at") or r.get("updated_at") or r.get("observed_at") or "" for r in rows), default="")]
-        for name, rows in data.items()
-    }
-    snapshot = sha256(json.dumps([tenant, start, end, cutoff, revision_parts], sort_keys=True).encode()).hexdigest()[:24]
+                options_counts[option][dims[option]] += 1
+    filter_options = {}
+    filter_labels = {}
+    for field, cmap in options_counts.items():
+        ordered_vals = sorted(cmap.keys(), key=lambda val: (-cmap[val], _display(field, val, labels).casefold()))
+        filter_options[field] = [{"value": val, "label": _display(field, val, labels), "count": cmap[val]} for val in ordered_vals]
+        filter_labels[field] = {val: _display(field, val, labels) for val in ordered_vals}
     return {
         **result, "view": "performance", "dateRange": dates, "scope": scope, "groupBy": group_by, "asOfDate": cutoff,
         "columns": columns or list(group_by) + list(DEFAULT_COLUMNS),
         "sections": {
             key: aggregate(write_scope, groups, dates, ordered=False)[0] for key, (write_scope, groups) in section_specs.items()
         },
-        "filterOptions": {field: [{"value": val, "label": _display(field, val, labels)} for val in values] for field, values in options.items()},
-        "filterLabels": {field: {val: _display(field, val, labels) for val in values} for field, values in options.items()},
+        "filterOptions": filter_options,
+        "filterLabels": filter_labels,
         "coverage": coverage,
         "snapshot": snapshot,
-        "queryEngine": "v6_v81_windowed",
+        "cacheHit": cache_hit,
+        "queryEngine": "v6_v81_cached" if cache_hit else "v6_v81_windowed",
         "capabilities": {
             "dimensions": DIMENSIONS,
             "metrics": sorted(METRICS),
@@ -970,4 +1033,86 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
                 "unattributed_revenue": "Học phí thực thu chưa có liên kết quảng cáo đã xác minh.",
             },
         },
+    }
+
+
+def query_v81_facets(token, tenant, req, fetcher=None):
+    """Ultra-fast cascading facet options & conflict auto-guard backed by the shared window snapshot."""
+    now = datetime.now(timezone.utc).date()
+    dates = req.get("dateRange") or {}
+    if not isinstance(dates, dict):
+        raise ValueError("Khoảng ngày báo cáo không hợp lệ.")
+    start = _iso_day(dates.get("from", (now - timedelta(days=29)).isoformat()))
+    end = _iso_day(dates.get("to", now.isoformat()))
+    cutoff = _iso_day(req.get("asOfDate", max(end, now.isoformat())))
+    if start > end or end > cutoff or (date.fromisoformat(end) - date.fromisoformat(start)).days > 366:
+        raise ValueError("Chọn khoảng tối đa 367 ngày và ngày chốt từ cuối kỳ trở đi.")
+    scope = req.get("scope", "marketing")
+    if scope not in ("marketing", "sale_marketing", "sale_all"):
+        raise ValueError("Phạm vi Marketing hoặc Sale chưa hợp lệ.")
+    filters = _read_filters(req.get("filters"))
+    dim_filter = _conditions(req.get("conditions"), DIMENSIONS)
+    fetch = fetcher or fetch_paginated
+    bundle, cache_hit = _load_prepared_window(fetch, token, tenant, start, end, cutoff)
+    inputs = bundle["inputs"]
+    labels = bundle["labels"]
+
+    # Validate & sanitize filters top-down along the business hierarchy so an invalid child
+    # (e.g. page=P132 when marketer changed to xuandt) is cleanly pruned without invalidating its parent.
+    hierarchy = ("platform", "account", "product", "market", "source", "marketer", "sale", "page", "campaign", "adset", "ad")
+    active_filters: dict[str, set[str]] = {}
+    dropped_invalid = []
+    sanitized_filters: dict[str, list[str]] = {}
+
+    def matches_dict(dims, flt, *, omit=None):
+        return all(field == omit or (dims.get(field) or "unknown") in values for field, values in flt.items()) and dim_filter(dims)
+
+    for field in hierarchy:
+        if field not in filters:
+            continue
+        available_vals = {
+            event[2][field]
+            for event in inputs[scope]
+            if field in event[2] and matches_dict(event[2], active_filters)
+        }
+        valid_here = []
+        for selected in sorted(filters[field]):
+            if selected in available_vals:
+                valid_here.append(selected)
+            else:
+                dropped_invalid.append({
+                    "field": field,
+                    "fieldLabel": DIMENSIONS[field],
+                    "value": selected,
+                    "label": _display(field, selected, labels),
+                    "reason": "Không còn dữ liệu khớp với bộ lọc cha đang chọn",
+                })
+        if valid_here:
+            active_filters[field] = set(valid_here)
+            sanitized_filters[field] = valid_here
+
+    options_counts: dict[str, dict[str, int]] = {field: defaultdict(int) for field in DIMENSIONS}
+    for event in inputs[scope]:
+        dims = event[2]
+        for option in DIMENSIONS:
+            if option in dims and matches_dict(dims, active_filters, omit=option):
+                options_counts[option][dims[option]] += 1
+
+    filter_options = {}
+    filter_labels = {}
+    for field, cmap in options_counts.items():
+        ordered_vals = sorted(cmap.keys(), key=lambda val: (-cmap[val], _display(field, val, labels).casefold()))
+        filter_options[field] = [{"value": val, "label": _display(field, val, labels), "count": cmap[val]} for val in ordered_vals]
+        filter_labels[field] = {val: _display(field, val, labels) for val in ordered_vals}
+
+    return {
+        "view": "facets",
+        "dateRange": {"from": start, "to": end},
+        "scope": scope,
+        "snapshot": bundle["snapshot"],
+        "cacheHit": cache_hit,
+        "filterOptions": filter_options,
+        "filterLabels": filter_labels,
+        "sanitizedFilters": sanitized_filters,
+        "droppedInvalid": dropped_invalid,
     }

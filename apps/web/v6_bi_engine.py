@@ -35,6 +35,11 @@ def invalidate_v6_cache(tenant: str | None = None) -> None:
             _V6_DATASET_CACHE.pop(tenant, None)
         else:
             _V6_DATASET_CACHE.clear()
+    try:
+        from v81_performance import invalidate_v81_cache
+        invalidate_v81_cache(tenant)
+    except Exception:
+        pass
 
 
 def _safe_div(num: float | None, den: float | None, scale: float = 1.0) -> float | None:
@@ -539,6 +544,9 @@ def query_v6_bi(token: str, tenant: str, req: dict, fetcher=None) -> dict[str, A
     if view == "performance":
         from v81_performance import query_v81_performance
         return query_v81_performance(token, tenant, req, fetcher=fetcher)
+    if view == "facets":
+        from v81_performance import query_v81_facets
+        return query_v81_facets(token, tenant, req, fetcher=fetcher)
     today = datetime.now(timezone.utc).date()
     dr = req.get("dateRange") or {}
     date_from = str(dr.get("from") or (today - timedelta(days=29)).isoformat())

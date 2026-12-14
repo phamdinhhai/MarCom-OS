@@ -29,7 +29,7 @@ export type BusinessReport = ReportBlock & {
   sections?: Record<string, ReportBlock>;
   trend?: { rows: ReportRow[]; comparisonRows?: ReportRow[]; grain: Grain; groupBy: Dimension[] };
   comparison?: { dateRange: BusinessContext['dateRange']; summary: ReportRow };
-  filterOptions?: Partial<Record<Dimension, (string | { value: string; label: string })[]>>;
+  filterOptions?: Partial<Record<Dimension, (string | { value: string; label: string; count?: number })[]>>;
   filterLabels?: Partial<Record<Dimension, Record<string, string>>>;
   coverage?: Record<string, unknown>;
   snapshot?: string;

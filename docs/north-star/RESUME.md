@@ -1,5 +1,13 @@
 # Resume checkpoint — update each session
 
+## Checkpoint 2026-12-14 · V82-01 · REVIEW
+
+- Phiên 14/12 (V8.2 UX & Performance Redesign theo 4 quyết định Owner, [ADR-0016](../adr/0016-v82-unified-ux-recharts-and-snapshot-cache.md)):
+  - **Backend (`v81_performance.py`, `v6_bi_engine.py`):** Bổ sung Snapshot Cache 120s (single-flight + tự động invalidate khi đồng bộ/cập nhật) và endpoint Cascading Facets (`view="facets"`) kèm Conflict Auto-Guard theo cây phân cấp 11 tầng. Benchmark thực tế: `performance` ấm **`225,3 ms`** (~25–30× nhanh hơn lạnh `5,78 s`), `facets` **`38,7 ms`**.
+  - **Frontend (`business-trend.tsx`, `unified-filter-bar.tsx`, `ads-detail-drawer.tsx`, `business-workspace.tsx`, `overview-client.tsx`, `ads-explorer-client.tsx`):** Cài `recharts`, xây lại Biểu đồ xu hướng Dual-Axis Combo + vùng ngưỡng KPI + Tooltip màu KPI + thanh zoom `Brush` + Small Multiples (`syncId`) + Chuẩn hóa %; dựng 1 thanh `UnifiedFilterBar` dính dùng chung toàn sản phẩm (lọc nhanh màu KPI 1 chạm + Pill đa chọn có `count` + Ngăn trượt phải `Bộ lọc nâng cao` portaled `z-index: 120`); chuyển `Chi tiết quảng cáo` sang Ngăn trượt phải (`min(1080px, 92vw)`, `Esc` đóng); hợp nhất 2 tab `Cohort D1–D30` và `Doanh thu 3 góc nhìn` ngay trong `/dashboard/marcom/bi`; giữ nguyên 5 khối kinh doanh + 4 khối Ads cuối trên Tổng quan và gom gọn toàn bộ điều khiển vào 1 nút `⚙ Tùy chỉnh` mỗi khối.
+- Kiểm thử: Python `81/81` PASS (`6.79s`), `tsc` `0` lỗi, Vitest `46/46` PASS, `next build` PASS (`63/63`), Playwright Chromium Desktop & Tablet `0` console/page/5xx errors với 8 ảnh chụp đã kiểm tra trực quan tại `docs/evidence/V8-2/v82-01..08-*.png`. Runtime thật đang chạy tại `http://localhost:3110` và `http://127.0.0.1:4173/healthz`.
+- Việc chờ Owner: Nghiệm thu UAT chính thức (`V82-01`/`V81-01`/`V8-07`), cấu hình AI Provider Key trong `/dashboard/marcom/settings`, và cấp quyền ghi Ads (`V7-07` vẫn giữ Read-Only).
+
 ## Checkpoint 2026-12-14 · V81-01 · REVIEW
 
 - Phiên 14/12 (hoàn thiện V8.1 & UI/UX polish): sao lưu DB (`76,06 MB`), áp migration `20261212000100`, sửa `classify_ad_hierarchy` (519/519 Ads live + dọn 362 `mess` trong `ad_tracking_map` về `0` lỗi), đọc `v_live_sync_ledger` cho độ phủ chi tiêu (`224.907.562 ₫` Chi tiêu, `1.129.152.036 ₫` Thực thu, `PL 27,58%` xanh, `Giá C2B 76.162 ₫` vàng, `Giá C3 197.982 ₫` vàng trên cửa sổ live `15/11–14/12`), bổ sung biểu đồ chuẩn hóa `% mốc đầu kỳ` + legend bấm bật/tắt, 9 Preset 1 chạm và nâng cấp toàn diện styling/popover/drill-down nội tuyến.
