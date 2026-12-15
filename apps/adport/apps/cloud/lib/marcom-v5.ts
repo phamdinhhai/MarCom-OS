@@ -25,6 +25,8 @@ export interface V5QueryRequest {
   pagination?: { page: number; pageSize: number };
   exportAll?: boolean;
   includeBusinessMetrics?: boolean;
+  includeTimeSeries?: boolean;
+  includeFilterOptions?: boolean;
   reportScope?: Omit<BusinessContext, 'dateRange'> & { selection: Selection[] };
 }
 

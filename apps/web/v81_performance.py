@@ -91,7 +91,7 @@ FACT_FIELDS = (
 _V81_CACHE_LOCK = threading.Lock()
 _V81_LOAD_LOCK = threading.Lock()
 _V81_SNAPSHOT_CACHE: dict[tuple[str, str, str, str], tuple[float, dict]] = {}
-_V81_CACHE_TTL_SEC = 120.0
+_V81_CACHE_TTL_SEC = 900.0
 _V81_CACHE_MAX_ENTRIES = 16
 
 
@@ -338,21 +338,44 @@ def _fetch_inputs(fetch, token, tenant, start, end, cutoff):
         "facts": ("v_ad_fact_daily", FACT_FIELDS, "report_date,provider,account_id,entity_level,entity_id", {
             **live_filters, "entity_level": "in.(account,ad)", "report_date": period,
         }),
-        "events": ("v_contact_level_events", "contact_key,level_code,event_kind,occurred_at,observed_at,evidence", "contact_key,level_code,event_kind", {
-            **tenant_filter, "or": f"(and(event_kind.eq.verified_source_date,occurred_at.gte.{start},occurred_at.lte.{cutoff}),and(event_kind.eq.observed_snapshot_change,observed_at.gte.{start},observed_at.lt.{(date.fromisoformat(cutoff) + timedelta(days=1)).isoformat()}))",
-        }),
         "sync_ledger": ("v_live_sync_ledger", "provider,status,window_start,window_end,created_at,metrics", "created_at.desc", {
             **tenant_filter, "provider": "in.(meta,tiktok)", "status": "eq.succeeded",
         }),
     }
+    cutoff_next = (date.fromisoformat(cutoff) + timedelta(days=1)).isoformat()
+    if fetch is fetch_paginated:
+        # Split OR into two partial-indexed queries so PostgreSQL avoids Seq Scan across 101k+ rows.
+        requests["events_verified"] = (
+            "v_contact_level_events",
+            "contact_key,level_code,event_kind,occurred_at,observed_at,evidence",
+            "contact_key,level_code",
+            {**tenant_filter, "event_kind": "eq.verified_source_date", "occurred_at": [f"gte.{start}", f"lte.{cutoff}"]},
+        )
+        requests["events_observed"] = (
+            "v_contact_level_events",
+            "contact_key,level_code,event_kind,occurred_at,observed_at,evidence",
+            "contact_key,level_code",
+            {**tenant_filter, "event_kind": "eq.observed_snapshot_change", "observed_at": [f"gte.{start}", f"lt.{cutoff_next}"]},
+        )
+    else:
+        requests["events"] = (
+            "v_contact_level_events",
+            "contact_key,level_code,event_kind,occurred_at,observed_at,evidence",
+            "contact_key,level_code,event_kind",
+            {
+                **tenant_filter,
+                "or": f"(and(event_kind.eq.verified_source_date,occurred_at.gte.{start},occurred_at.lte.{cutoff}),and(event_kind.eq.observed_snapshot_change,observed_at.gte.{start},observed_at.lt.{cutoff_next}))",
+            },
+        )
 
     def fetch_input(item):
         key, (view, fields, order, filters) = item
         return key, fetch(token, view, fields, order, **filters)
 
     if fetch is fetch_paginated:
-        with ThreadPoolExecutor(max_workers=4) as executor:
+        with ThreadPoolExecutor(max_workers=6) as executor:
             data = dict(executor.map(fetch_input, requests.items()))
+        data["events"] = data.pop("events_verified", []) + data.pop("events_observed", [])
     else:
         data = dict(map(fetch_input, requests.items()))
 
@@ -1196,18 +1219,22 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
         }
         if "trend" in result:
             result["trend"]["comparisonRows"] = comparison["trend"]["rows"]
-    options_counts: dict[str, dict[str, int]] = {field: defaultdict(int) for field in DIMENSIONS}
-    for event in inputs[scope]:
-        dims = event[2]
-        for option in DIMENSIONS:
-            if option in dims and matches(dims, omit=option):
-                options_counts[option][dims[option]] += 1
+    include_filter_options = req.get("includeFilterOptions", True) is not False
     filter_options = {}
     filter_labels = {}
-    for field, cmap in options_counts.items():
-        ordered_vals = sorted(cmap.keys(), key=lambda val: (-cmap[val], _display(field, val, labels).casefold()))
-        filter_options[field] = [{"value": val, "label": _display(field, val, labels), "count": cmap[val]} for val in ordered_vals]
-        filter_labels[field] = {val: _display(field, val, labels) for val in ordered_vals}
+    if include_filter_options:
+        options_counts: dict[str, dict[str, int]] = {field: defaultdict(int) for field in DIMENSIONS}
+        for event in inputs[scope]:
+            dims = event[2]
+            for option in DIMENSIONS:
+                if option in dims and matches(dims, omit=option):
+                    options_counts[option][dims[option]] += 1
+        for field, cmap in options_counts.items():
+            ordered_vals = sorted(cmap.keys(), key=lambda val: (-cmap[val], _display(field, val, labels).casefold()))
+            filter_options[field] = [{"value": val, "label": _display(field, val, labels), "count": cmap[val]} for val in ordered_vals]
+            # filterOptions already ships {value, label, count}; only populate lightweight filterLabels for non-hierarchy fields
+            if field not in ("campaign", "adset", "ad"):
+                filter_labels[field] = {val: _display(field, val, labels) for val in ordered_vals}
     return {
         **result, "view": "performance", "dateRange": dates, "scope": scope, "groupBy": group_by, "asOfDate": cutoff,
         "columns": columns or list(group_by) + list(DEFAULT_COLUMNS),

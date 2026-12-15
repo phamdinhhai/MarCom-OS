@@ -192,6 +192,7 @@ export function AdsExplorerClient({
         filters: { logic: filterLogic, conditions: filterConditions },
         sort: { field: sortField, direction: sortDir },
         pagination: { page, pageSize },
+        includeFilterOptions: !embedded,
         ...(overrides?.exportAll ? { exportAll: true } : {}),
       };
     },

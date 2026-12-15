@@ -193,9 +193,9 @@ def _parse_iso_date(raw: str | None, fallback: str | None = None) -> str:
 def fetch_paginated(token: str, view: str, select: str, order: str | None = None, **filters) -> list[dict]:
     """Fetches all rows from a PostgREST view using large-page offset pagination (adapts to 1000-row capped or uncapped PostgREST)."""
     rows: list[dict] = []
-    page_size = 10000
+    page_size = 25000
     offset = 0
-    max_pages = 50  # up to 500,000 rows uncapped / 50,000 rows if server-capped at 1000
+    max_pages = 40  # up to 1,000,000 rows uncapped / 40,000 rows if server-capped at 1000
 
     for _ in range(max_pages):
         query_items = [("select", select)]
@@ -945,6 +945,8 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None, *, ad_members
             for r in filtered_rows:
                 r.pop("comparison", None)
 
+    include_time_series = req.get("includeTimeSeries", True) is not False
+
     return {
         "entityLevel": entity_level,
         "groupBy": group_by,
@@ -957,8 +959,8 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None, *, ad_members
         "comparisonTotals": cmp_totals,
         "deltas": safe_deltas,
         "currencyBreakdown": {k: finalize_metrics(v) for k, v in currency_totals_buckets.items()},
-        "timeSeries": time_series,
-        "comparisonTimeSeries": cmp_series,
+        "timeSeries": time_series if include_time_series else [],
+        "comparisonTimeSeries": cmp_series if include_time_series else [],
         "rows": paged_rows,
         "pagination": {
             "page": page,

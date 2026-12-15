@@ -215,6 +215,7 @@ def _ensure_persistent_engine(args):
     docker("run", "--detach", "--name", rest, "--network", network, "-p", "127.0.0.1::3000",
            "-e", f"PGRST_DB_URI=postgresql://marcom_local_api:{password}@{db}:5432/postgres",
            "-e", "PGRST_DB_SCHEMAS=public", "-e", "PGRST_DB_ANON_ROLE=anon",
+           "-e", "PGRST_DB_MAX_ROWS=50000",
            "-e", "PGRST_JWT_SECRET=" + signing, REST_IMAGE)
     rest_url = "http://" + docker("port", rest, "3000/tcp").stdout.strip()
     wait_http(rest_url + "/")
@@ -304,6 +305,7 @@ def main():
         docker("run", "--detach", "--rm", "--name", rest, "--network", network, "-p", "127.0.0.1::3000",
                "-e", f"PGRST_DB_URI=postgresql://marcom_local_api:{password}@{db}:5432/postgres",
                "-e", "PGRST_DB_SCHEMAS=public", "-e", "PGRST_DB_ANON_ROLE=anon",
+               "-e", "PGRST_DB_MAX_ROWS=50000",
                "-e", "PGRST_JWT_SECRET=" + signing, REST_IMAGE)
         rest_url = "http://" + docker("port", rest, "3000/tcp").stdout.strip()
         wait_http(rest_url + "/")

@@ -1846,6 +1846,7 @@ def query_ads_workspace(token, tenant, payload):
             "dateRange": payload.get("dateRange"),
             "detailSelection": dimensions.get("selection"),
             "detailLevel": level if grouping == "entity" and supported_level else None,
+            "includeFilterOptions": bool(payload.get("includeFilterOptions", False)),
             "pagination": {"page": 1, "pageSize": 1},
         }
         performance = query_v6_bi(token, tenant, request)
