@@ -39,15 +39,14 @@ afterEach(() => {
 });
 
 describe('MarCom OS V9.0 Gate C Production Rollout Verification', () => {
-  it('V9-03/04: Marketing defaults to Ngày tạo C3, supports Excel-style 2-tier Song song hai chiều header, and Sale embeds Chuyển đổi theo thời gian', async () => {
+  it('V9-03/04: Marketing defaults to always-on Song song hai chiều (Excel 2-tier header, no time-mode switcher) and Sale embeds Chuyển đổi theo thời gian', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ summary: {}, rows: [], items: [], pagination: { totalRows: 0, totalPages: 1 } })));
 
     const { unmount } = render(<BusinessWorkspace initialFrom="2026-11-15" initialTo="2026-12-14" mode="marketing" />);
-    // Default pressed button is Ngày tạo C3 (Decision 2)
-    expect(screen.getByRole('button', { name: 'Ngày tạo C3' }).getAttribute('aria-pressed')).toBe('true');
-    // Switch to Song song hai chiều -> button becomes pressed
-    fireEvent.click(screen.getByRole('button', { name: 'Song song hai chiều' }));
-    expect(screen.getByRole('button', { name: 'Song song hai chiều' }).getAttribute('aria-pressed')).toBe('true');
+    // Time-mode switcher buttons are removed; both tables always use Song song hai chiều
+    expect(screen.queryByRole('button', { name: 'Ngày tạo C3' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Ngày đạt Level' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Song song hai chiều' })).toBeNull();
     // Embedded Cohort tab exists in Marketing
     expect(screen.getByRole('tab', { name: /Chuyển đổi theo thời gian/i })).toBeTruthy();
     unmount();
@@ -195,27 +194,29 @@ describe('MarCom OS V9.0 Gate C Production Rollout Verification', () => {
     expect(within(adsSection).queryByText(/Toàn bộ phạm vi bộ lọc/i)).toBeNull();
     expect(within(adsSection).queryByText(/Xem thư viện Creative/i)).toBeNull();
 
-    // Verify all 4 Ads hierarchy tabs exist inside Marketing
+    // Verify all 4 Ads hierarchy tabs exist inside Marketing and default tab = Quảng cáo
     const adsTablist = within(adsSection).getByRole('tablist', { name: 'Cấp bảng quảng cáo' });
     expect(within(adsTablist).getByRole('tab', { name: 'Tài khoản' })).toBeTruthy();
     expect(within(adsTablist).getByRole('tab', { name: 'Chiến dịch' })).toBeTruthy();
     expect(within(adsTablist).getByRole('tab', { name: 'Nhóm quảng cáo' })).toBeTruthy();
-    expect(within(adsTablist).getByRole('tab', { name: 'Quảng cáo' })).toBeTruthy();
+    expect(within(adsTablist).getByRole('tab', { name: 'Quảng cáo' }).getAttribute('aria-selected')).toBe('true');
 
-    // Wait for both tables to populate (default lower tab = Chiến dịch) and verify fixed page-size options {5, 15, 25, 50, 100}
-    await screen.findByText('Camp Kaiwa JP');
+    // Wait for both tables to populate (default lower tab = Quảng cáo) and verify fixed page-size options {5, 15, 25, 50, 100}
+    await screen.findByText('TIKTOK_mess_xuandt_P130_LPN_HUYENANH');
     const pageSizeSelect = within(adsSection).getByLabelText('Số dòng hiển thị bảng quảng cáo') as HTMLSelectElement;
     expect(Array.from(pageSizeSelect.options).map((o) => o.value)).toEqual(['5', '15', '25', '50', '100']);
     expect(pageSizeSelect.value).toBe('25');
     fireEvent.change(pageSizeSelect, { target: { value: '50' } });
     expect(pageSizeSelect.value).toBe('50');
 
+    // Both tables ALWAYS show full 3-band Song song hai chiều (29 default Excel columns)
     const tables = document.querySelectorAll('.business-table table.v5-table');
     expect(tables.length).toBe(2);
     const upperGroupRow = tables[0]!.querySelector('tr.v5-th-group-row');
     const lowerGroupRow = tables[1]!.querySelector('tr.v5-th-group-row');
     expect(upperGroupRow?.textContent).toContain('Chi phí & Phễu C1–C3');
     expect(upperGroupRow?.textContent).toContain('Bộ chỉ số theo ngày tạo C3');
+    expect(upperGroupRow?.textContent).toContain('Bộ chỉ số theo ngày đạt Level');
     expect(lowerGroupRow?.textContent).toBe(upperGroupRow?.textContent);
 
     // Scope to the table's "Cột hiển thị" picker (distinct from BusinessTrend's metric picker)
@@ -223,45 +224,27 @@ describe('MarCom OS V9.0 Gate C Production Rollout Verification', () => {
     const colPicker = colPickerSummary.closest('details') as HTMLElement;
     expect(colPicker).toBeTruthy();
 
-    // Add BOTH a cohort-band column ("L2") AND a base/platform column ("Tất cả lượt click") -> 2-tier grouped header MUST remain intact!
+    // Add BOTH a cohort-band column ("L2") AND a base/platform column ("Tất cả lượt click") -> 2-tier grouped header MUST remain intact on BOTH tables!
     const l2Checkbox = within(colPicker).getByLabelText('L2') as HTMLInputElement;
     expect(l2Checkbox.checked).toBe(false);
     fireEvent.click(l2Checkbox);
     expect((within(colPicker).getByLabelText('L2') as HTMLInputElement).checked).toBe(true);
 
-    const imprCheckbox = within(colPicker).getByLabelText('Tất cả lượt click') as HTMLInputElement;
-    expect(imprCheckbox.checked).toBe(false);
-    fireEvent.click(imprCheckbox);
+    const clicksCheckbox = within(colPicker).getByLabelText('Tất cả lượt click') as HTMLInputElement;
+    expect(clicksCheckbox.checked).toBe(false);
+    fireEvent.click(clicksCheckbox);
     expect((within(colPicker).getByLabelText('Tất cả lượt click') as HTMLInputElement).checked).toBe(true);
 
     expect(tables[0]!.querySelector('tr.v5-th-group-row')?.textContent).toContain('Chi phí & Phễu C1–C3');
     expect(tables[0]!.querySelector('tr.v5-th-group-row')?.textContent).toContain('Bộ chỉ số theo ngày tạo C3');
+    expect(tables[0]!.querySelector('tr.v5-th-group-row')?.textContent).toContain('Bộ chỉ số theo ngày đạt Level');
     expect(tables[1]!.querySelector('tr.v5-th-group-row')?.textContent).toBe(
       tables[0]!.querySelector('tr.v5-th-group-row')?.textContent,
     );
 
-    // Switch Ngày tạo C3 -> Song song hai chiều -> Ngày đạt Level -> Ngày tạo C3: custom columns MUST NOT be wiped!
-    fireEvent.click(screen.getByRole('button', { name: 'Song song hai chiều' }));
-    expect((within(colPicker).getByLabelText('L2') as HTMLInputElement).checked).toBe(true);
-    expect((within(colPicker).getByLabelText('Tất cả lượt click') as HTMLInputElement).checked).toBe(true);
-    expect(tables[0]!.querySelector('tr.v5-th-group-row')?.textContent).toContain('Bộ chỉ số theo ngày đạt Level');
-    expect(tables[1]!.querySelector('tr.v5-th-group-row')?.textContent).toContain('Bộ chỉ số theo ngày đạt Level');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Ngày đạt Level' }));
-    // Base-band custom column ("Tất cả lượt click") stays visible even in Ngày đạt Level mode!
-    expect((within(colPicker).getByLabelText('Tất cả lượt click') as HTMLInputElement).checked).toBe(true);
-    expect(tables[0]!.querySelector('tr.v5-th-group-row')?.textContent).toContain('Chi phí & Phễu C1–C3');
-    expect(tables[0]!.querySelector('tr.v5-th-group-row')?.textContent).toContain('Bộ chỉ số theo ngày đạt Level');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Ngày tạo C3' }));
-    // Switching back to Ngày tạo C3 restores BOTH L2 and Tất cả lượt click intact!
-    expect((within(colPicker).getByLabelText('L2') as HTMLInputElement).checked).toBe(true);
-    expect((within(colPicker).getByLabelText('Tất cả lượt click') as HTMLInputElement).checked).toBe(true);
-    expect(tables[0]!.querySelector('tr.v5-th-group-row')?.textContent).toContain('Bộ chỉ số theo ngày tạo C3');
-
-    // Switch Lower Advertising tabs (Chiến dịch -> Quảng cáo) inside Hiệu quả Marketing
-    fireEvent.click(within(adsTablist).getByRole('tab', { name: 'Quảng cáo' }));
-    expect(within(adsTablist).getByRole('tab', { name: 'Quảng cáo' }).getAttribute('aria-selected')).toBe('true');
-    await screen.findByText('TIKTOK_mess_xuandt_P130_LPN_HUYENANH');
+    // Switch Lower Advertising tabs (Quảng cáo -> Chiến dịch) inside Hiệu quả Marketing
+    fireEvent.click(within(adsTablist).getByRole('tab', { name: 'Chiến dịch' }));
+    expect(within(adsTablist).getByRole('tab', { name: 'Chiến dịch' }).getAttribute('aria-selected')).toBe('true');
+    await screen.findByText('Camp Kaiwa JP');
   });
 });

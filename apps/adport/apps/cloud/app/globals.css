@@ -4327,31 +4327,27 @@ button.business-chip.is-active { background: #fff7ed; border-color: #f97316; col
   padding: 0 4px;
 }
 .mkt-ads-section .business-table .v5-table tbody th.is-sticky-entity {
-  white-space: normal;
-  min-width: 300px;
-  max-width: 400px;
+  white-space: nowrap;
 }
 .mkt-ads-entity-cell {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-width: 380px;
 }
 .mkt-ads-entity-main {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 6px;
+  white-space: nowrap;
 }
 .mkt-ads-entity-name {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
   line-height: 1.3;
   font-weight: 600;
   color: #0f172a;
 }
 .mkt-ads-entity-sub {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
   line-height: 1.25;
   font-size: 0.7rem;
   font-weight: 500;

@@ -481,7 +481,7 @@ export function MarketingAdsTablesSection({
   selection,
   metrics,
   columnGroups,
-  initialLevel = 'campaign',
+  initialLevel = 'ad',
   enabled = true,
   onClearSelection,
 }: {
@@ -649,13 +649,7 @@ export function MarketingAdsTablesSection({
               </button>
             ))}
           </div>
-          {adsReport.loading ? (
-            <span className="business-meta-pill">Đang tải…</span>
-          ) : filteredBlock ? (
-            <span className="mkt-ads-count-badge" title={`${filteredBlock.totalMatched} ${activeTabMeta.label.toLocaleLowerCase('vi')}`}>
-              {filteredBlock.totalMatched.toLocaleString('vi-VN')}
-            </span>
-          ) : null}
+          {adsReport.loading && <span className="business-meta-pill">Đang tải…</span>}
         </div>
 
         <div className="mkt-ads-toolbar-right">
@@ -748,7 +742,6 @@ export function MarketingAdsTablesSection({
           const prov = meta?.provider ?? (rawVal.includes('|') ? rawVal.split('|')[0] : undefined);
           const subParts: string[] = [];
           if (field !== 'account' && meta?.accountLabel) subParts.push(meta.accountLabel);
-          if (field === 'ad' && meta?.campaignLabel && meta.campaignLabel !== label) subParts.push(meta.campaignLabel);
           if (field === 'ad' && meta?.adEntityId) subParts.push(`ID ${meta.adEntityId}`);
           if (meta?.marketer) subParts.push(meta.marketer);
           if (meta?.page) subParts.push(meta.page);
@@ -853,8 +846,8 @@ export function EmbeddedAds({
       <MarketingAdsTablesSection
         context={context}
         selection={selection}
-        metrics={MKT_COHORT_ONLY_METRICS}
-        columnGroups={buildMarketingColumnGroups(MKT_COHORT_ONLY_METRICS)}
+        metrics={MKT_DUAL_METRICS}
+        columnGroups={buildMarketingColumnGroups(MKT_DUAL_METRICS)}
         initialLevel="ad"
         onClearSelection={onClear}
       />
@@ -1306,13 +1299,13 @@ export function BusinessWorkspace({
     filters: {},
     groupBy: isSale ? ['sale'] : ['marketer'],
   });
-  // Owner Decision 2 (V9.0): Default Marketing analysis to Ngày tạo C3 (MKT_COHORT_ONLY_METRICS);
-  // keep Song song hai chiều (Excel 2-tier grouped header) & Ngày đạt Level as 1-click modes while preserving custom added/removed columns.
-  const [mktTimeMode, setMktTimeMode] = useState<MarketingTimeMode>('cohort');
+  // Owner policy: Always display full Song song hai chiều (both Ngày tạo C3 and Ngày đạt Level)
+  // across BOTH the upper Marketing summary table and the lower Hiệu suất Quảng cáo table,
+  // while keeping custom added/removed columns intact inside their 2-tier Excel bands.
   const [mktBands, setMktBands] = useState<MarketingBandState>(() => createDefaultMarketingBands());
-  const [initialAdsTab, setInitialAdsTab] = useState<AdsHierarchyTab>('campaign');
+  const [initialAdsTab, setInitialAdsTab] = useState<AdsHierarchyTab>('ad');
   const [metrics, setMetrics] = useState(
-    isSale ? SALE_DEFAULT_METRICS : MKT_COHORT_ONLY_METRICS,
+    isSale ? SALE_DEFAULT_METRICS : MKT_DUAL_METRICS,
   );
   const [trend, setTrend] = useState(DEFAULT_TREND);
   const [sort, setSort] = useState(isSale ? saleDefaultSort : defaultSort);
@@ -1328,11 +1321,10 @@ export function BusinessWorkspace({
   const adsSectionRef = useRef<HTMLDivElement>(null);
 
   const handleMarketingMetricsChange = (nextRaw: string[]) => {
-    const modeDefault = composeMarketingMetrics(mktTimeMode, createDefaultMarketingBands());
-    if (sameMetricList(nextRaw, modeDefault)) {
+    if (sameMetricList(nextRaw, MKT_DUAL_METRICS)) {
       const resetBands = createDefaultMarketingBands();
       setMktBands(resetBands);
-      setMetrics(composeMarketingMetrics(mktTimeMode, resetBands));
+      setMetrics(composeMarketingMetrics('dual', resetBands));
       return;
     }
 
@@ -1344,14 +1336,8 @@ export function BusinessWorkspace({
       setMetrics(nextRaw);
       setMktBands((prev) => ({
         base: nextRaw.filter((k) => getMarketingMetricBand(k) === 'base'),
-        cohort:
-          mktTimeMode === 'cohort' || mktTimeMode === 'dual'
-            ? nextRaw.filter((k) => getMarketingMetricBand(k) === 'cohort')
-            : prev.cohort,
-        event:
-          mktTimeMode === 'event' || mktTimeMode === 'dual'
-            ? nextRaw.filter((k) => getMarketingMetricBand(k) === 'event')
-            : prev.event,
+        cohort: nextRaw.filter((k) => getMarketingMetricBand(k) === 'cohort'),
+        event: nextRaw.filter((k) => getMarketingMetricBand(k) === 'event'),
         pinnedCross: prev.pinnedCross,
       }));
       return;
@@ -1361,26 +1347,17 @@ export function BusinessWorkspace({
       base: mktBands.base.filter((k) => !removed.has(k)),
       cohort: mktBands.cohort.filter((k) => !removed.has(k)),
       event: mktBands.event.filter((k) => !removed.has(k)),
-      pinnedCross: mktBands.pinnedCross.filter((k) => !removed.has(k)),
+      pinnedCross: [],
     };
 
     for (const key of added) {
       const band = getMarketingMetricBand(key);
       if (!nextBands[band].includes(key)) nextBands[band].push(key);
-      if ((mktTimeMode === 'cohort' && band === 'event') || (mktTimeMode === 'event' && band === 'cohort')) {
-        if (!nextBands.pinnedCross.includes(key)) nextBands.pinnedCross.push(key);
-      }
     }
 
     setMktBands(nextBands);
-    const composed = composeMarketingMetrics(mktTimeMode, nextBands);
-    // Guarantee non-empty metrics list
+    const composed = composeMarketingMetrics('dual', nextBands);
     setMetrics(composed.length > 0 ? composed : nextRaw);
-  };
-
-  const switchMarketingTimeMode = (nextMode: MarketingTimeMode) => {
-    setMktTimeMode(nextMode);
-    setMetrics(composeMarketingMetrics(nextMode, mktBands));
   };
 
   const validated = useMemo(
@@ -1463,8 +1440,6 @@ export function BusinessWorkspace({
     if (config.context.scope === 'marketing') {
       const hasCohort = config.metrics.some((k) => getMarketingMetricBand(k) === 'cohort');
       const hasEvent = config.metrics.some((k) => getMarketingMetricBand(k) === 'event');
-      const inferredMode: MarketingTimeMode = hasCohort && hasEvent ? 'dual' : hasEvent ? 'event' : 'cohort';
-      setMktTimeMode(inferredMode);
       setMktBands((prev) => ({
         base: config.metrics.some((k) => getMarketingMetricBand(k) === 'base')
           ? config.metrics.filter((k) => getMarketingMetricBand(k) === 'base')
@@ -1642,7 +1617,7 @@ export function BusinessWorkspace({
           <h1>{isMarketingHub ? 'Hiệu quả Marketing' : isSaleHub ? 'Hiệu quả Sale & Chất lượng Contact' : meta.title}</h1>
           <p className="business-section-hint">
             {isMarketingHub
-              ? 'Mặc định theo Ngày tạo C3 (chất lượng Marketing) · Hỗ trợ Ngày đạt Level, Song song hai chiều (bảng 2 tầng kiểu Excel) và Chuyển đổi theo thời gian D1–D30'
+              ? 'Hiển thị song song hai chiều theo ngày tạo C3 và ngày đạt Level (chuẩn BC MKT TT) · Tích hợp bảng Hiệu suất Quảng cáo và Chuyển đổi theo thời gian D1–D30'
               : isSaleHub
                 ? 'Theo dõi L1–L8 theo từng nhân sự Sale & nguồn contact (không phân bổ chi tiêu Ads) · Tích hợp Chuyển đổi theo thời gian D1–D30'
                 : meta.subtitle}
@@ -1819,25 +1794,6 @@ export function BusinessWorkspace({
                     ))}
                   </div>
                 )}
-                {effectiveMode === 'marketing' && (
-                  <div className="business-segmented" role="group" aria-label="Chiều thời gian báo cáo Marketing">
-                    {([
-                      ['cohort', 'Ngày tạo C3'],
-                      ['event', 'Ngày đạt Level'],
-                      ['dual', 'Song song hai chiều'],
-                    ] as const).map(([id, lbl]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        className={mktTimeMode === id ? 'is-active' : undefined}
-                        aria-pressed={mktTimeMode === id}
-                        onClick={() => switchMarketingTimeMode(id)}
-                      >
-                        {lbl}
-                      </button>
-                    ))}
-                  </div>
-                )}
                 <BreakdownPicker
                   primary={primaryDim}
                   extras={breakdownExtras}
@@ -1858,7 +1814,7 @@ export function BusinessWorkspace({
                   label="Cột hiển thị"
                   value={metrics}
                   change={effectiveMode === 'marketing' ? handleMarketingMetricsChange : setMetrics}
-                  defaults={isSale ? SALE_DEFAULT_METRICS : composeMarketingMetrics(mktTimeMode, createDefaultMarketingBands())}
+                  defaults={isSale ? SALE_DEFAULT_METRICS : MKT_DUAL_METRICS}
                 />
               </div>
             </div>
