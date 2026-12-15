@@ -344,15 +344,17 @@ begin
 
   -- Upsert Data Quality Checks
   insert into public.data_quality_checks (
-    tenant_id, check_key, source_code, category, severity, title, detail, affected_count, metadata, detected_at
+    tenant_id, check_key, source_code, category, severity, title, detail, affected_count, sample_keys, status, detected_at
   )
   select
     p_tenant_id, left(btrim(x.check_key), 200),
-    coalesce(nullif(btrim(x.source_code), ''), p_source->>'template_code'),
-    x.category, x.severity, left(x.title, 200), left(coalesce(x.detail, ''), 1000),
-    greatest(0, coalesce(x.affected_count, 0)), coalesce(x.metadata, '{}'::jsonb), v_now
+    left(coalesce(nullif(btrim(x.source_code), ''), p_source->>'template_code', 'sheets'), 128),
+    x.category, x.severity, left(x.title, 256), left(coalesce(x.detail, ''), 1000),
+    greatest(0, coalesce(x.affected_count, 0)),
+    coalesce(x.sample_keys, '[]'::jsonb),
+    'open', v_now
   from jsonb_to_recordset(coalesce(p_quality_checks, '[]'::jsonb)) as x(
-    check_key text, source_code text, category text, severity text, title text, detail text, affected_count integer, metadata jsonb
+    check_key text, source_code text, category text, severity text, title text, detail text, affected_count integer, sample_keys jsonb
   )
   where nullif(btrim(x.check_key), '') is not null
   on conflict (tenant_id, check_key) do update set
@@ -360,7 +362,8 @@ begin
     title = excluded.title,
     detail = excluded.detail,
     affected_count = excluded.affected_count,
-    metadata = excluded.metadata,
+    sample_keys = excluded.sample_keys,
+    status = 'open',
     detected_at = v_now;
   get diagnostics v_checks_changed = row_count;
 
