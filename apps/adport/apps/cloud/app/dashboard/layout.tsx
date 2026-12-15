@@ -19,7 +19,10 @@ export const dynamic = 'force-dynamic';
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const tenant = await requireDashboardTenant();
   const requestHeaders = await headers();
-  if (!tenant.onboardingCompletedAt && !tenant.onboardingSkippedAt && ['owner', 'admin'].includes(tenant.role)) {
+  const hostHeader = requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host');
+  const analyticsUrl = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, hostHeader);
+  const singleUserMode = isSingleUserMode(process.env.MARCOM_ANALYTICS_ORIGIN, hostHeader);
+  if (!singleUserMode && !tenant.onboardingCompletedAt && !tenant.onboardingSkippedAt && ['owner', 'admin'].includes(tenant.role)) {
     const destination = safeDashboardReturnPath(requestHeaders.get(REQUEST_PATH_HEADER));
     if (!['/dashboard/billing', '/dashboard/preferences', '/dashboard/policies', '/dashboard/projects', '/dashboard/organization', '/dashboard/developer'].includes(new URL(destination, 'https://adport.invalid').pathname)) {
       redirect('/onboarding?return_to=' + encodeURIComponent(destination));
@@ -31,9 +34,6 @@ export default async function DashboardLayout({ children }: { children: React.Re
     getOrganizationUsage(tenant.organizationId),
     listStoredMcpConnections(tenant.organizationId).catch(() => []),
   ]);
-  const hostHeader = requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host');
-  const analyticsUrl = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, hostHeader);
-  const singleUserMode = isSingleUserMode(process.env.MARCOM_ANALYTICS_ORIGIN, hostHeader);
   const latestSyncIso = mcpConns
     .filter(c => c.platform === 'meta_ads' || c.platform === 'tiktok_ads')
     .map(c => c.syncState?.lastSyncAt)

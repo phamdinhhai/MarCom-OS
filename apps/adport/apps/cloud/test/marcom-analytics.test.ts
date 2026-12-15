@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, getMarcomAttributionReport, getMarcomCommerceReport, getMarcomConnectionHealth, marcomAnalyticsUrl, marcomTenantIdForOrganization, runMarcomDirectReadAction } from '@/lib/marcom-analytics';
+import { getMarcomAnalyticsReport, getMarcomAnalyticsStatus, getMarcomAudit, getMarcomAttributionReport, getMarcomCommerceReport, getMarcomConnectionHealth, marcomAnalyticsUrl, marcomTenantIdForOrganization, resolveSingleUserTenantId, runMarcomDirectReadAction } from '@/lib/marcom-analytics';
 
 describe('MarCom Analytics navigation', () => {
   it.each(['http://127.0.0.1:4173', 'https://analytics.example.com'])('accepts the configured origin %s', (origin) => {
@@ -43,6 +43,18 @@ describe('MarCom Analytics navigation', () => {
     expect(marcomTenantIdForOrganization('org-a', JSON.stringify({ 'org-a': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }))).toBe('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
     expect(marcomTenantIdForOrganization('org-b', JSON.stringify({ 'org-a': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }))).toBeNull();
     expect(marcomTenantIdForOrganization('org-a', '{invalid')).toBeNull();
+  });
+
+  it('resolves unique single-user engine tenant only when single-user mode is active', () => {
+    const singleTargetMap = JSON.stringify({ 'org-a': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+    const multiTargetMap = JSON.stringify({
+      'org-a': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      'org-b': 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    });
+    expect(resolveSingleUserTenantId('org-new', { mapping: singleTargetMap, singleUser: '1' })).toBe('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    expect(resolveSingleUserTenantId('org-new', { mapping: singleTargetMap, singleUser: '0' })).toBeNull();
+    expect(resolveSingleUserTenantId('org-new', { mapping: multiTargetMap, singleUser: '1' })).toBeNull();
+    expect(resolveSingleUserTenantId('org-new', { mapping: multiTargetMap, singleUser: '1', defaultTenant: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' })).toBe('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
   });
 
   it('reports unavailable and not-configured states', async () => {

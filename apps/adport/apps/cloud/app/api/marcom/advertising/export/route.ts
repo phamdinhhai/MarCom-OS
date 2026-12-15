@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { sessionPrincipal } from '@/lib/cloud/auth';
-import { marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+import { marcomAnalyticsUrl, resolveSingleUserTenantId } from '@/lib/marcom-analytics';
 import { HttpError, apiError, noStoreJson } from '@/lib/http';
 
 export async function GET(request: Request) {
@@ -11,9 +11,9 @@ export async function GET(request: Request) {
       return noStoreJson({ error: 'Operator or owner access required for report export.' }, 403);
     }
 
-    const origin = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, request.headers.get('host'));
+    const origin = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, request.headers.get('x-forwarded-host') ?? request.headers.get('host'));
     const token = process.env.MARCOM_REPORTING_TOKEN?.trim();
-    const mappedTenantId = marcomTenantIdForOrganization(principal.organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
+    const mappedTenantId = resolveSingleUserTenantId(principal.organizationId);
     if (!origin || !token || !mappedTenantId) {
       return noStoreJson({ error: 'MarCom Data Engine reporting export is not configured.' }, 503);
     }

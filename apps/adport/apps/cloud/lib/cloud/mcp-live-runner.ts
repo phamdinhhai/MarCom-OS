@@ -12,7 +12,7 @@ import {
   type StoredMcpLiveTotals,
   type StoredMcpSyncState,
 } from './mcp-connection-store';
-import { marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+import { resolveSingleUserTenantId } from '@/lib/marcom-analytics';
 import { ingestV5AdsPayload } from '@/lib/marcom-v5';
 
 export const ALLOWED_LIVE_MCP_READ_TOOLS = new Set([
@@ -307,7 +307,7 @@ export async function persistLiveSyncToEngine(input: {
 }): Promise<PostgresPersistReceipt> {
   const origin = process.env.MARCOM_ANALYTICS_ORIGIN?.trim();
   const token = process.env.MARCOM_REPORTING_TOKEN?.trim();
-  const tenantId = marcomTenantIdForOrganization(input.organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
+  const tenantId = resolveSingleUserTenantId(input.organizationId);
 
   if (!origin || !token || !tenantId) {
     return {
@@ -413,7 +413,7 @@ export async function persistV5SyncToEngine(input: {
 }): Promise<{ persisted: boolean; entitiesChanged: number; factsChanged: number; breakdownsChanged: number; error?: string }> {
   const origin = process.env.MARCOM_ANALYTICS_ORIGIN?.trim().replace(/\/+$/, '');
   const token = process.env.MARCOM_REPORTING_TOKEN?.trim();
-  const tenantId = marcomTenantIdForOrganization(input.organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
+  const tenantId = resolveSingleUserTenantId(input.organizationId);
   if (!origin || !token || !tenantId) {
     return { persisted: false, entitiesChanged: 0, factsChanged: 0, breakdownsChanged: 0, error: 'Data Engine bridge unconfigured.' };
   }

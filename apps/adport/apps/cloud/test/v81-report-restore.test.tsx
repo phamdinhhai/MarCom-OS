@@ -116,4 +116,12 @@ describe('V8.1 report restore', () => {
     expect(JSON.parse(String(request?.body))).toEqual({ name: 'Bản sao', reportKind: 'report', config: valid });
     await screen.findByText('Đã lưu báo cáo.');
   });
+
+  it('keeps URL clean when opened without ?bao-cao= param', async () => {
+    const api = stubApi();
+    history.replaceState(null, '', '/dashboard/marcom/reports/marketing');
+    render(<BusinessWorkspace initialFrom={currentRange.from} initialTo={currentRange.to} mode="marketing" />);
+    await waitFor(() => expect(api).toHaveBeenCalledWith('/api/marcom/v6/bi', expect.anything()));
+    expect(location.search).toBe('');
+  });
 });

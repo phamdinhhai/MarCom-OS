@@ -8,7 +8,7 @@ export async function GET(request: Request) {
     if (!['owner', 'admin', 'member'].includes(principal.role ?? '')) {
       return noStoreJson({ error: 'Authorized access required.' }, 403);
     }
-    const config = resolveV5EngineConfig(principal.organizationId, request.headers.get('host'));
+    const config = resolveV5EngineConfig(principal.organizationId, request.headers.get('x-forwarded-host') ?? request.headers.get('host'));
     if (!config) {
       return noStoreJson({ error: 'MarCom Data Engine bridge is not configured.' }, 503);
     }
@@ -29,7 +29,7 @@ export async function POST(request: Request) {
     if (!['owner', 'admin'].includes(principal.role ?? '')) {
       return noStoreJson({ error: 'Owner or admin access required to manage saved reports.' }, 403);
     }
-    const config = resolveV5EngineConfig(principal.organizationId, request.headers.get('host'));
+    const config = resolveV5EngineConfig(principal.organizationId, request.headers.get('x-forwarded-host') ?? request.headers.get('host'));
     if (!config) {
       return noStoreJson({ error: 'MarCom Data Engine bridge is not configured.' }, 503);
     }

@@ -9,7 +9,7 @@ export async function POST(request: Request) {
     if (!['owner', 'admin', 'member'].includes(principal.role ?? '')) {
       return noStoreJson({ error: 'Authorized access required.' }, 403);
     }
-    const config = resolveV5EngineConfig(principal.organizationId, request.headers.get('host'));
+    const config = resolveV5EngineConfig(principal.organizationId, request.headers.get('x-forwarded-host') ?? request.headers.get('host'));
     if (!config) return noStoreJson({ error: 'Data Engine not configured.' }, 503);
     const body = (await request.json()) as Record<string, unknown>;
     if (body.mode === 'export') {

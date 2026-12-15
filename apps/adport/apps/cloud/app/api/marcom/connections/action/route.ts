@@ -4,7 +4,7 @@ import {
   getMarcomAnalyticsStatus,
   getMarcomConnectionHealth,
   marcomAnalyticsUrl,
-  marcomTenantIdForOrganization,
+  resolveSingleUserTenantId,
   runMarcomDirectReadAction,
   type MarcomConnectionAction,
 } from '@/lib/marcom-analytics';
@@ -43,7 +43,7 @@ function resolveExpectedOrigin(request: Request): string[] {
 function resolveMarcomActionContext(request: Request, organizationId: string) {
   const host = request.headers.get('x-forwarded-host') ?? request.headers.get('host') ?? new URL(request.url).host;
   const origin = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, host);
-  const mappedTenantId = marcomTenantIdForOrganization(organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
+  const mappedTenantId = resolveSingleUserTenantId(organizationId);
   const reportingToken = process.env.MARCOM_REPORTING_TOKEN;
   const directReadToken = process.env.MARCOM_DIRECT_READ_TOKEN;
   return { origin, mappedTenantId, reportingToken, directReadToken };

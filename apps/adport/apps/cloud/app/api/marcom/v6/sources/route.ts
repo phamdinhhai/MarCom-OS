@@ -18,7 +18,7 @@ export async function GET(request: Request) {
     if (!['owner', 'admin', 'member'].includes(principal.role ?? '')) {
       return noStoreJson({ error: 'Authorized access required.' }, 403);
     }
-    const config = resolveV5EngineConfig(principal.organizationId, request.headers.get('host'));
+    const config = resolveV5EngineConfig(principal.organizationId, request.headers.get('x-forwarded-host') ?? request.headers.get('host'));
     const vaultSummary = getGoogleSheetsConfigSummary();
     const dbData = config ? await fetchV6Sources(config).catch(() => null) : null;
     return noStoreJson({ vault: vaultSummary, db: dbData }, 200);
@@ -34,7 +34,7 @@ export async function POST(request: Request) {
     if (!['owner', 'admin'].includes(principal.role ?? '')) {
       return noStoreJson({ error: 'Owner or admin access required to configure Business Data Sources.' }, 403);
     }
-    const config = resolveV5EngineConfig(principal.organizationId, request.headers.get('host'));
+    const config = resolveV5EngineConfig(principal.organizationId, request.headers.get('x-forwarded-host') ?? request.headers.get('host'));
     const body = (await request.json()) as {
       action:
         | 'save_service_account'

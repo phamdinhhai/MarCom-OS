@@ -1312,6 +1312,7 @@ export function BusinessWorkspace({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [restoreError, setRestoreError] = useState('');
+  const [syncUrlWithReport, setSyncUrlWithReport] = useState(false);
   const [selection, setSelection] = useState<Selection[]>([]);
   const [unsupportedNotice, setUnsupportedNotice] = useState<{ field: string; label: string; reason: string }[]>([]);
   const [saved, setSaved] = useState<V5SavedReport[]>([]);
@@ -1461,6 +1462,7 @@ export function BusinessWorkspace({
     const sp = new URLSearchParams(location.search);
     const encoded = sp.get('bao-cao');
     if (encoded !== null) {
+      setSyncUrlWithReport(true);
       const error = 'Cấu hình báo cáo trong URL không hợp lệ. Đang hiển thị báo cáo mặc định.';
       try {
         restore(JSON.parse(encoded), error);
@@ -1500,11 +1502,11 @@ export function BusinessWorkspace({
 
   const encodedView = view ? JSON.stringify(view) : '';
   useEffect(() => {
-    if (!initialized || !encodedView || !isTabular) return;
+    if (!initialized || !encodedView || !isTabular || !syncUrlWithReport) return;
     const url = new URL(location.href);
     url.searchParams.set('bao-cao', encodedView);
     history.replaceState(history.state, '', url);
-  }, [encodedView, initialized, isTabular]);
+  }, [encodedView, initialized, isTabular, syncUrlWithReport]);
 
   const updateContext = (next: Partial<BusinessReportConfig['context']>) => {
     setContext((old) => ({ ...old, ...next }));
@@ -1613,7 +1615,7 @@ export function BusinessWorkspace({
     <div className="business-workspace">
       {/* Clean Page Header */}
       <div className="business-section-head">
-        <div>
+        <div style={{ flex: '1 1 300px', minWidth: 0 }}>
           <h1>{isMarketingHub ? 'Hiệu quả Marketing' : isSaleHub ? 'Hiệu quả Sale & Chất lượng Contact' : meta.title}</h1>
           <p className="business-section-hint">
             {isMarketingHub

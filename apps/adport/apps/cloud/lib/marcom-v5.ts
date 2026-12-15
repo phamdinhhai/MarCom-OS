@@ -1,4 +1,4 @@
-import { marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+import { marcomAnalyticsUrl, resolveSingleUserTenantId } from '@/lib/marcom-analytics';
 import type { AdsEntityLevel, AdsPlatform, BreakdownKey, FilterCondition } from '@/lib/cloud/ads-metric-catalog';
 import type { BusinessContext, BusinessReport, Selection } from '@/lib/cloud/business-report';
 
@@ -176,9 +176,10 @@ export interface V5EngineConfig {
 }
 
 export function resolveV5EngineConfig(organizationId: string, hostHeader: string | null): V5EngineConfig | null {
-  const origin = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, hostHeader ?? '127.0.0.1:3110');
+  const resolvedHost = hostHeader ?? (process.env.MARCOM_INTERNAL_SINGLE_USER === '1' ? 'localhost:3110' : null);
+  const origin = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, resolvedHost);
   const token = process.env.MARCOM_REPORTING_TOKEN?.trim();
-  const tenantId = marcomTenantIdForOrganization(organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
+  const tenantId = resolveSingleUserTenantId(organizationId);
   if (!origin || !token || !tenantId) return null;
   return { origin, token, tenantId };
 }

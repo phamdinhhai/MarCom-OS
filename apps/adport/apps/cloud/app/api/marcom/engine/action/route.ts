@@ -4,7 +4,7 @@ import {
   getMarcomAnalyticsStatus,
   getMarcomConnectionHealth,
   marcomAnalyticsUrl,
-  marcomTenantIdForOrganization,
+  resolveSingleUserTenantId,
   MARCOM_ENGINE_OPERATIONS,
   MARCOM_ENGINE_PROVIDERS,
   runMarcomEngineAction,
@@ -97,7 +97,7 @@ export async function POST(request: Request) {
 
     const host = request.headers.get('x-forwarded-host') ?? request.headers.get('host') ?? new URL(request.url).host;
     const origin = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN, host);
-    const mappedTenantId = marcomTenantIdForOrganization(principal.organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
+    const mappedTenantId = resolveSingleUserTenantId(principal.organizationId);
     const reportingToken = process.env.MARCOM_REPORTING_TOKEN;
     if (!origin || !mappedTenantId || !reportingToken) {
       return noStoreJson({ error: 'MarCom Data Engine bridge is not configured for this workspace.' }, 503);

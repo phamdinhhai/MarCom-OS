@@ -164,6 +164,39 @@ export function marcomTenantIdForOrganization(organizationId: string, mapping: s
   }
 }
 
+export function resolveSingleUserTenantId(
+  organizationId: string,
+  env: {
+    mapping?: string;
+    singleUser?: string;
+    defaultTenant?: string;
+  } = {
+    mapping: process.env.MARCOM_REPORTING_TENANT_MAP,
+    singleUser: process.env.MARCOM_INTERNAL_SINGLE_USER,
+    defaultTenant: process.env.MARCOM_REPORTING_TENANT,
+  },
+): string | null {
+  const mapped = marcomTenantIdForOrganization(organizationId, env.mapping);
+  if (mapped) return mapped;
+  if (env.singleUser !== '1' || !organizationId) return null;
+  const direct = env.defaultTenant?.trim();
+  if (direct && /^[0-9a-f-]{36}$/i.test(direct)) return direct;
+  if (!env.mapping) return null;
+  try {
+    const parsed = JSON.parse(env.mapping) as Record<string, unknown>;
+    const uniqueTargets = Array.from(
+      new Set(
+        Object.values(parsed).filter(
+          (value): value is string => typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value),
+        ),
+      ),
+    );
+    return uniqueTargets.length === 1 ? uniqueTargets[0]! : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getMarcomAnalyticsStatus(origin: string | null): Promise<MarcomAnalyticsStatus> {
   if (!origin) return { state: 'not_configured', origin: null, detail: 'The analytics origin is not configured.' };
   const controller = new AbortController();

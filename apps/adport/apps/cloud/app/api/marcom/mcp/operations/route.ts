@@ -10,7 +10,7 @@ import {
 } from '@/lib/cloud/mcp-operations';
 import { env } from '@/lib/env';
 import { HttpError, apiError, noStoreJson } from '@/lib/http';
-import { marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+import { resolveSingleUserTenantId } from '@/lib/marcom-analytics';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ENDPOINT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -126,10 +126,7 @@ export async function POST(request: Request) {
       return noStoreJson(result, 200);
     }
 
-    const mappedTenantId = marcomTenantIdForOrganization(
-      principal.organizationId,
-      process.env.MARCOM_REPORTING_TENANT_MAP,
-    );
+    const mappedTenantId = resolveSingleUserTenantId(principal.organizationId);
     if (!mappedTenantId || mappedTenantId !== input.tenantId) {
       return noStoreJson({ error: 'Requested tenant is outside this workspace mapping.', code: 'TENANT_SCOPE_DENIED' }, 403);
     }

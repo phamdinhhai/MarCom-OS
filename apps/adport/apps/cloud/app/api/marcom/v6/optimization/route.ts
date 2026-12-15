@@ -87,7 +87,7 @@ export async function POST(request: Request) {
       return noStoreJson({ ok: true, hub }, 200);
     }
 
-    const config = resolveV5EngineConfig(principal.organizationId, request.headers.get('host'));
+    const config = resolveV5EngineConfig(principal.organizationId, request.headers.get('x-forwarded-host') ?? request.headers.get('host'));
     if (!config) return noStoreJson({ error: 'Chưa cấu hình MarCom Data Engine.' }, 503);
 
     if (mode === 'manage') {

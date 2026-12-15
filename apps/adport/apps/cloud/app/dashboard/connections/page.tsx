@@ -14,7 +14,7 @@ import {
   type ApprovedMcpEndpointSummary,
 } from '@/lib/cloud/mcp-operations';
 import { listZaloCatalogForOrganization } from '@/lib/cloud/zalo-catalog';
-import { getMarcomAnalyticsStatus, getMarcomConnectionHealth, marcomAnalyticsUrl, marcomTenantIdForOrganization } from '@/lib/marcom-analytics';
+import { getMarcomAnalyticsStatus, getMarcomConnectionHealth, marcomAnalyticsUrl, resolveSingleUserTenantId } from '@/lib/marcom-analytics';
 
 export const metadata = { title: 'Connections · MarCom OS' };
 
@@ -29,7 +29,7 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
   const requestHeaders = await headers();
   const origin = marcomAnalyticsUrl(process.env.MARCOM_ANALYTICS_ORIGIN,
     requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host'));
-  const mappedTenantId = marcomTenantIdForOrganization(tenant.organizationId, process.env.MARCOM_REPORTING_TENANT_MAP);
+  const mappedTenantId = resolveSingleUserTenantId(tenant.organizationId);
   const analyticsStatus = await getMarcomAnalyticsStatus(origin);
   const connectionHealth = analyticsStatus.state === 'ready'
     ? await getMarcomConnectionHealth(origin, process.env.MARCOM_REPORTING_TOKEN, mappedTenantId)
