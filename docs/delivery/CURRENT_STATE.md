@@ -1,5 +1,22 @@
 # Current state — handoff snapshot
 
+## 2026-12-15 · Dedicated VPS Provisioning & Development Runtime (`123.31.39.227` · `https://marcom.losa247.vn`) · OPERATIONAL
+
+- Đã khởi tạo trọn vẹn môi trường phát triển chính trên VPS riêng **Bizfly Cloud `123.31.39.227` (`ubuntu-2vcpu-4gb-1-0ui6p`, Ubuntu 26.04 LTS, 2 vCPU, 3.8 GiB RAM, 4 GiB swap, 38 GB disk / 27 GB trống)** theo đúng chỉ dẫn *Dedicated VPS Initialization & Development Execution Directive* & phê duyệt public HTTPS của Chủ sở hữu:
+  1. **Truy cập & Bảo mật (`root` & `marcomdev`):**
+     - Xác minh kết nối SSH (`marcom-new` / `marcom-new-dev`), quyền sở hữu workspace `/srv/marcom` thuộc `marcomdev:marcomdev`, không cấp `NOPASSWD` sudo bừa bãi.
+     - Tường lửa `UFW` chỉ mở `22/tcp`, `80/tcp`, `443/tcp`; toàn bộ CSDL/API/Next.js bind riêng trên `127.0.0.1` (`55322`, `55321`, `4173`, `3110`).
+  2. **Di chuyển mã nguồn & Toolchain tương thích:**
+     - Clone từ `https://github.com/phamdinhhai/MarCom-OS.git` vào `/srv/marcom` (nhánh `main`), đồng bộ nguyên vẹn 2 commit cục bộ mới nhất (`9a00ec7`, `ac66123`) cùng tài liệu nghiệp vụ đã rà soát sạch PII (`HANDOFF_Marketing_Sale.md`, `MarCom_OS_Master_Instruction_V9.0.md`) — loại trừ hoàn toàn PII, workbook `.xlsx`, khóa SSH riêng tư, kho credential `.marcom-vault/` và `node_modules` Windows.
+     - Cài đặt đúng bộ công cụ dự án: `Node.js v22.24.0`, `pnpm 11.8.0`, `Python 3.14.4` (`/srv/marcom/.venv` + `pytest`, `openpyxl`), `Docker Engine 29.1.3` + `Compose v2.40.3`, `postgresql-client 18.7`, `Caddy 2.6.2`, `logrotate`.
+  3. **Runtime Ứng dụng, CSDL & Xác thực HTTPS (`https://marcom.losa247.vn`):**
+     - `/srv/marcom/ops/adport-dev-compose.yml`: chạy `supabase_db_adport` (Postgres 17 + `pg_cron` trên `127.0.0.1:55322`) + `supabase_auth_adport` (GoTrue `v2.170.0` trên `127.0.0.1:55321`); áp dụng trọn vẹn **44/44 migration** Cloud và khởi tạo tài khoản phát triển `owner@marcom.internal` (tự động cấp tổ chức `77c1b74a-4dcf-4333-8e41-2a344560d0cd` + hoàn tất onboarding).
+     - `systemd`: chạy bền vững `marcom-engine.service` (`127.0.0.1:4173`, kèm `marcom-engine-db` & `marcom-engine-rest`) + `marcom-cloud.service` (`127.0.0.1:3110`) + `caddy.service` (`https://marcom.losa247.vn`, proxy `/auth/v1/* → 55321` và `/* → 3110`), tồn tại sau khi ngắt SSH; kèm bộ script `/srv/marcom/ops/vps-{start,stop,status,update,rollback}.sh`.
+  4. **Claude Code Native & Phiên `tmux` (`marcom`):**
+     - Cài đặt chính thức Claude Code native **`2.1.347`** dưới user `marcomdev` tại `/home/marcomdev/.local/bin/claude`, thiết lập [CLAUDE.md](../../CLAUDE.md) tổng hợp đầy đủ ngữ cảnh sản phẩm, và dựng sẵn phiên `tmux` bền vững **`marcom`** tại `/srv/marcom`.
+     - **Việc còn lại phía Owner:** Chạy `ssh marcom-new-dev` → `tmux attach -t marcom` → `claude login` để hoàn tất đăng nhập Anthropic OAuth trên VPS (không chuyển thủ công credential cục bộ từ Windows), đồng thời dùng thông tin đăng nhập tại `/srv/marcom/ops/.dev-owner.env` khi đăng nhập thử giao diện dev `https://marcom.losa247.vn/login`.
+- **Kiểm thử trên VPS:** Python `pytest tests/` **87 passed + 40 subtests**, `next typegen` + `tsc --noEmit` **0 lỗi**, Cloud Vitest (`--maxWorkers=1`) **5 files / 40/40 PASS**, `pnpm build` **63/63 routes PASS**, kiểm chứng Chrome thật đăng nhập thành công trên `https://marcom.losa247.vn/login` → `/dashboard/marcom` → `/dashboard/marcom/reports/marketing` với `0` lỗi console/page/5xx. Tài nguyên lúc vận hành: RAM dùng `1.1 GiB` / còn trống **`2.7 GiB`**, Swap `7.6 MiB` / `4.0 GiB`, ổ đĩa dùng `12 GB` / còn trống **`27 GB`**.
+
 ## 2026-12-15 · V9.0 Live UAT Refinement — Unified Marketing + Ads Tables, Full Excel `BC MKT TT` Schema & Non-Destructive 2-Tier Column Customization (`V9-08` REVIEW — Đang chạy live trên `:3110` / `:4173`)
 
 - Thực hiện trọn bộ phản hồi UAT trực tiếp của Chủ sở hữu sau khi bật Docker & kiểm thử live tại `http://localhost:3110/dashboard/marcom/reports/marketing`:

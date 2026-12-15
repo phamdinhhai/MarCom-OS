@@ -1,5 +1,14 @@
 # Resume checkpoint — update each session
 
+## Checkpoint 2026-12-15 · VPS Development Baseline Operational (`123.31.39.227` · `https://marcom.losa247.vn`)
+
+- Đã thiết lập đầy đủ môi trường phát triển chính trên VPS `123.31.39.227` (`ubuntu-2vcpu-4gb-1-0ui6p`):
+  - Mã nguồn `/srv/marcom` (nhánh `main`, thuộc `marcomdev:marcomdev`), toolchain (`Node v22.24.0`, `pnpm 11.8.0`, `Python 3.14.4` `.venv`, `Docker 29.1.3`, `psql 18.7`, `Caddy 2.6.2`).
+  - CSDL + Auth (`supabase_db_adport` 44/44 migrations + `supabase_auth_adport` GoTrue `v2.170.0`), Data Engine (`marcom-engine.service` `127.0.0.1:4173`), Cloud Portal (`marcom-cloud.service` `127.0.0.1:3110`), HTTPS Caddy (`https://marcom.losa247.vn`), bộ script `/srv/marcom/ops/vps-{start,stop,status,update,rollback}.sh`.
+  - Claude Code native `2.1.347` dưới `marcomdev`, `CLAUDE.md` đầy đủ ngữ cảnh dự án và phiên `tmux` bền vững `marcom`.
+- **Kiểm thử VPS:** `pytest tests/` **87/87 PASS**, `tsc` **0 lỗi**, Vitest (`--maxWorkers=1`) **40/40 PASS**, `next build` **63/63 PASS**, HTTPS Chrome E2E (`https://marcom.losa247.vn/login` → `/dashboard/marcom` → `/dashboard/marcom/reports/marketing`) **0 lỗi**. RAM còn trống `2.7 GiB`, Disk còn trống `27 GB`.
+- **Việc Owner cần làm trên VPS:** Chạy `ssh marcom-new-dev` → `tmux attach -t marcom` → `claude login` để xác thực Anthropic OAuth cho Claude Code trên VPS.
+
 ## Checkpoint 2026-12-15 · V9.0 Live UAT Refinement (`V9-08` REVIEW — Unified Marketing + Ads Tables & Excel `BC MKT TT` Parity)
 
 - Đã khởi động lại đầy đủ Docker (`supabase_*_adport` + `marcom-engine-db` volume `marcom-engine-pgdata`) và runtime sản phẩm tại `http://localhost:3110` + `http://127.0.0.1:4173/healthz`, đồng thời xử lý trọn bộ phản hồi UAT trực tiếp của Owner:
