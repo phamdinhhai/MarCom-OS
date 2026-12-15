@@ -841,7 +841,8 @@ NGUYÊN TẮC BẮT BUỘC:
 8. Trình bày cô đọng, dễ quét nhanh theo cấu trúc:
    - **Kết luận nhanh** (2–3 gạch đầu dòng số liệu thật nổi bật nhất)
    - **Nguyên nhân cốt lõi** (Ads vs Chất lượng C3 vs Sale vs Độ phủ Tracking)
-   - **Hành động ưu tiên** (kèm rủi ro, điều kiện dữ liệu & nút thao tác UI nếu phù hợp).`;
+   - **Hành động ưu tiên** (kèm rủi ro, điều kiện dữ liệu & nút thao tác UI nếu phù hợp).
+9. KHÔNG tường thuật quy trình làm việc, không in suy nghĩ trung gian (như "Tôi sẽ gọi công cụ...", "Bước 1 kiểm tra...", "Đang đối chiếu..."). Hãy gọi ngay các công cụ cần thiết trong 1–2 lượt rồi trả thẳng KẾT QUẢ PHÂN TÍCH hoàn chỉnh kèm bảng số liệu rõ ràng.`;
 
 function buildContextualFollowUps(toolTraces: AiToolCallTrace[], question: string): string[] {
   const names = new Set(toolTraces.map((t) => t.toolName));
@@ -909,9 +910,12 @@ async function runUnifiedProviderLoop(
   let promptTokens = 0;
   let completionTokens = 0;
   let finalText = '';
+  const MAX_TOOL_ROUNDS = 5;
 
-  for (let round = 0; round < 4; round += 1) {
-    const turn = await invokeUnifiedProviderChat(profile, messages, V6_AGENT_TOOLS);
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+    const turn = await invokeUnifiedProviderChat(profile, messages, V6_AGENT_TOOLS, {
+      minOutputTokens: 4096,
+    });
     promptTokens += turn.promptTokens;
     completionTokens += turn.completionTokens;
 
@@ -920,47 +924,74 @@ async function runUnifiedProviderLoop(
       break;
     }
 
-    messages.push({ role: 'assistant', content: turn.text, toolCalls: turn.toolCalls });
-    for (const tc of turn.toolCalls.slice(0, 4)) {
-      const t0 = Date.now();
-      let parsedArgs: Record<string, unknown> = {};
-      try {
-        parsedArgs = tc.argumentsJson ? (JSON.parse(tc.argumentsJson) as Record<string, unknown>) : {};
-      } catch {
-        parsedArgs = {};
-      }
-      try {
-        const exec = await executeAgentTool(config, tc.name, parsedArgs, defaults, uiActions);
-        toolTraces.push({
-          toolName: tc.name,
-          args: parsedArgs,
-          ok: true,
-          durationMs: Date.now() - t0,
-          summary: exec.summary,
-        });
-        messages.push({
-          role: 'tool',
-          toolCallId: tc.id,
-          toolName: tc.name,
-          content: JSON.stringify(exec.result).slice(0, 14000),
-        });
-      } catch (err) {
-        const errMsg = err instanceof Error ? err.message : 'Công cụ dữ liệu gặp lỗi';
-        toolTraces.push({
-          toolName: tc.name,
-          args: parsedArgs,
-          ok: false,
-          durationMs: Date.now() - t0,
-          summary: errMsg,
-        });
-        messages.push({
-          role: 'tool',
-          toolCallId: tc.id,
-          toolName: tc.name,
-          content: JSON.stringify({ error: errMsg }),
-        });
-      }
+    // Match assistant tool_use blocks 1:1 with executed tool_result blocks (required by Anthropic & OpenAI)
+    const executedCalls = turn.toolCalls.slice(0, 6);
+    messages.push({ role: 'assistant', content: '', toolCalls: executedCalls });
+
+    const settled = await Promise.all(
+      executedCalls.map(async (tc) => {
+        const t0 = Date.now();
+        let parsedArgs: Record<string, unknown> = {};
+        try {
+          parsedArgs = tc.argumentsJson ? (JSON.parse(tc.argumentsJson) as Record<string, unknown>) : {};
+        } catch {
+          parsedArgs = {};
+        }
+        try {
+          const exec = await executeAgentTool(config, tc.name, parsedArgs, defaults, uiActions);
+          return {
+            tc,
+            parsedArgs,
+            ok: true as const,
+            durationMs: Date.now() - t0,
+            summary: exec.summary,
+            content: JSON.stringify(exec.result).slice(0, 14000),
+          };
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : 'Công cụ dữ liệu gặp lỗi';
+          return {
+            tc,
+            parsedArgs,
+            ok: false as const,
+            durationMs: Date.now() - t0,
+            summary: errMsg,
+            content: JSON.stringify({ error: errMsg }),
+          };
+        }
+      }),
+    );
+
+    for (const item of settled) {
+      toolTraces.push({
+        toolName: item.tc.name,
+        args: item.parsedArgs,
+        ok: item.ok,
+        durationMs: item.durationMs,
+        summary: item.summary,
+      });
+      messages.push({
+        role: 'tool',
+        toolCallId: item.tc.id,
+        toolName: item.tc.name,
+        content: item.content,
+      });
     }
+  }
+
+  // Guaranteed final synthesis pass when all tool rounds were used (or model returned empty text after tool calls):
+  // Pass tools=[] so the LLM MUST produce a complete executive answer rather than another tool call or process narration.
+  if (!finalText) {
+    messages.push({
+      role: 'user',
+      content:
+        'Đã hoàn tất toàn bộ truy vấn dữ liệu phía trên. Không gọi thêm công cụ nào nữa và không tường thuật quy trình. Hãy viết ngay câu trả lời phân tích hoàn chỉnh bằng tiếng Việt cho Chủ sở hữu theo đúng cấu trúc: **Kết luận nhanh** (số liệu thật cụ thể), **Nguyên nhân cốt lõi** và **Hành động ưu tiên**.',
+    });
+    const synthesis = await invokeUnifiedProviderChat(profile, messages, [], {
+      minOutputTokens: 4096,
+    });
+    promptTokens += synthesis.promptTokens;
+    completionTokens += synthesis.completionTokens;
+    finalText = synthesis.text.trim();
   }
 
   return {
@@ -971,7 +1002,7 @@ async function runUnifiedProviderLoop(
     profileName: profile.displayName,
     model: profile.modelId,
     question,
-    answer: finalText || 'Đã hoàn tất phân tích công cụ trực tiếp trên dữ liệu thật MarCom OS.',
+    answer: finalText || 'Không nhận được nội dung tổng hợp từ mô hình AI. Vui lòng thử gửi lại hoặc kiểm tra giới hạn token của hồ sơ AI.',
     insights: extractBulletInsights(finalText),
     recommendations: [],
     uiActions,

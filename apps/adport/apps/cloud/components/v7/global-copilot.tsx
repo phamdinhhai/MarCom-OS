@@ -733,32 +733,6 @@ export function GlobalCopilotPanel() {
                 </div>
               )}
 
-              {turn.toolCalls && turn.toolCalls.length > 0 && (
-                <div>
-                  <div className="v8-tool-pills">
-                    {turn.toolCalls.map((tc, i) => (
-                      <span
-                        key={`${tc.toolName}_${i}`}
-                        className={`v8-tool-pill ${tc.ok ? 'is-ok' : 'is-err'}`}
-                        title={`${tc.toolName} (${tc.durationMs}ms): ${tc.summary}`}
-                      >
-                        {TOOL_LABELS_VI[tc.toolName] ?? tc.toolName} · {tc.durationMs}ms
-                      </span>
-                    ))}
-                  </div>
-                  <details className="v7-tool-trace">
-                    <summary>Chi tiết {turn.toolCalls.length} truy vấn dữ liệu thực</summary>
-                    <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 3 }}>
-                      {turn.toolCalls.map((tc, i) => (
-                        <div key={`${tc.toolName}_detail_${i}`} style={{ fontSize: '0.7rem', color: '#475569' }}>
-                          <code>{tc.toolName}</code> ({tc.durationMs}ms) — {tc.summary}
-                        </div>
-                      ))}
-                    </div>
-                  </details>
-                </div>
-              )}
-
               <div className="v7-turn-text">
                 {turn.role === 'assistant' ? <MarkdownView content={turn.content} compact /> : turn.content}
               </div>
@@ -776,6 +750,32 @@ export function GlobalCopilotPanel() {
                     </button>
                   ))}
                 </div>
+              )}
+
+              {turn.toolCalls && turn.toolCalls.length > 0 && (
+                <details className="v7-tool-trace" style={{ marginTop: 6 }}>
+                  <summary style={{ fontSize: '0.72rem', color: '#64748b', cursor: 'pointer' }}>
+                    Nguồn dữ liệu đã đối chiếu ({turn.toolCalls.length} truy vấn)
+                  </summary>
+                  <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div className="v8-tool-pills">
+                      {turn.toolCalls.map((tc, i) => (
+                        <span
+                          key={`${tc.toolName}_${i}`}
+                          className={`v8-tool-pill ${tc.ok ? 'is-ok' : 'is-err'}`}
+                          title={`${tc.toolName} (${tc.durationMs}ms): ${tc.summary}`}
+                        >
+                          {TOOL_LABELS_VI[tc.toolName] ?? tc.toolName} · {tc.durationMs}ms
+                        </span>
+                      ))}
+                    </div>
+                    {turn.toolCalls.map((tc, i) => (
+                      <div key={`${tc.toolName}_detail_${i}`} style={{ fontSize: '0.7rem', color: '#475569' }}>
+                        <code>{tc.toolName}</code> ({tc.durationMs}ms) — {tc.summary}
+                      </div>
+                    ))}
+                  </div>
+                </details>
               )}
 
               {isLastAssistant && turn.followUpPrompts && turn.followUpPrompts.length > 0 && !busy && (

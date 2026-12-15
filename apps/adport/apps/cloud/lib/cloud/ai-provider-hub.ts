@@ -380,8 +380,8 @@ export function upsertAiProfile(input: {
     apiKey,
     baseUrl,
     modelId,
-    timeoutMs: Math.max(5000, Math.min(120000, Number(input.timeoutMs ?? existing?.timeoutMs ?? 45000))),
-    maxOutputTokens: Math.max(256, Math.min(8192, Number(input.maxOutputTokens ?? existing?.maxOutputTokens ?? 1600))),
+    timeoutMs: Math.max(5000, Math.min(180000, Number(input.timeoutMs ?? existing?.timeoutMs ?? 60000))),
+    maxOutputTokens: Math.max(256, Math.min(16384, Number(input.maxOutputTokens ?? existing?.maxOutputTokens ?? 4096))),
     enabled: input.enabled ?? existing?.enabled ?? true,
     lastVerification: existing?.lastVerification ?? null,
     updatedAt: new Date().toISOString(),
@@ -517,6 +517,15 @@ export interface UnifiedLlmTurnResult {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  stopReason?: string | null;
+}
+
+function stripReasoningTags(raw: string): string {
+  // Remove leaked <think>...</think> or <thinking>...</thinking> blocks from reasoning models
+  return raw
+    .replace(/<(?:think|thinking|reasoning)>[\s\S]*?<\/(?:think|thinking|reasoning)>/gi, '')
+    .replace(/^\s*<(?:think|thinking|reasoning)>[\s\S]*$/gi, '')
+    .trim();
 }
 
 /** Unified native adapter call across OpenAI, Anthropic, Google Gemini, OpenRouter, and OpenAI-Compatible endpoints. */
@@ -524,9 +533,14 @@ export async function invokeUnifiedProviderChat(
   profile: ResolvedAiRuntimeProfile,
   messages: UnifiedChatMessage[],
   tools: UnifiedToolDef[],
+  options?: { minOutputTokens?: number },
 ): Promise<UnifiedLlmTurnResult> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), profile.timeoutMs);
+  const timer = setTimeout(() => controller.abort(), Math.max(profile.timeoutMs, 60000));
+  const effectiveMaxTokens = Math.min(
+    16384,
+    Math.max(profile.maxOutputTokens, options?.minOutputTokens ?? 0),
+  );
 
   try {
     if (profile.provider === 'anthropic') {
@@ -536,7 +550,7 @@ export async function invokeUnifiedProviderChat(
         if (m.role === 'system') continue;
         if (m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0) {
           const blocks: Array<Record<string, unknown>> = [];
-          if (m.content) blocks.push({ type: 'text', text: m.content });
+          if (m.content && m.content.trim()) blocks.push({ type: 'text', text: m.content });
           for (const tc of m.toolCalls) {
             let parsedArgs: Record<string, unknown> = {};
             try { parsedArgs = JSON.parse(tc.argumentsJson || '{}'); } catch {}
@@ -544,12 +558,28 @@ export async function invokeUnifiedProviderChat(
           }
           anthMessages.push({ role: 'assistant', content: blocks });
         } else if (m.role === 'tool') {
-          anthMessages.push({
-            role: 'user',
-            content: [{ type: 'tool_result', tool_use_id: m.toolCallId, content: m.content }],
-          });
+          const toolResultBlock = {
+            type: 'tool_result',
+            tool_use_id: m.toolCallId,
+            content: m.content,
+          };
+          const prev = anthMessages[anthMessages.length - 1];
+          // Anthropic Messages API strictly requires all tool_result blocks from a parallel tool turn
+          // to be batched inside ONE user message (never consecutive user messages).
+          if (prev && prev.role === 'user' && Array.isArray(prev.content)) {
+            (prev.content as Array<Record<string, unknown>>).push(toolResultBlock);
+          } else {
+            anthMessages.push({ role: 'user', content: [toolResultBlock] });
+          }
         } else {
-          anthMessages.push({ role: m.role, content: m.content });
+          const prev = anthMessages[anthMessages.length - 1];
+          if (prev && prev.role === m.role && Array.isArray(prev.content)) {
+            (prev.content as Array<Record<string, unknown>>).push({ type: 'text', text: m.content });
+          } else if (prev && prev.role === m.role && typeof prev.content === 'string') {
+            prev.content = `${prev.content}\n\n${m.content}`;
+          } else {
+            anthMessages.push({ role: m.role, content: m.content });
+          }
         }
       }
       const res = await fetch(`${profile.baseUrl}/messages`, {
@@ -561,7 +591,7 @@ export async function invokeUnifiedProviderChat(
         },
         body: JSON.stringify({
           model: profile.modelId,
-          max_tokens: profile.maxOutputTokens,
+          max_tokens: effectiveMaxTokens,
           system: systemText || undefined,
           messages: anthMessages,
           tools: tools.length > 0
@@ -572,6 +602,7 @@ export async function invokeUnifiedProviderChat(
       });
       const body = (await res.json().catch(() => ({}))) as {
         content?: Array<{ type: string; text?: string; id?: string; name?: string; input?: unknown }>;
+        stop_reason?: string | null;
         usage?: { input_tokens?: number; output_tokens?: number };
         error?: { message?: string; type?: string };
       };
@@ -581,6 +612,7 @@ export async function invokeUnifiedProviderChat(
       const texts: string[] = [];
       const tcalls: Array<{ id: string; name: string; argumentsJson: string }> = [];
       for (const blk of body.content ?? []) {
+        // Strictly ignore 'thinking' / 'redacted_thinking' blocks — only extract final 'text' and 'tool_use'.
         if (blk.type === 'text' && blk.text) texts.push(blk.text);
         if (blk.type === 'tool_use' && blk.id && blk.name) {
           tcalls.push({ id: blk.id, name: blk.name, argumentsJson: JSON.stringify(blk.input ?? {}) });
@@ -588,7 +620,14 @@ export async function invokeUnifiedProviderChat(
       }
       const pt = body.usage?.input_tokens ?? 0;
       const ct = body.usage?.output_tokens ?? 0;
-      return { text: texts.join('\n').trim(), toolCalls: tcalls, promptTokens: pt, completionTokens: ct, totalTokens: pt + ct };
+      return {
+        text: stripReasoningTags(texts.join('\n')),
+        toolCalls: tcalls,
+        promptTokens: pt,
+        completionTokens: ct,
+        totalTokens: pt + ct,
+        stopReason: body.stop_reason ?? null,
+      };
     }
 
     if (profile.provider === 'gemini') {
@@ -598,7 +637,7 @@ export async function invokeUnifiedProviderChat(
         if (m.role === 'system') continue;
         if (m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0) {
           const parts: Array<Record<string, unknown>> = [];
-          if (m.content) parts.push({ text: m.content });
+          if (m.content && m.content.trim()) parts.push({ text: m.content });
           for (const tc of m.toolCalls) {
             let parsedArgs: Record<string, unknown> = {};
             try { parsedArgs = JSON.parse(tc.argumentsJson || '{}'); } catch {}
@@ -608,12 +647,21 @@ export async function invokeUnifiedProviderChat(
         } else if (m.role === 'tool') {
           let parsedResp: unknown = { result: m.content };
           try { parsedResp = JSON.parse(m.content); } catch {}
-          contents.push({
-            role: 'user',
-            parts: [{ functionResponse: { name: m.toolName || 'tool', response: { content: parsedResp } } }],
-          });
+          const fnRespPart = { functionResponse: { name: m.toolName || 'tool', response: { content: parsedResp } } };
+          const prev = contents[contents.length - 1];
+          if (prev && prev.role === 'user' && Array.isArray(prev.parts)) {
+            (prev.parts as Array<Record<string, unknown>>).push(fnRespPart);
+          } else {
+            contents.push({ role: 'user', parts: [fnRespPart] });
+          }
         } else {
-          contents.push({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] });
+          const role = m.role === 'assistant' ? 'model' : 'user';
+          const prev = contents[contents.length - 1];
+          if (prev && prev.role === role && Array.isArray(prev.parts)) {
+            (prev.parts as Array<Record<string, unknown>>).push({ text: m.content });
+          } else {
+            contents.push({ role, parts: [{ text: m.content }] });
+          }
         }
       }
       const url = `${profile.baseUrl}/models/${encodeURIComponent(profile.modelId)}:generateContent`;
@@ -636,7 +684,7 @@ export async function invokeUnifiedProviderChat(
               }]
             : undefined,
           generationConfig: {
-            maxOutputTokens: profile.maxOutputTokens,
+            maxOutputTokens: effectiveMaxTokens,
             temperature: 0.2,
           },
         }),
@@ -644,7 +692,8 @@ export async function invokeUnifiedProviderChat(
       });
       const body = (await res.json().catch(() => ({}))) as {
         candidates?: Array<{
-          content?: { parts?: Array<{ text?: string; functionCall?: { name: string; args?: unknown } }> };
+          finishReason?: string | null;
+          content?: { parts?: Array<{ text?: string; thought?: boolean; functionCall?: { name: string; args?: unknown } }> };
         }>;
         usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number };
         error?: { message?: string; status?: string };
@@ -656,7 +705,8 @@ export async function invokeUnifiedProviderChat(
       const texts: string[] = [];
       const tcalls: Array<{ id: string; name: string; argumentsJson: string }> = [];
       parts.forEach((p, idx) => {
-        if (p.text) texts.push(p.text);
+        // Strictly exclude Gemini 2.5 internal thinking parts (thought: true)
+        if (p.text && !p.thought) texts.push(p.text);
         if (p.functionCall?.name) {
           tcalls.push({
             id: `gem_tc_${Date.now()}_${idx}`,
@@ -667,7 +717,14 @@ export async function invokeUnifiedProviderChat(
       });
       const pt = body.usageMetadata?.promptTokenCount ?? 0;
       const ct = body.usageMetadata?.candidatesTokenCount ?? 0;
-      return { text: texts.join('\n').trim(), toolCalls: tcalls, promptTokens: pt, completionTokens: ct, totalTokens: body.usageMetadata?.totalTokenCount ?? pt + ct };
+      return {
+        text: stripReasoningTags(texts.join('\n')),
+        toolCalls: tcalls,
+        promptTokens: pt,
+        completionTokens: ct,
+        totalTokens: body.usageMetadata?.totalTokenCount ?? pt + ct,
+        stopReason: body.candidates?.[0]?.finishReason ?? null,
+      };
     }
 
     // OpenAI, OpenRouter, and OpenAI-Compatible endpoints
@@ -702,7 +759,7 @@ export async function invokeUnifiedProviderChat(
       body: JSON.stringify({
         model: profile.modelId,
         temperature: 0.2,
-        max_tokens: profile.maxOutputTokens,
+        max_tokens: effectiveMaxTokens,
         messages: oaiMessages,
         ...(tools.length > 0
           ? {
@@ -718,6 +775,7 @@ export async function invokeUnifiedProviderChat(
     });
     const body = (await res.json().catch(() => ({}))) as {
       choices?: Array<{
+        finish_reason?: string | null;
         message?: {
           content?: string | null;
           tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>;
@@ -738,11 +796,12 @@ export async function invokeUnifiedProviderChat(
     const pt = body.usage?.prompt_tokens ?? 0;
     const ct = body.usage?.completion_tokens ?? 0;
     return {
-      text: (msg?.content ?? '').trim(),
+      text: stripReasoningTags(msg?.content ?? ''),
       toolCalls: tcalls,
       promptTokens: pt,
       completionTokens: ct,
       totalTokens: body.usage?.total_tokens ?? pt + ct,
+      stopReason: body.choices?.[0]?.finish_reason ?? null,
     };
   } finally {
     clearTimeout(timer);

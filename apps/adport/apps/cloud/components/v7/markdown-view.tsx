@@ -85,6 +85,41 @@ export function MarkdownView({ content, compact = false }: { content: string; co
       continue;
     }
 
+    // Horizontal divider
+    if (/^[-*_]{3,}$/.test(trimmed)) {
+      blocks.push(<hr key={`hr-${i}`} style={{ border: 0, borderTop: '1px solid #e2e8f0', margin: compact ? '6px 0' : '8px 0' }} />);
+      i += 1;
+      continue;
+    }
+
+    // Blockquote
+    if (trimmed.startsWith('>')) {
+      const qLines: string[] = [];
+      while (i < lines.length && (lines[i] ?? '').trim().startsWith('>')) {
+        qLines.push((lines[i] ?? '').trim().replace(/^>\s?/, ''));
+        i += 1;
+      }
+      blocks.push(
+        <blockquote
+          key={`bq-${i}`}
+          style={{
+            margin: compact ? '4px 0' : '6px 0',
+            padding: '4px 10px',
+            borderLeft: '3px solid #cbd5e1',
+            background: '#f8fafc',
+            color: '#334155',
+            fontSize: '0.94em',
+            lineHeight: 1.45,
+          }}
+        >
+          {qLines.map((ql, qi) => (
+            <div key={qi}>{renderInline(ql)}</div>
+          ))}
+        </blockquote>,
+      );
+      continue;
+    }
+
     // Headings
     const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
     if (hMatch) {
