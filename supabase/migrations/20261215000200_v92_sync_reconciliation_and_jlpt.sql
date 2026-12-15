@@ -45,6 +45,10 @@ grant select on public.v_message_events to authenticated;
 --      ONLY when p_prune_stale = true (final chunk of a non-empty sync) and synced_at < p_sync_started_at.
 --    - When EDURA_JLPT_MARKETING_V1 syncs authoritative JLPT_MKT:L8 payments, demotes duplicate
 --      IMPORTRANGE MKT:L8_JLPT rows to is_authoritative = false to prevent double-counting.
+drop function if exists public.ingest_v6_business_sync(
+  uuid, jsonb, jsonb, jsonb, jsonb, jsonb, jsonb, jsonb
+);
+
 create or replace function public.ingest_v6_business_sync(
   p_tenant_id uuid,
   p_source jsonb,
