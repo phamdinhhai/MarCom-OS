@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
@@ -26,7 +27,7 @@ LEVEL_RANK = {"L1": 1, "L2": 2, "L3": 3, "L4": 4, "L5": 5, "L6": 6, "L7": 7, "L8
 _V6_CACHE_LOCK = threading.Lock()
 _V6_LOAD_LOCK = threading.Lock()
 _V6_DATASET_CACHE: dict[str, tuple[float, dict[str, list[dict]]]] = {}
-_V6_CACHE_TTL_SEC = 300.0
+_V6_CACHE_TTL_SEC = 900.0
 
 
 def invalidate_v6_cache(tenant: str | None = None) -> None:
@@ -80,61 +81,40 @@ def _load_v6_datasets(token: str, tenant: str, fetcher=None) -> dict[str, list[d
 
 
 def _fetch_v6_datasets_uncached(token: str, tenant: str, fetch, store_cache: bool) -> dict[str, list[dict]]:
-    sources = fetch(
-        token,
-        "v_business_data_sources",
-        "id,source_kind,template_code,name,spreadsheet_url,spreadsheet_id,auth_mode,sync_interval_minutes,status,last_synced_at,source_max_date,last_error,row_counts,metadata",
-        "template_code.asc",
-        tenant_id=f"eq.{tenant}",
-    )
-    contacts = fetch(
-        token,
-        "v_business_contacts",
-        "contact_key,source_id,source_group,mkt_created_at,sale_intake_at,marketer_code,current_sale_code,"
-        "product_code,market_code,channel,tracking_raw,matched_provider,matched_ad_id,matched_campaign_id,match_tier,"
-        "current_level,current_level_raw,l4_verified,l4_date,l5_verified,l5_date,test_status_raw,"
-        "time_in_japan_group,time_in_japan_raw,occupation,reject_reason,has_mkt_source,has_sale_source,provisional_flags",
-        "contact_key.asc",
-        tenant_id=f"eq.{tenant}",
-    )
-    payments = fetch(
-        token,
-        "v_business_payments",
-        "tx_key,contact_key,product_code,paid_at,amount,tuition_due,currency,payment_status,payment_status_raw,"
-        "marketer_code,sale_code,market_code,channel,tracking_raw,source_sheet,is_authoritative",
-        "tx_key.asc",
-        tenant_id=f"eq.{tenant}",
-        is_authoritative="eq.true",
-    )
-    messages = fetch(
-        token,
-        "v_message_events",
-        "event_date,marketer_code,channel,tracking_key,market_code,message_count",
-        "event_date.desc",
-        tenant_id=f"eq.{tenant}",
-    )
-    tracking_map = fetch(
-        token,
-        "v_ad_tracking_map",
-        "tracking_key,provider,account_id,campaign_id,adset_id,ad_id,ad_name,match_tier,confidence,status,product_code,market_code,marketer_code",
-        "tracking_key.asc",
-        tenant_id=f"eq.{tenant}",
-    )
-    quality_checks = fetch(
-        token,
-        "v_data_quality_checks",
-        "check_key,source_code,category,severity,title,detail,affected_count,sample_keys,status,detected_at",
-        "detected_at.desc",
-        tenant_id=f"eq.{tenant}",
-    )
-    bundle = {
-        "sources": sources,
-        "contacts": contacts,
-        "payments": payments,
-        "messages": messages,
-        "tracking_map": tracking_map,
-        "quality_checks": quality_checks,
-    }
+    specs = [
+        ("sources", "v_business_data_sources",
+         "id,source_kind,template_code,name,spreadsheet_url,spreadsheet_id,auth_mode,sync_interval_minutes,status,last_synced_at,source_max_date,last_error,row_counts,metadata",
+         "template_code.asc", {"tenant_id": f"eq.{tenant}"}),
+        ("contacts", "v_business_contacts",
+         "contact_key,source_id,source_group,mkt_created_at,sale_intake_at,marketer_code,current_sale_code,"
+         "product_code,market_code,channel,tracking_raw,matched_provider,matched_ad_id,matched_campaign_id,match_tier,"
+         "current_level,current_level_raw,l4_verified,l4_date,l5_verified,l5_date,test_status_raw,"
+         "time_in_japan_group,time_in_japan_raw,occupation,reject_reason,has_mkt_source,has_sale_source,provisional_flags",
+         "contact_key.asc", {"tenant_id": f"eq.{tenant}"}),
+        ("payments", "v_business_payments",
+         "tx_key,contact_key,product_code,paid_at,amount,tuition_due,currency,payment_status,payment_status_raw,"
+         "marketer_code,sale_code,market_code,channel,tracking_raw,source_sheet,is_authoritative",
+         "tx_key.asc", {"tenant_id": f"eq.{tenant}", "is_authoritative": "eq.true"}),
+        ("messages", "v_message_events",
+         "event_date,marketer_code,channel,tracking_key,market_code,message_count",
+         "event_date.desc", {"tenant_id": f"eq.{tenant}"}),
+        ("tracking_map", "v_ad_tracking_map",
+         "tracking_key,provider,account_id,campaign_id,adset_id,ad_id,ad_name,match_tier,confidence,status,product_code,market_code,marketer_code",
+         "tracking_key.asc", {"tenant_id": f"eq.{tenant}"}),
+        ("quality_checks", "v_data_quality_checks",
+         "check_key,source_code,category,severity,title,detail,affected_count,sample_keys,status,detected_at",
+         "detected_at.desc", {"tenant_id": f"eq.{tenant}"}),
+    ]
+
+    def run_spec(spec):
+        name, view, cols, order, flt = spec
+        return name, fetch(token, view, cols, order, **flt)
+
+    if fetch is fetch_paginated:
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            bundle = dict(executor.map(run_spec, specs))
+    else:
+        bundle = dict(map(run_spec, specs))
     if store_cache:
         with _V6_CACHE_LOCK:
             _V6_DATASET_CACHE[tenant] = (time.monotonic(), bundle)
