@@ -3,7 +3,22 @@ import { createCipheriv, createDecipheriv, createHash, createSign, randomBytes }
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export type BusinessTemplateCode = 'EDURA_MARKETING_V1' | 'EDURA_SALE_V1';
+export type BusinessTemplateCode =
+  | 'EDURA_MARKETING_V1'
+  | 'EDURA_SALE_V1'
+  | 'EDURA_JLPT_MARKETING_V1'
+  | 'EDURA_JLPT_SALE_V1';
+
+export const BUSINESS_TEMPLATE_CODES: readonly BusinessTemplateCode[] = [
+  'EDURA_MARKETING_V1',
+  'EDURA_SALE_V1',
+  'EDURA_JLPT_MARKETING_V1',
+  'EDURA_JLPT_SALE_V1',
+] as const;
+
+export function isBusinessTemplateCode(value: unknown): value is BusinessTemplateCode {
+  return typeof value === 'string' && (BUSINESS_TEMPLATE_CODES as readonly string[]).includes(value);
+}
 
 export interface StoredSheetSourceConfig {
   templateCode: BusinessTemplateCode;
@@ -175,7 +190,7 @@ export function upsertSheetSourceConfig(input: {
   const existing = state.sources.find((s) => s.templateCode === input.templateCode);
   const next: StoredSheetSourceConfig = {
     templateCode: input.templateCode,
-    name: input.name?.trim() || (input.templateCode === 'EDURA_MARKETING_V1' ? 'EDURA Marketing Sheet' : 'EDURA Sale Sheet'),
+    name: input.name?.trim() || DEFAULT_TEMPLATE_NAMES[input.templateCode],
     spreadsheetUrl: input.spreadsheetUrl.trim(),
     spreadsheetId,
     syncIntervalMinutes: Math.max(1, Math.min(60, input.syncIntervalMinutes ?? existing?.syncIntervalMinutes ?? 5)),
@@ -257,6 +272,13 @@ export async function mintGoogleSheetsAccessToken(): Promise<string> {
   return body.access_token;
 }
 
+const DEFAULT_TEMPLATE_NAMES: Record<BusinessTemplateCode, string> = {
+  EDURA_MARKETING_V1: 'EDURA Marketing Kaiwa (BC MKT TT)',
+  EDURA_SALE_V1: 'EDURA Sale Kaiwa (BÁO CÁO SALE - MKT)',
+  EDURA_JLPT_MARKETING_V1: 'EDURA Marketing JLPT (BC MKT JLPT 2021)',
+  EDURA_JLPT_SALE_V1: 'EDURA Sale JLPT (Sales_MKT_HỌP 2026)',
+};
+
 const TEMPLATE_RANGES: Record<BusinessTemplateCode, string[]> = {
   EDURA_MARKETING_V1: [
     "'C3 K'!A1:Z",
@@ -273,6 +295,13 @@ const TEMPLATE_RANGES: Record<BusinessTemplateCode, string[]> = {
     "'L4'!A1:C",
     "'L8new'!A1:E",
   ],
+  EDURA_JLPT_MARKETING_V1: [
+    "'C3 J'!A1:AE",
+    "'C2B'!A1:N",
+    "'L8'!A1:AB",
+    "'L6'!A1:W",
+  ],
+  EDURA_JLPT_SALE_V1: [],
 };
 
 /** Fetches metadata + batched raw sheet values via Google Sheets API v4 with 429 retry/backoff. */

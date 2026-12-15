@@ -4,6 +4,7 @@ import {
   clearGoogleServiceAccount,
   fetchLiveGoogleSheetTemplate,
   getGoogleSheetsConfigSummary,
+  isBusinessTemplateCode,
   saveGoogleServiceAccountJson,
   updateSheetSourceSyncStatus,
   upsertSheetSourceConfig,
@@ -59,8 +60,8 @@ export async function POST(request: Request) {
       return noStoreJson({ ok: true, vault }, 200);
     }
     if (body.action === 'save_sheet_url') {
-      if (body.templateCode !== 'EDURA_MARKETING_V1' && body.templateCode !== 'EDURA_SALE_V1') {
-        return noStoreJson({ error: 'Select EDURA_MARKETING_V1 or EDURA_SALE_V1 template.' }, 400);
+      if (!isBusinessTemplateCode(body.templateCode)) {
+        return noStoreJson({ error: 'Chọn mẫu EDURA hợp lệ (Kaiwa/JLPT Marketing hoặc Sale).' }, 400);
       }
       const vault = upsertSheetSourceConfig({
         templateCode: body.templateCode,
@@ -75,15 +76,21 @@ export async function POST(request: Request) {
     if (!config) {
       return noStoreJson({ error: 'MarCom Data Engine bridge is not configured.' }, 503);
     }
-    if (body.templateCode !== 'EDURA_MARKETING_V1' && body.templateCode !== 'EDURA_SALE_V1') {
+    if (!isBusinessTemplateCode(body.templateCode)) {
       return noStoreJson({ error: 'Invalid templateCode.' }, 400);
     }
 
     if (body.action === 'sync_local_xlsx') {
+      const localNames: Record<BusinessTemplateCode, string> = {
+        EDURA_MARKETING_V1: 'EDURA Marketing Kaiwa (Local XLSX)',
+        EDURA_SALE_V1: 'EDURA Sale Kaiwa (Local XLSX)',
+        EDURA_JLPT_MARKETING_V1: 'EDURA Marketing JLPT (Local XLSX)',
+        EDURA_JLPT_SALE_V1: 'EDURA Sale JLPT (Local XLSX)',
+      };
       const res = await syncV6BusinessSheets(config, {
         mode: 'local_xlsx',
         templateCode: body.templateCode,
-        name: body.templateCode === 'EDURA_MARKETING_V1' ? 'EDURA Marketing (Local XLSX)' : 'EDURA Sale (Local XLSX)',
+        name: localNames[body.templateCode],
         minDateCutoff: body.minDateCutoff !== undefined ? body.minDateCutoff : null,
       });
       return noStoreJson({ ok: true, result: res }, 200);

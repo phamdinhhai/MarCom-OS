@@ -142,6 +142,12 @@ export function DataSourcesClient({
   const [saleUrl, setSaleUrl] = useState(
     initialVault.sources.find((s) => s.templateCode === 'EDURA_SALE_V1')?.spreadsheetUrl ?? '',
   );
+  const [jlptMktUrl, setJlptMktUrl] = useState(
+    initialVault.sources.find((s) => s.templateCode === 'EDURA_JLPT_MARKETING_V1')?.spreadsheetUrl ?? '',
+  );
+  const [jlptSaleUrl, setJlptSaleUrl] = useState(
+    initialVault.sources.find((s) => s.templateCode === 'EDURA_JLPT_SALE_V1')?.spreadsheetUrl ?? '',
+  );
   const [syncInterval, setSyncInterval] = useState(
     initialVault.sources[0]?.syncIntervalMinutes ?? 5,
   );
@@ -493,17 +499,31 @@ export function DataSourcesClient({
             {([
               {
                 code: 'EDURA_MARKETING_V1' as BusinessTemplateCode,
-                title: tx('Dữ liệu Marketing (EDURA_MARKETING_V1)', 'Marketing Data — Template EDURA_MARKETING_V1'),
-                subtitle: tx('Đọc trực tiếp các sheet nguồn: C3 K, C2B, L8, L8_JLPT, Data dưới 3 tháng, Tên ads (bỏ qua bảng tổng hợp công thức).', 'Reads raw source sheets: C3 K, C2B, L8, L8_JLPT, Data dưới 3 tháng, Tên ads'),
+                title: tx('Marketing Kaiwa (EDURA_MARKETING_V1)', 'Marketing Kaiwa — EDURA_MARKETING_V1'),
+                subtitle: tx('Đọc trực tiếp sheet nguồn: C3 K, C2B, L8, L8_JLPT, Data dưới 3 tháng, Tên ads.', 'Reads raw source sheets: C3 K, C2B, L8, L8_JLPT, Data dưới 3 tháng, Tên ads'),
                 urlValue: mktUrl,
                 setUrl: setMktUrl,
               },
               {
                 code: 'EDURA_SALE_V1' as BusinessTemplateCode,
-                title: tx('Dữ liệu Sale (EDURA_SALE_V1)', 'Sale Data — Template EDURA_SALE_V1'),
-                subtitle: tx('Đọc trực tiếp các sheet nguồn: Total, C3, Tên sale, L4, L8new và tự động lọc trùng giao dịch học phí.', 'Reads raw source sheets: Total, C3, Tên sale, L4, L8new with payment deduplication'),
+                title: tx('Sale Kaiwa (EDURA_SALE_V1)', 'Sale Kaiwa — EDURA_SALE_V1'),
+                subtitle: tx('Đọc trực tiếp sheet nguồn: Total, C3, Tên sale, L4, L8new và tự động lọc trùng giao dịch học phí.', 'Reads raw source sheets: Total, C3, Tên sale, L4, L8new with payment deduplication'),
                 urlValue: saleUrl,
                 setUrl: setSaleUrl,
+              },
+              {
+                code: 'EDURA_JLPT_MARKETING_V1' as BusinessTemplateCode,
+                title: tx('Marketing JLPT (EDURA_JLPT_MARKETING_V1)', 'Marketing JLPT — EDURA_JLPT_MARKETING_V1'),
+                subtitle: tx('Đọc trực tiếp từ 1. BC MKT JLPT 2021: C3 J, C2B (JLPT), L6, L8 (tự động chống trùng với L8_JLPT).', 'Reads raw source sheets from 1. BC MKT JLPT 2021: C3 J, C2B, L6, L8'),
+                urlValue: jlptMktUrl,
+                setUrl: setJlptMktUrl,
+              },
+              {
+                code: 'EDURA_JLPT_SALE_V1' as BusinessTemplateCode,
+                title: tx('Sale JLPT (EDURA_JLPT_SALE_V1)', 'Sale JLPT — EDURA_JLPT_SALE_V1'),
+                subtitle: tx('Nguồn Edura_ Sales_MKT_HỌP 2026 (cấp quyền Viewer cho Service Account để kích hoạt đồng bộ).', 'Source: Edura_ Sales_MKT_HỌP 2026 (grant Viewer access to Service Account)'),
+                urlValue: jlptSaleUrl,
+                setUrl: setJlptSaleUrl,
               },
             ]).map((tpl) => {
               const dbRow = dbSources.find((s) => s.template_code === tpl.code);

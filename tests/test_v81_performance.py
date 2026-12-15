@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / "apps" / "web"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from v6_bi_engine import query_v6_bi
-from v6_sheets_connector import normalize_edura_sale
+from v6_sheets_connector import normalize_edura_jlpt_marketing, normalize_edura_sale
 
 
 def _report(*, customize=None, **overrides):
@@ -507,8 +507,9 @@ def test_bc_mkt_tt_excel_metric_parity_and_account_entity_labels():
     assert acct_row["c3_per_c2"] == pytest.approx(2 / 40)
     assert acct_row["l4_event"] == 1
     assert acct_row["l8_event"] == 1
+    assert acct_row["paid_any_event"] == 2
     assert acct_row["l8_event_per_l4_event"] == pytest.approx(1.0)
-    assert acct_row["arpu_event"] == pytest.approx(acct_row["collected_revenue"] / 1)
+    assert acct_row["arpu_event"] == pytest.approx(acct_row["collected_revenue"] / 2)
 
 
 def test_ad_display_prefers_structured_tracking_name_and_campaign_level_maps_resolve():
@@ -563,3 +564,142 @@ def test_ad_display_prefers_structured_tracking_name_and_campaign_level_maps_res
     assert tt_camp_row["c2b"] == 7
     assert tt_camp_row["c3"] == 1
     assert tt_camp_row["cost_per_c3"] == 500_000
+
+
+def test_v92_pl_includes_mkt_jlpt_payments_arpu_matches_paying_contacts_and_product_filters_ads():
+    """V9.2 regression: MKT:L8_JLPT enters pl_pct denominator, arpu_event uses paid_any_event,
+    L4 includes T1.1 while L5 stays T3-only, and product filter ('kaiwa'|'jlpt') slices Ads & C2B cleanly."""
+    def _customize(data):
+        data["v_ad_entities"] = [
+            {"entity_level": "account", "provider": "tiktok", "account_id": "acc-k", "entity_id": "acc-k", "name": "Kaiwa 2"},
+            {"entity_level": "account", "provider": "tiktok", "account_id": "acc-j", "entity_id": "acc-j", "name": "JLPT01"},
+            {"entity_level": "ad", "provider": "tiktok", "account_id": "acc-k", "entity_id": "ad-k",
+             "name": "TIKTOK_mess_xuandt_P130_LPN_MASTERKAIWA", "parent_campaign_id": "cmp-k"},
+            {"entity_level": "ad", "provider": "tiktok", "account_id": "acc-j", "entity_id": "ad-j",
+             "name": "TIKTOK_mess_datkh_P119_LPN_N4", "parent_campaign_id": "cmp-j"},
+        ]
+        data["v_ad_fact_daily"] = [
+            {"provider": "tiktok", "account_id": "acc-k", "entity_id": "acc-k", "entity_level": "account",
+             "report_date": "2026-12-01", "spend": 1_000_000, "impressions": 1000, "reach": 800, "clicks": 50, "currency": "VND", "source_type": "live"},
+            {"provider": "tiktok", "account_id": "acc-k", "entity_id": "acc-k", "entity_level": "account",
+             "report_date": "2026-12-02", "spend": 1_000_000, "impressions": 1000, "reach": 800, "clicks": 50, "currency": "VND", "source_type": "live"},
+            {"provider": "tiktok", "account_id": "acc-j", "entity_id": "acc-j", "entity_level": "account",
+             "report_date": "2026-12-01", "spend": 500_000, "impressions": 500, "reach": 400, "clicks": 25, "currency": "VND", "source_type": "live"},
+            {"provider": "tiktok", "account_id": "acc-j", "entity_id": "acc-j", "entity_level": "account",
+             "report_date": "2026-12-02", "spend": 500_000, "impressions": 500, "reach": 400, "clicks": 25, "currency": "VND", "source_type": "live"},
+            {"provider": "tiktok", "account_id": "acc-k", "entity_id": "ad-k", "entity_level": "ad",
+             "report_date": "2026-12-01", "spend": 1_000_000, "impressions": 1000, "reach": 800, "clicks": 50, "currency": "VND", "source_type": "live"},
+            {"provider": "tiktok", "account_id": "acc-k", "entity_id": "ad-k", "entity_level": "ad",
+             "report_date": "2026-12-02", "spend": 1_000_000, "impressions": 1000, "reach": 800, "clicks": 50, "currency": "VND", "source_type": "live"},
+            {"provider": "tiktok", "account_id": "acc-j", "entity_id": "ad-j", "entity_level": "ad",
+             "report_date": "2026-12-01", "spend": 500_000, "impressions": 500, "reach": 400, "clicks": 25, "currency": "VND", "source_type": "live"},
+            {"provider": "tiktok", "account_id": "acc-j", "entity_id": "ad-j", "entity_level": "ad",
+             "report_date": "2026-12-02", "spend": 500_000, "impressions": 500, "reach": 400, "clicks": 25, "currency": "VND", "source_type": "live"},
+        ]
+        data["v_ad_tracking_map"] = []
+        data["v_business_contacts"] = [
+            {"contact_key": "k1", "source_group": "mkt", "has_mkt_source": True, "has_sale_source": True,
+             "mkt_created_at": "2026-12-01", "sale_intake_at": "2026-12-01", "marketer_code": "xuandt",
+             "product_code": "kaiwa", "channel": "tiktok", "l4_verified": True, "l5_verified": False},
+            {"contact_key": "k2", "source_group": "mkt", "has_mkt_source": True, "has_sale_source": True,
+             "mkt_created_at": "2026-12-01", "sale_intake_at": "2026-12-01", "marketer_code": "xuandt",
+             "product_code": "kaiwa", "channel": "tiktok", "l4_verified": True, "l5_verified": True},
+        ]
+        data["v_contact_level_events"] = [
+            {"contact_key": "k1", "level_code": "C3", "event_kind": "verified_source_date", "occurred_at": "2026-12-01"},
+            {"contact_key": "k2", "level_code": "C3", "event_kind": "verified_source_date", "occurred_at": "2026-12-01"},
+            {"contact_key": "k1", "level_code": "L4", "event_kind": "verified_source_date", "occurred_at": "2026-12-01", "evidence": "SALE:L4:T1.1"},
+            {"contact_key": "k1", "level_code": "L5", "event_kind": "verified_source_date", "occurred_at": "2026-12-01", "evidence": "SALE:L4:T1.1"},
+            {"contact_key": "k2", "level_code": "L4", "event_kind": "verified_source_date", "occurred_at": "2026-12-02", "evidence": "SALE:L4:T3"},
+            {"contact_key": "k2", "level_code": "L5", "event_kind": "verified_source_date", "occurred_at": "2026-12-02", "evidence": "SALE:L4:T3"},
+        ]
+        data["v_business_payments"] = [
+            # Kaiwa SALE:L8new receipt-only payments (one has stale payment_status='full' to test guard!)
+            {"contact_key": "k1", "tx_key": "sale_l8new:k1:2026-12-01:5000000:1", "paid_at": "2026-12-01",
+             "amount": 5_000_000, "currency": "VND", "payment_status": "full", "payment_status_raw": "l8new:receipt_only",
+             "source_sheet": "SALE:L8new", "product_code": "kaiwa", "marketer_code": "xuandt", "is_authoritative": True},
+            {"contact_key": "k2", "tx_key": "sale_l8new:k2:2026-12-02:3000000:1", "paid_at": "2026-12-02",
+             "amount": 3_000_000, "currency": "VND", "payment_status": "unknown", "payment_status_raw": "l8new:receipt_only",
+             "source_sheet": "SALE:L8new", "product_code": "kaiwa", "marketer_code": "xuandt", "is_authoritative": True},
+            # JLPT MKT:L8_JLPT payment WITHOUT a linked contact (channel unknown) — MUST enter pl_pct denominator!
+            {"contact_key": "j1", "tx_key": "mkt_l8_jlpt:j1:2026-12-01:4000000:1", "paid_at": "2026-12-01",
+             "amount": 4_000_000, "currency": "VND", "payment_status": "full", "payment_status_raw": "Full phí",
+             "source_sheet": "MKT:L8_JLPT", "product_code": "jlpt", "marketer_code": "datkh", "is_authoritative": True},
+        ]
+        data["v_live_sync_ledger"] = [
+            {"provider": "meta", "status": "succeeded", "window_start": "2026-12-01", "window_end": "2026-12-02", "created_at": "2026-12-03T00:00:00Z"},
+            {"provider": "tiktok", "status": "succeeded", "window_start": "2026-12-01", "window_end": "2026-12-02", "created_at": "2026-12-03T00:00:00Z"},
+        ]
+        data["v_message_events"] = [
+            {"event_date": "2026-12-01", "product_code": "kaiwa", "channel": "tiktok", "marketer_code": "xuandt", "message_count": 10},
+            {"event_date": "2026-12-01", "product_code": "jlpt", "channel": "tiktok", "marketer_code": "datkh", "message_count": 6},
+        ]
+
+    # 1. Marketer breakdown (no platform filter): datkh PL uses MKT:L8_JLPT (1M / 4M = 25%) even when channel is unknown!
+    mkt = _report(customize=_customize, groupBy=["marketer"])
+    datkh = next(r for r in mkt["rows"] if r["marketer"] == "datkh")
+    assert datkh["spend"] == 1_000_000
+    assert datkh["collected_revenue"] == 4_000_000
+    assert datkh["pl_pct"] == pytest.approx(0.25)
+    assert datkh["l8_event"] == 1
+    assert datkh["paid_any_event"] == 1
+    assert datkh["arpu_event"] == pytest.approx(4_000_000)
+
+    # 2. Kaiwa product filter: Spend=2M, C1=1600, C2=100, C2B=10, L4 includes T1.1 (2), L5 T3-only (1),
+    #    SALE:L8new stale full guarded (l8_event=0), paid_any_event=2, arpu_event=8M/2=4M!
+    kaiwa = _report(customize=_customize, filters={"product": ["kaiwa"]})["summary"]
+    assert kaiwa["spend"] == 2_000_000
+    assert kaiwa["c1"] == 1_600
+    assert kaiwa["c2"] == 100
+    assert kaiwa["c2b"] == 10
+    assert kaiwa["c3"] == 2
+    assert kaiwa["l4"] == 2
+    assert kaiwa["l4_event"] == 2
+    assert kaiwa["l5"] == 1
+    assert kaiwa["l8_event"] == 0
+    assert kaiwa["paid_any_event"] == 2
+    assert kaiwa["arpu_event"] == pytest.approx(4_000_000)
+    assert kaiwa["pl_pct"] == pytest.approx(2_000_000 / 8_000_000)
+
+    # 3. JLPT product filter: Spend=1M, C1=800, C2=50, C2B=6, Rev=4M, PL=25%
+    jlpt = _report(customize=_customize, filters={"product": ["jlpt"]})["summary"]
+    assert jlpt["spend"] == 1_000_000
+    assert jlpt["c1"] == 800
+    assert jlpt["c2"] == 50
+    assert jlpt["c2b"] == 6
+    assert jlpt["collected_revenue"] == 4_000_000
+    assert jlpt["pl_pct"] == pytest.approx(0.25)
+
+
+def test_normalize_edura_jlpt_marketing_and_stable_tx_keys():
+    """Verify EDURA_JLPT_MARKETING_V1 parser (C3 J, C2B, L8) strips PII, scopes C2B as jlpt, and produces row-index-independent tx_keys."""
+    c3j_row = [None] * 25
+    c3j_row[2], c3j_row[3], c3j_row[4], c3j_row[5] = "hantt2", "10099901", "datkh", "2026-12-05"
+    c3j_row[6], c3j_row[8], c3j_row[9], c3j_row[13] = "TIKTOK", "TIKTOK_mess_datkh_P119_N4", "JLPT", "JP"
+    c3j_row[17], c3j_row[18], c3j_row[22] = "L6", "2026-12-06", "L6: Đã tư vấn"
+    c3j_row[10], c3j_row[11], c3j_row[12] = "Secret Student", "secret@example.com", "0999888777"
+
+    c2b_row = [None] * 14
+    c2b_row[2], c2b_row[3], c2b_row[4], c2b_row[6], c2b_row[11] = "datkh", "2026-12-05", "TIKTOK", "TIKTOK_mess_datkh_P119_N4", "JP"
+
+    l8_row = [None] * 28
+    l8_row[0], l8_row[2], l8_row[4], l8_row[10], l8_row[11], l8_row[12] = "10099901", "hantt2", "2026-12-07", 8_000_000, 4_000_000, "Thanh toán lần 1"
+    l8_row[16], l8_row[19], l8_row[23], l8_row[24] = "datkh", "Nhật Bản", "TIKTOK_mess_datkh_P119_N4", "TIKTOK"
+
+    norm = normalize_edura_jlpt_marketing({
+        "C3 J": [["hdr"], c3j_row],
+        "C2B": [["hdr"], c2b_row],
+        "L8": [["hdr"], ["hdr2"], l8_row, l8_row],
+    })
+    assert len(norm["contacts"]) == 1
+    assert norm["contacts"][0]["product_code"] == "jlpt"
+    assert "Secret Student" not in str(norm["contacts"][0])
+    assert len(norm["messages"]) == 1
+    assert norm["messages"][0]["product_code"] == "jlpt"
+    assert norm["messages"][0]["message_count"] == 1
+    assert len(norm["payments"]) == 2
+    assert {p["tx_key"] for p in norm["payments"]} == {
+        "jlpt_mkt_l8:10099901:2026-12-07:4000000:1",
+        "jlpt_mkt_l8:10099901:2026-12-07:4000000:2",
+    }
+    assert all(p["source_sheet"] == "JLPT_MKT:L8" and p["payment_status"] == "partial" for p in norm["payments"])

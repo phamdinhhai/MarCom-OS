@@ -29,7 +29,7 @@ DIMENSION_VALUES = {
     "market": {"jp": "Nhật Bản", "vn": "Việt Nam", "unknown": "Chưa xác định"},
     "source": {"mkt": "Marketing", "hotline": "Hotline", "network": "Network", "referral": "Giới thiệu", "other": "Nguồn khác", "unknown": "Chưa xác định"},
 }
-AD_DIMENSIONS = {"platform", "marketer", "page", "account", "campaign", "adset", "ad"}
+AD_DIMENSIONS = {"platform", "marketer", "page", "product", "account", "campaign", "adset", "ad"}
 AD_HIERARCHY = {"account", "campaign", "adset", "ad"}
 PROVIDER_HIERARCHY = ("platform", "account", "campaign", "adset", "ad")
 BUSINESS_FACETS = ("product", "market", "source", "marketer", "sale", "page")
@@ -45,7 +45,7 @@ ADS_METRICS = frozenset(finalize_metrics(_new_bucket())) - {"currencies", "curre
 METRICS = ADS_METRICS | {
     "c1", "c2", "c2b", "c3", "c3_per_day", *LEVELS, *RATIOS, "c3_per_c2b", "c3_per_c2", "c2_per_c1",
     "paid_any", "cohort_revenue", "cohort_pl_pct", "collected_revenue", "attributed_revenue", "unattributed_revenue", "pl_pct", "business_roas",
-    "l4_event", "l6_event", "l8_event", "l4_event_per_c3", "l8_event_per_c3", "l8_event_per_l4_event",
+    "l4_event", "l6_event", "l8_event", "paid_any_event", "l4_event_per_c3", "l8_event_per_c3", "l8_event_per_l4_event",
     "arpu_paid", "arpu_full", "arpu_c3", "arpu_event",
     "cost_per_c1_cpm", "cost_per_c2", "cost_per_c2b", "cost_per_c3",
     *(f"cost_per_{key}" for key in LEVELS),
@@ -64,6 +64,7 @@ EXPORT_COLUMN_LABELS = {
     "unattributed_revenue": "Doanh thu chưa ánh xạ Ads",
     "cohort_revenue": "DT theo cts (ngày tạo C3)", "cohort_pl_pct": "PL (theo ngày tạo C3)",
     "l4_event": "L4 (ngày lên level)", "l6_event": "L6 (ngày lên level)", "l8_event": "L8 (ngày lên level)",
+    "paid_any_event": "Khách đóng tiền (theo ngày thanh toán)",
     "l4_event_per_c3": "L4/C3 (ngày lên level)", "l8_event_per_c3": "L8/C3 (ngày lên level)",
     "l8_event_per_l4_event": "L8/L4 (ngày lên level)",
     "spend": "Chi phí quảng cáo", "business_roas": "ROAS kinh doanh",
@@ -330,7 +331,7 @@ def _fetch_inputs(fetch, token, tenant, start, end, cutoff):
         "payments": ("v_business_payments", "tx_key,contact_key,paid_at,amount,currency,payment_status,payment_status_raw,source_sheet,product_code,marketer_code,sale_code,market_code,channel,tracking_raw,is_authoritative,synced_at", "tx_key", {
             **tenant_filter, "is_authoritative": "eq.true", "paid_at": [f"gte.{start}", f"lte.{max(end, cutoff)}"],
         }),
-        "messages": ("v_message_events", "event_date,marketer_code,channel,tracking_key,market_code,message_count,synced_at", "event_date,marketer_code,channel,tracking_key,market_code", {**tenant_filter, "event_date": period}),
+        "messages": ("v_message_events", "event_date,product_code,marketer_code,channel,tracking_key,market_code,message_count,synced_at", "event_date,marketer_code,channel,tracking_key,market_code", {**tenant_filter, "event_date": period}),
         "maps": ("v_ad_tracking_map", "tracking_key,provider,account_id,campaign_id,adset_id,ad_id,ad_name,match_tier,status,marketer_code,product_code,market_code,updated_at", "tracking_key", {**tenant_filter, "status": "eq.verified"}),
         "ads": ("v_ad_entities", "entity_level,provider,account_id,entity_id,name,parent_campaign_id,parent_campaign_name,parent_adset_id,parent_adset_name", "provider,account_id,entity_id", {
             **live_filters, "entity_level": "in.(account,ad)",
@@ -452,11 +453,50 @@ def _canonical_ad_display_name(row: dict) -> str:
     return ad_name or adset_name or campaign_name or str(row.get("entity_id") or "")
 
 
+_IGNORE_PRODUCT_TOKEN_RE = re.compile(r"ignore_(?:jlpt|kaiwa)", re.IGNORECASE)
+_JLPT_TOKEN_RE = re.compile(r"(?:^|[_\-\s/])(?:jlpt|n[1-5](?:cb|vip)?)(?:$|[_\-\s/\d])", re.IGNORECASE)
+_KAIWA_TOKEN_RE = re.compile(r"(?:^|[_\-\s/])(?:kaiwa\d*|masterkaiwa)(?:$|[_\-\s/])", re.IGNORECASE)
+_KAIWA_ACCOUNT_HINTS = ("kaiwa", "edura01", "edura06", "tri dang", "eda90", "eda91", "eda92", "eda93", "eda94")
+
+
+def _infer_ad_product(
+    account_name: str | None = None,
+    ad_name: str | None = None,
+    adset_name: str | None = None,
+    campaign_name: str | None = None,
+    mapped_product: str | None = None,
+) -> str:
+    """Classify an advertising entity or account into canonical EDURA product ('kaiwa' | 'jlpt' | 'unknown')."""
+    if mapped_product in ("kaiwa", "jlpt"):
+        return mapped_product
+    acct = (account_name or "").strip().lower()
+    if "jlpt" in acct:
+        return "jlpt"
+    if "kaiwa" in acct:
+        return "kaiwa"
+    for raw in (ad_name, adset_name, campaign_name):
+        cleaned = _IGNORE_PRODUCT_TOKEN_RE.sub("", str(raw or ""))
+        if not cleaned.strip():
+            continue
+        if _JLPT_TOKEN_RE.search(cleaned):
+            return "jlpt"
+        if _KAIWA_TOKEN_RE.search(cleaned):
+            return "kaiwa"
+    if acct and any(hint in acct for hint in _KAIWA_ACCOUNT_HINTS):
+        return "kaiwa"
+    return "unknown"
+
+
 def _ad_indexes(data):
     verified_maps = {}
     verified_map_dims = {}
+    verified_ad_products = {}
     manual = defaultdict(set)
     labels = {}
+    account_names = {}
+    for row in data["ads"]:
+        if row.get("entity_level") == "account":
+            account_names[f"{row['provider']}|{row['account_id']}"] = (row.get("name") or "").strip()
     for row in data["maps"]:
         if row.get("status") != "verified":
             continue
@@ -466,6 +506,9 @@ def _ad_indexes(data):
         adset_id = (row.get("adset_id") or "").strip()
         ad_id = (row.get("ad_id") or "").strip()
         key = _ad_key(provider, account_id, ad_id)
+        mapped_prod = _canonical("product", row.get("product_code"))
+        if key and mapped_prod in ("kaiwa", "jlpt"):
+            verified_ad_products[key] = mapped_prod
         tkey = (row.get("tracking_key") or "").strip().casefold()
         if tkey:
             if key:
@@ -478,6 +521,8 @@ def _ad_indexes(data):
                     map_dim["platform"] = provider
                 if provider and account_id:
                     map_dim["account"] = f"{provider}|{account_id}"
+                if mapped_prod in ("kaiwa", "jlpt"):
+                    map_dim["product"] = mapped_prod
                 camp_key = _ad_key(provider, account_id, campaign_id)
                 if camp_key:
                     map_dim["campaign"] = camp_key
@@ -494,11 +539,12 @@ def _ad_indexes(data):
                 manual[key].add(code)
     ad_dimensions = {}
     entity_hierarchy_meta = {}
+    account_product_votes = defaultdict(set)
     for row in data["ads"]:
         provider = row["provider"]
         account = row["account_id"]
+        acct_key = f"{provider}|{account}"
         if row.get("entity_level") == "account":
-            acct_key = f"{provider}|{account}"
             raw_name = (row.get("name") or "").strip()
             labels[("account", acct_key)] = f"{raw_name} ({account})" if raw_name and raw_name != account else account
             entity_hierarchy_meta[("account", acct_key)] = {"provider": provider, "accountKey": acct_key, "accountId": account}
@@ -513,10 +559,20 @@ def _ad_indexes(data):
         marketer = _canonical("marketer", classification.get("marketer_code"))
         if key in manual:
             marketer = next(iter(manual[key])) if len(manual[key]) == 1 else "unknown"
+        product = _infer_ad_product(
+            account_name=account_names.get(acct_key),
+            ad_name=row.get("name"),
+            adset_name=row.get("parent_adset_name"),
+            campaign_name=row.get("parent_campaign_name"),
+            mapped_product=verified_ad_products.get(key),
+        )
+        if product in ("kaiwa", "jlpt"):
+            account_product_votes[acct_key].add(product)
         dims = {
             "platform": provider, "marketer": marketer,
             "page": _canonical("page", classification.get("page_code")),
-            "account": f"{provider}|{account}",
+            "product": product,
+            "account": acct_key,
             "campaign": _ad_key(provider, account, row.get("parent_campaign_id")) or "unknown",
             "adset": _ad_key(provider, account, row.get("parent_adset_id")) or "unknown",
             "ad": key,
@@ -552,7 +608,17 @@ def _ad_indexes(data):
                 "page": dims["page"] if dims["page"] != "unknown" else None,
             }
         ad_dimensions[key] = dims
-    return (verified_maps, verified_map_dims), ad_dimensions, labels, entity_hierarchy_meta
+    account_products = {}
+    for acct_key, raw_name in account_names.items():
+        inferred = _infer_ad_product(account_name=raw_name)
+        if inferred in ("kaiwa", "jlpt"):
+            account_products[acct_key] = inferred
+        elif len(account_product_votes.get(acct_key, set())) == 1:
+            account_products[acct_key] = next(iter(account_product_votes[acct_key]))
+    for acct_key, votes in account_product_votes.items():
+        if acct_key not in account_products and len(votes) == 1:
+            account_products[acct_key] = next(iter(votes))
+    return (verified_maps, verified_map_dims), ad_dimensions, labels, entity_hierarchy_meta, account_products
 
 
 def _business_dimensions(row, links, ad_dimensions, contact=None, *, message=False):
@@ -577,7 +643,14 @@ def _business_dimensions(row, links, ad_dimensions, contact=None, *, message=Fal
         "platform": platform, "marketer": marketer, "page": page,
         "market": _canonical("market", row.get("market_code") or contact.get("market_code")),
     }
-    if not message:
+    if message:
+        msg_product = _canonical("product", row.get("product_code"))
+        if msg_product == "unknown":
+            msg_product = ad.get("product") if ad.get("product") in ("kaiwa", "jlpt") else _infer_ad_product(ad_name=raw)
+        if msg_product == "unknown":
+            msg_product = "kaiwa"
+        dims["product"] = msg_product
+    else:
         dims.update({
             "sale": _canonical("sale", row.get("sale_code") or row.get("current_sale_code") or contact.get("current_sale_code")),
             "product": _canonical("product", row.get("product_code") or contact.get("product_code")),
@@ -596,7 +669,7 @@ def _eligible(scope, contact, dimensions):
 
 
 def _prepare(data, start, end, cutoff):
-    links, ad_dimensions, labels, entity_meta = _ad_indexes(data)
+    links, ad_dimensions, labels, entity_meta, account_products = _ad_indexes(data)
     contacts = {row["contact_key"]: row for row in data["contacts"]}
     payments = {row["tx_key"]: row for row in data["payments"] if row.get("is_authoritative") is True}
     events = defaultdict(dict)
@@ -611,7 +684,9 @@ def _prepare(data, start, end, cutoff):
                 marketing_contact_keys.add(row["contact_key"])
             if level in LEVELS:
                 test_code = str(row.get("evidence") or "").rsplit(":", 1)[-1].strip().upper()
-                if level in ("l4", "l5") and test_code.startswith("T") and not test_code.startswith(("T2.1", "T2.2", "T2.3", "T3")):
+                # Owner-confirmed definitions: L4 = scheduled test (any T* status including T1.1/T2.x/T3);
+                # L5 = completed test (strictly T3).
+                if level == "l5" and test_code.startswith("T") and not test_code.startswith("T3"):
                     continue
                 day = row["occurred_at" if proven else "observed_at"][:10]
                 contact_events = events[row["contact_key"]]
@@ -690,11 +765,16 @@ def _prepare(data, start, end, cutoff):
         provider = row["provider"]
         account = row["account_id"]
         if row["entity_level"] == "account":
-            dims = {"platform": provider, "account": f"{provider}|{account}"}
+            acct_key = f"{provider}|{account}"
+            dims = {"platform": provider, "account": acct_key, "product": account_products.get(acct_key, "unknown")}
             labels.setdefault(("account", dims["account"]), account)
         elif row["entity_level"] == "ad":
             key = _ad_key(provider, account, row.get("entity_id"))
-            dims = ad_dimensions.get(key, {"platform": provider, "account": f"{provider}|{account}", "ad": key})
+            acct_key = f"{provider}|{account}"
+            dims = ad_dimensions.get(
+                key,
+                {"platform": provider, "account": acct_key, "ad": key, "product": account_products.get(acct_key, "unknown")},
+            )
         else:
             continue
         rows["marketing"].append(("ads", row["report_date"], dims, row))
@@ -724,7 +804,7 @@ class _Bucket:
         self.ad_keys = set()
         self.missing_ads = 0
         self.unattributed = defaultdict(float)
-        self.event_contacts = {"l4": set(), "l6": set(), "l8": set()}
+        self.event_contacts = {"l4": set(), "l6": set(), "l8": set(), "paid_any": set()}
 
     def add(self, event):
         kind, day, dims, row = event
@@ -749,13 +829,24 @@ class _Bucket:
             amount, currency = _payment_value(row)
             if amount is not None:
                 self.period[currency] += amount
-                if dims.get("source") == "mkt" and dims.get("platform") in ACTIVE_PLATFORMS:
+                source_sheet = str(row.get("source_sheet") or "")
+                is_mkt_ads_payment = (
+                    (dims.get("source") == "mkt" and dims.get("platform") in ACTIVE_PLATFORMS)
+                    or source_sheet.startswith(("MKT:", "JLPT_MKT:"))
+                )
+                if is_mkt_ads_payment:
                     self.paid_period[currency] += amount
                     self.business_days["receipts"].add(day)
                 if not key or key == "unknown":
                     self.unattributed[currency] += amount
-                if amount > 0 and row.get("payment_status") == "full" and row.get("contact_key"):
-                    self.event_contacts["l8"].add(row["contact_key"])
+                if amount > 0 and row.get("contact_key"):
+                    self.event_contacts["paid_any"].add(row["contact_key"])
+                    if (
+                        row.get("payment_status") == "full"
+                        and source_sheet != "SALE:L8new"
+                        and not str(row.get("payment_status_raw") or "").startswith("sale_level:")
+                    ):
+                        self.event_contacts["l8"].add(row["contact_key"])
         else:
             levels, txs = row
             self.business_days["cohort"].add(day)
@@ -862,13 +953,15 @@ def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms,
     l4_ev = len(bucket.event_contacts["l4"])
     l6_ev = len(bucket.event_contacts["l6"])
     l8_ev = len(bucket.event_contacts["l8"])
+    paid_ev = len(bucket.event_contacts["paid_any"])
     metrics["l4_event"] = l4_ev if (contacts_observed or l4_ev > 0) else None
     metrics["l6_event"] = l6_ev if l6_ev > 0 else None
     metrics["l8_event"] = l8_ev if (contacts_observed or l8_ev > 0 or bool(bucket.period)) else None
+    metrics["paid_any_event"] = paid_ev if (contacts_observed or paid_ev > 0 or bool(bucket.period)) else None
     metrics["l4_event_per_c3"] = _ratio(metrics["l4_event"], metrics["c3"])
     metrics["l8_event_per_c3"] = _ratio(metrics["l8_event"], metrics["c3"])
     metrics["l8_event_per_l4_event"] = _ratio(metrics["l8_event"], metrics["l4_event"])
-    metrics["arpu_event"] = _ratio(metrics["collected_revenue"], metrics["l8_event"])
+    metrics["arpu_event"] = _ratio(metrics["collected_revenue"], metrics["paid_any_event"])
     metrics["cohort_pl_pct"] = _ratio(metrics["spend"], metrics["cohort_revenue"])
     attributed_cash = _money_total(bucket.paid_period) if ads_currency in bucket.paid_period else None
     metrics["attributed_revenue"] = attributed_cash
@@ -1085,7 +1178,7 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
 
     def aggregate(write_scope, groups, sub_dates, *, with_trend=False, detail=False, ordered=True):
         fields = set(groups) | filter_fields
-        basis = "ad" if fields & {"marketer", "page", "campaign", "adset", "ad"} else "account"
+        basis = "ad" if fields & {"marketer", "page", "product", "campaign", "adset", "ad"} else "account"
         ads_supported = write_scope == "marketing" and fields <= AD_DIMENSIONS
         eligible = [event for event in inputs[write_scope] if matches(event[2])]
         buckets = defaultdict(_Bucket)
@@ -1174,7 +1267,7 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
                 result["detailRows"] = detail_rows
         if with_trend:
             chart_fields = fields | set(trend_groups)
-            chart_basis = "ad" if chart_fields & {"marketer", "page", "campaign", "adset", "ad"} else basis
+            chart_basis = "ad" if chart_fields & {"marketer", "page", "product", "campaign", "adset", "ad"} else basis
             chart = defaultdict(_Bucket)
             series = {}
             for event in eligible:
