@@ -3,6 +3,12 @@ import { randomBytes } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/client';
 import { createMcpHttpTransport } from './mcp-client';
 import {
+  META_GRAPH_API_VERSION,
+  discoverMetaGraphAdAccounts,
+  exchangeMetaLongLivedToken,
+  fetchMetaGraphAccountComplete,
+} from './meta-graph-api';
+import {
   getStoredMcpConnection,
   updateStoredMcpConnectionStatus,
   updateStoredMcpSecret,
@@ -471,10 +477,39 @@ export async function ensureFreshAccessToken(
   secret: { accessToken?: string; refreshToken?: string; clientId?: string; clientSecret?: string; tokenEndpoint?: string },
 ): Promise<string | undefined> {
   const currentToken = secret.accessToken;
-  if (!secret.refreshToken || !secret.tokenEndpoint || !secret.clientId) {
+  const expiresMs = summary.expiresAt ? Date.parse(summary.expiresAt) : Number.NaN;
+
+  // Meta OAuth does not issue an OAuth2 refresh_token; renew proactively via fb_exchange_token within 7 days of expiry.
+  if (!secret.refreshToken) {
+    if (
+      summary.platform === 'meta_ads'
+      && currentToken
+      && secret.clientId
+      && secret.clientSecret
+      && Number.isFinite(expiresMs)
+      && expiresMs <= Date.now() + 7 * 24 * 60 * 60 * 1000
+    ) {
+      const renewed = await exchangeMetaLongLivedToken({
+        accessToken: currentToken,
+        clientId: secret.clientId,
+        clientSecret: secret.clientSecret,
+      });
+      if (renewed.upgraded) {
+        await updateStoredMcpSecret(
+          organizationId,
+          connectionId,
+          { accessToken: renewed.accessToken },
+          renewed.expiresAt ?? summary.expiresAt,
+        );
+        return renewed.accessToken;
+      }
+    }
     return currentToken;
   }
-  const expiresMs = summary.expiresAt ? Date.parse(summary.expiresAt) : Number.NaN;
+
+  if (!secret.tokenEndpoint || !secret.clientId) {
+    return currentToken;
+  }
   const needsRefresh = !currentToken || (Number.isFinite(expiresMs) && expiresMs <= Date.now() + 5 * 60 * 1000);
   if (!needsRefresh) return currentToken;
 
@@ -711,6 +746,7 @@ async function discoverAccountsWithClient(
   availableMap: Map<string, { name: string; annotations?: { readOnlyHint?: boolean } }>,
   invoke: (tool: string, args: Record<string, unknown>) => Promise<unknown>,
   readOnlyNames: string[],
+  accessToken?: string,
 ): Promise<{
   tool: string;
   accounts: StoredMcpAccount[];
@@ -796,9 +832,37 @@ async function discoverAccountsWithClient(
       cursor = nextCursor;
     }
 
-    // Enrich IANA timezone for enabled + queryable Meta ad accounts (non-fatal)
+    // Enrich metadata & discover any non-MCP-rolled-out Meta accounts directly via Meta Marketing Graph API (/me/adaccounts)
+    if (accessToken) {
+      try {
+        const graphAccounts = await discoverMetaGraphAdAccounts(accessToken);
+        const byId = new Map(accounts.map(a => [a.id, a]));
+        for (const ga of graphAccounts) {
+          const existing = byId.get(ga.id);
+          if (existing) {
+            if (!existing.timezone && ga.timezone) existing.timezone = ga.timezone;
+            if (!existing.currency && ga.currency) existing.currency = ga.currency;
+            if (!existing.businessName && ga.businessName) existing.businessName = ga.businessName;
+            if (!existing.status && ga.status) existing.status = ga.status;
+          } else {
+            const added: StoredMcpAccount = {
+              ...ga,
+              mcpEnabled: false,
+              queryable: true,
+              unavailableReason: `Discovered via Meta Graph API ${META_GRAPH_API_VERSION} (not listed by Meta Ads MCP).`,
+            };
+            accounts.push(added);
+            byId.set(ga.id, added);
+          }
+        }
+      } catch {
+        // Non-fatal: continue with MCP-discovered accounts
+      }
+    }
+
+    // Enrich IANA timezone for enabled + queryable Meta ad accounts still missing timezone (non-fatal)
     if (availableMap.has('ads_get_ad_entities')) {
-      for (const acc of accounts.filter(a => a.mcpEnabled !== false && a.queryable !== false).slice(0, 12)) {
+      for (const acc of accounts.filter(a => !a.timezone && a.mcpEnabled !== false && a.queryable !== false).slice(0, 50)) {
         try {
           const tzRaw = await invoke('ads_get_ad_entities', {
             ad_account_id: acc.id,
@@ -825,36 +889,45 @@ async function discoverAccountsWithClient(
   let accounts = normalizeDiscoveredAccounts(raw);
 
   if (selectedTool === 'auth_advertiser_get' && accounts.length > 0 && availableMap.has('advertiser_info_get')) {
-    try {
-      const infoRaw = await invoke('advertiser_info_get', {
-        advertiser_ids: accounts.slice(0, 20).map(a => a.id),
-      });
-      const enriched = normalizeDiscoveredAccounts(infoRaw);
-      if (enriched.length > 0) {
-        const byId = new Map(enriched.map(a => [a.id, a]));
-        accounts = accounts.map(acc => ({
-          ...acc,
-          ...(byId.get(acc.id) ?? {}),
-        }));
+    const byId = new Map<string, StoredMcpAccount>();
+    for (const batch of chunkArray(accounts, 20)) {
+      try {
+        const infoRaw = await invoke('advertiser_info_get', {
+          advertiser_ids: batch.map(a => a.id),
+        });
+        for (const enriched of normalizeDiscoveredAccounts(infoRaw)) {
+          byId.set(enriched.id, enriched);
+        }
+      } catch {
+        // Non-fatal: keep base auth_advertiser_get entries for this chunk
       }
-    } catch {
-      // Non-fatal: keep base auth_advertiser_get list
+    }
+    if (byId.size > 0) {
+      accounts = accounts.map(acc => ({
+        ...acc,
+        ...(byId.get(acc.id) ?? {}),
+      }));
     }
   }
 
   return { tool: selectedTool, accounts, raw };
 }
 
-function selectActiveTargetAccounts(accounts: StoredMcpAccount[], advertiserId?: string): StoredMcpAccount[] {
+function selectActiveTargetAccounts(
+  accounts: StoredMcpAccount[],
+  advertiserId?: string,
+  options?: { allowMetaGraphFallback?: boolean },
+): StoredMcpAccount[] {
   if (advertiserId && advertiserId !== 'all') {
     const exact = accounts.find(a => a.id === advertiserId);
     return exact ? [exact] : [{ id: advertiserId, name: `Account ${advertiserId}` }];
   }
-  const enabled = accounts.filter(
-    a => (!a.status || a.status === 'STATUS_ENABLE' || a.status === 'ACTIVE')
-      && a.mcpEnabled !== false
-      && a.queryable !== false,
-  );
+  const enabled = accounts.filter(a => {
+    const activeStatus = !a.status || a.status === 'STATUS_ENABLE' || a.status === 'ACTIVE';
+    if (!activeStatus) return false;
+    if (options?.allowMetaGraphFallback) return true;
+    return a.mcpEnabled !== false && a.queryable !== false;
+  });
   return enabled.length > 0 ? enabled : accounts;
 }
 
@@ -965,6 +1038,7 @@ async function fetchMetaCompleteReport(
   window: { preset: LiveReportPreset; from: string; to: string; queryLifetime: boolean },
   invoke: (tool: string, args: Record<string, unknown>) => Promise<unknown>,
   availableMap?: Map<string, unknown>,
+  accessToken?: string,
 ): Promise<{
   tool: string;
   rows: Array<Record<string, unknown>>;
@@ -977,6 +1051,9 @@ async function fetchMetaCompleteReport(
   v5Entities: Array<Record<string, unknown>>;
   v5FactDaily: Array<Record<string, unknown>>;
   v5BreakdownDaily: Array<Record<string, unknown>>;
+  mcpSyncedAccountIds: string[];
+  graphSyncedAccountIds: string[];
+  failedAccountIds: string[];
 }> {
   const timeArgs: Record<string, unknown> = window.queryLifetime
     ? { date_preset: 'maximum' }
@@ -992,29 +1069,59 @@ async function fetchMetaCompleteReport(
   const v5BreakdownDaily: Array<Record<string, unknown>> = [];
   const accountSummaries: StoredMcpAccount[] = [];
   const accountRollupRows: Array<Record<string, unknown>> = [];
+  const mcpSyncedAccountIds: string[] = [];
+  const graphSyncedAccountIds: string[] = [];
+  const failedAccountIds: string[] = [];
 
-  for (const acc of targets.slice(0, 12)) {
+  const syncAccountViaMetaGraph = async (acc: StoredMcpAccount): Promise<boolean> => {
+    if (!accessToken) return false;
+    try {
+      const g = await fetchMetaGraphAccountComplete(acc, window, accessToken);
+      dailyRowsForDb.push(...g.dailyRowsForDb);
+      campaignsForDb.push(...g.campaignsForDb);
+      campaignDailyForDb.push(...g.campaignDailyForDb);
+      campaignRows.push(...g.campaignRows);
+      entitiesForDb.push(...g.entitiesForDb);
+      v5Entities.push(...g.v5Entities);
+      v5FactDaily.push(...g.v5FactDaily);
+      accountSummaries.push(g.accountSummary);
+      if ((g.accountSummary.spend ?? 0) > 0 || (g.accountSummary.impressions ?? 0) > 0 || (g.accountSummary.clicks ?? 0) > 0) {
+        accountRollupRows.push({
+          spend: g.accountSummary.spend ?? 0,
+          impressions: g.accountSummary.impressions ?? 0,
+          clicks: g.accountSummary.clicks ?? 0,
+          conversion: g.accountSummary.conversions ?? 0,
+          currency: g.accountSummary.currency ?? 'VND',
+        });
+      }
+      graphSyncedAccountIds.push(acc.id);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  for (const acc of targets.slice(0, 50)) {
+    // Active Meta accounts blocked by Meta Ads MCP rollout: sync directly via official Meta Marketing Graph API v27.0
+    if (acc.mcpEnabled === false || acc.queryable === false) {
+      const ok = await syncAccountViaMetaGraph(acc);
+      if (!ok) {
+        failedAccountIds.push(acc.id);
+        accountSummaries.push(acc);
+      }
+      continue;
+    }
+
     let accSpend = 0;
     let accImpressions = 0;
     let accClicks = 0;
     let accConversions = 0;
     let accCurrency = acc.currency ?? 'VND';
     let hasDailyActivity = false;
+    let mcpPass1Failed = false;
 
-    v5Entities.push({
-      account_id: acc.id,
-      entity_level: 'account',
-      entity_id: acc.id,
-      name: acc.name,
-      status: acc.status ?? 'ACTIVE',
-      currency: accCurrency,
-      source_timezone: acc.timezone ?? 'Asia/Ho_Chi_Minh',
-      metadata: {
-        business_name: acc.businessName ?? null,
-        mcp_enabled: acc.mcpEnabled ?? true,
-        queryable: acc.queryable ?? true,
-      },
-    });
+    const pass1DailyRows: Array<Record<string, unknown>> = [];
+    const pass1V5Facts: Array<Record<string, unknown>> = [];
 
     // Pass 1: Real advertiser/day rows via level=ad_account, time_increment='1'
     try {
@@ -1049,7 +1156,7 @@ async function fetchMetaCompleteReport(
           const sourceDate = normalizeIsoDate(r.date_start);
           if (sourceDate && !window.queryLifetime) {
             hasDailyActivity = true;
-            dailyRowsForDb.push({
+            pass1DailyRows.push({
               asset_id: acc.id,
               source_date: sourceDate,
               spend,
@@ -1058,15 +1165,43 @@ async function fetchMetaCompleteReport(
               platform_conversions: conv,
               platform_value: value,
             });
-            v5FactDaily.push(buildMetaV5FactRow(acc, accCurrency, 'account', acc.id, sourceDate, r));
+            pass1V5Facts.push(buildMetaV5FactRow(acc, accCurrency, 'account', acc.id, sourceDate, r));
           }
         }
         if (!nextCursor || nextCursor === cursor) break;
         cursor = nextCursor;
       }
     } catch {
-      // Non-fatal: continue to remaining accounts
+      mcpPass1Failed = true;
     }
+
+    // If Meta Official MCP fails on this account, fall back cleanly to Meta Marketing Graph API v27.0
+    if (mcpPass1Failed && pass1DailyRows.length === 0) {
+      const ok = await syncAccountViaMetaGraph(acc);
+      if (ok) continue;
+      failedAccountIds.push(acc.id);
+    } else {
+      mcpSyncedAccountIds.push(acc.id);
+    }
+
+    dailyRowsForDb.push(...pass1DailyRows);
+    v5FactDaily.push(...pass1V5Facts);
+
+    v5Entities.push({
+      account_id: acc.id,
+      entity_level: 'account',
+      entity_id: acc.id,
+      name: acc.name,
+      status: acc.status ?? 'ACTIVE',
+      currency: accCurrency,
+      source_timezone: acc.timezone ?? 'Asia/Ho_Chi_Minh',
+      metadata: {
+        business_name: acc.businessName ?? null,
+        mcp_enabled: acc.mcpEnabled ?? true,
+        queryable: acc.queryable ?? true,
+        synced_via: 'meta_official_mcp',
+      },
+    });
 
     accountSummaries.push({
       ...acc,
@@ -1347,7 +1482,7 @@ async function fetchMetaCompleteReport(
   const totals = computeTotals(accountRollupRows, targets.length, activeCount, defaultCurrency);
 
   return {
-    tool: 'ads_get_ad_entities',
+    tool: graphSyncedAccountIds.length > 0 ? `ads_get_ad_entities+meta_graph_${META_GRAPH_API_VERSION}` : 'ads_get_ad_entities',
     rows: campaignRows,
     accountSummaries,
     totals,
@@ -1358,6 +1493,9 @@ async function fetchMetaCompleteReport(
     v5Entities,
     v5FactDaily,
     v5BreakdownDaily,
+    mcpSyncedAccountIds,
+    graphSyncedAccountIds,
+    failedAccountIds,
   };
 }
 
@@ -2032,7 +2170,7 @@ export async function executeLiveMcpOperation(input: {
     };
 
     if (input.action === 'discover_accounts') {
-      const discovered = await discoverAccountsWithClient(stored.summary, availableMap, invoke, readOnlyNames);
+      const discovered = await discoverAccountsWithClient(stored.summary, availableMap, invoke, readOnlyNames, token);
       const enabledIds = discovered.accounts
         .filter(a => !a.status || a.status === 'STATUS_ENABLE' || a.status === 'ACTIVE')
         .map(a => a.id);
@@ -2059,8 +2197,13 @@ export async function executeLiveMcpOperation(input: {
     if (input.action === 'read_report' || input.action === 'read_campaigns') {
       let accounts = stored.summary.discoveredAccounts ?? [];
       let discoveredSocialProfile: Record<string, unknown> | null = null;
-      if (accounts.length === 0 || stored.summary.platform === 'tiktok_social' || accounts.every(a => !a.timezone)) {
-        const discovered = await discoverAccountsWithClient(stored.summary, availableMap, invoke, readOnlyNames);
+      if (
+        accounts.length === 0
+        || stored.summary.platform === 'tiktok_social'
+        || stored.summary.platform === 'meta_ads'
+        || accounts.every(a => !a.timezone)
+      ) {
+        const discovered = await discoverAccountsWithClient(stored.summary, availableMap, invoke, readOnlyNames, token);
         if (discovered.accounts.length > 0) {
           accounts = discovered.accounts;
         }
@@ -2071,7 +2214,9 @@ export async function executeLiveMcpOperation(input: {
       }
 
       const requestedAdvertiser = input.advertiserId || 'all';
-      const targets = selectActiveTargetAccounts(accounts, requestedAdvertiser);
+      const targets = selectActiveTargetAccounts(accounts, requestedAdvertiser, {
+        allowMetaGraphFallback: stored.summary.platform === 'meta_ads' && Boolean(token),
+      });
       const window = resolveReportWindow({
         preset: input.preset ?? (input.from && input.to ? 'custom' : '30d'),
         from: input.from,
@@ -2357,10 +2502,11 @@ export async function executeLiveMcpOperation(input: {
         };
       }
 
-      // Meta Official MCP complete multi-account sync (advertiser/day + campaigns + campaign/day + adsets + ads + creatives -> PostgreSQL)
+      // Meta Official MCP + Graph API v27.0 complete multi-account sync (advertiser/day + campaigns + campaign/day + adsets + ads + creatives -> PostgreSQL)
       if (stored.summary.platform === 'meta_ads' && availableMap.has('ads_get_ad_entities')) {
-        const result = await fetchMetaCompleteReport(targets, window, invoke, availableMap);
+        const result = await fetchMetaCompleteReport(targets, window, invoke, availableMap, token);
         const summaryById = new Map(result.accountSummaries.map(a => [a.id, a]));
+        const succeededAccountIds = new Set([...result.mcpSyncedAccountIds, ...result.graphSyncedAccountIds]);
         const mergedAccounts = accounts.map(acc => ({
           ...acc,
           ...(summaryById.get(acc.id) ?? {}),
@@ -2370,9 +2516,9 @@ export async function executeLiveMcpOperation(input: {
           : (targets[0]?.name ?? requestedAdvertiser);
 
         const blockedActiveMetaAccounts = mergedAccounts.filter(
-          a => (!a.status || a.status === 'ACTIVE') && (a.mcpEnabled === false || a.queryable === false),
+          a => (!a.status || a.status === 'ACTIVE') && !succeededAccountIds.has(a.id) && (a.mcpEnabled === false || a.queryable === false),
         );
-        const metaCompleteCoverage = blockedActiveMetaAccounts.length === 0;
+        const metaCompleteCoverage = blockedActiveMetaAccounts.length === 0 && result.failedAccountIds.length === 0;
 
         let pgReceipt: PostgresPersistReceipt | undefined;
         let v5Receipt: Awaited<ReturnType<typeof persistV5SyncToEngine>> | undefined;
@@ -2386,7 +2532,7 @@ export async function executeLiveMcpOperation(input: {
             windowEnd: window.to,
             idempotencyKey: `mcp:meta:${input.trigger ?? 'manual'}:${window.from}:${window.to}:${nowIso.slice(0, 16)}`,
             accounts: mergedAccounts
-              .filter(a => a.mcpEnabled !== false && a.queryable !== false)
+              .filter(a => succeededAccountIds.has(a.id) || (a.mcpEnabled !== false && a.queryable !== false))
               .map(a => ({
                 asset_id: a.id,
                 name: a.name,
@@ -2403,6 +2549,8 @@ export async function executeLiveMcpOperation(input: {
               accounts_discovered: mergedAccounts.length,
               accounts_queried: result.totals.accountsQueried,
               accounts_with_data: result.totals.accountsWithData,
+              mcp_synced_accounts: result.mcpSyncedAccountIds.length,
+              graph_api_synced_accounts: result.graphSyncedAccountIds.length,
               blocked_accounts_count: blockedActiveMetaAccounts.length,
               blocked_account_ids: blockedActiveMetaAccounts.map(a => a.id),
               complete_coverage: metaCompleteCoverage,
@@ -2427,19 +2575,24 @@ export async function executeLiveMcpOperation(input: {
               entities: result.v5Entities.length,
               facts: result.v5FactDaily.length,
               breakdowns: result.v5BreakdownDaily.length,
+              mcp_synced_accounts: result.mcpSyncedAccountIds.length,
+              graph_api_synced_accounts: result.graphSyncedAccountIds.length,
               blocked_accounts_count: blockedActiveMetaAccounts.length,
               complete_coverage: metaCompleteCoverage,
             },
           });
         }
 
+        const transportBreakdown = result.graphSyncedAccountIds.length > 0
+          ? ` (${result.mcpSyncedAccountIds.length} MCP + ${result.graphSyncedAccountIds.length} Graph API ${META_GRAPH_API_VERSION})`
+          : '';
         const nextSyncState = buildSyncState(stored.summary.syncState, {
           lastSyncAt: nowIso,
           lastSyncStatus: metaCompleteCoverage ? 'ok' : 'partial',
           lastSyncTrigger: input.trigger ?? 'manual',
           lastSyncMessage: result.dailyRowsForDb.length > 0 || result.rows.length > 0
-            ? `Synced ${result.rows.length} Meta campaign(s) (${result.dailyRowsForDb.length} daily rows) across ${result.totals.accountsWithData}/${result.totals.accountsQueried} MCP-enabled account(s)${blockedActiveMetaAccounts.length > 0 ? ` (${blockedActiveMetaAccounts.length} active account(s) blocked by Meta MCP rollout)` : ''}${pgReceipt?.persisted ? ' → persisted to PostgreSQL' : ''}.`
-            : `Synced ${result.totals.accountsQueried} Meta account(s): 0 spend in ${window.from} → ${window.to}. Try 90D or Lifetime.`,
+            ? `Synced ${result.rows.length} Meta campaign(s) (${result.dailyRowsForDb.length} daily rows) across ${result.totals.accountsWithData}/${result.totals.accountsQueried} account(s)${transportBreakdown}${blockedActiveMetaAccounts.length > 0 ? ` (${blockedActiveMetaAccounts.length} blocked)` : ''}${pgReceipt?.persisted ? ' → persisted to PostgreSQL' : ''}.`
+            : `Synced ${result.totals.accountsQueried} Meta account(s)${transportBreakdown}: 0 spend in ${window.from} → ${window.to}. Try 90D or Lifetime.`,
           accountsSynced: result.totals.accountsQueried,
           rowsSynced: result.rows.length,
           postgresPersisted: pgReceipt?.persisted ?? stored.summary.syncState?.postgresPersisted ?? false,

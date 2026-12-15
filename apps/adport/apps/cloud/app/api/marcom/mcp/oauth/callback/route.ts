@@ -14,6 +14,7 @@ import {
   syncLiveMcpConnection,
 } from '@/lib/cloud/mcp-live-runner';
 import { OFFICIAL_MCP_PROFILE_SPECS } from '@/lib/cloud/mcp-operations';
+import { exchangeMetaLongLivedToken } from '@/lib/cloud/meta-graph-api';
 import { env } from '@/lib/env';
 
 function redirectConnections(request: Request, params: Record<string, string>) {
@@ -82,9 +83,23 @@ export async function GET(request: Request) {
       });
     }
 
-    const expiresAt = typeof tokenBody.expires_in === 'number' && tokenBody.expires_in > 0
+    let effectiveAccessToken = tokenBody.access_token;
+    let expiresAt = typeof tokenBody.expires_in === 'number' && tokenBody.expires_in > 0
       ? new Date(Date.now() + tokenBody.expires_in * 1000).toISOString()
       : null;
+
+    // Meta OAuth issues a ~1-2h short-lived user token; upgrade automatically to a 60-day long-lived token via fb_exchange_token.
+    if (pending.connectorId === 'meta_official_mcp' && pending.clientId && pending.clientSecret) {
+      const upgraded = await exchangeMetaLongLivedToken({
+        accessToken: effectiveAccessToken,
+        clientId: pending.clientId,
+        clientSecret: pending.clientSecret,
+      });
+      if (upgraded.upgraded) {
+        effectiveAccessToken = upgraded.accessToken;
+        expiresAt = upgraded.expiresAt ?? expiresAt;
+      }
+    }
 
     const profileSpec = resolved.method.mcpProfile ? OFFICIAL_MCP_PROFILE_SPECS[resolved.method.mcpProfile] : null;
     let status: 'connected' | 'error' = 'connected';
@@ -93,7 +108,7 @@ export async function GET(request: Request) {
     let discoveredTools: string[] = [];
 
     try {
-      const transport = createMcpHttpTransport(pending.endpointUrl, tokenBody.access_token);
+      const transport = createMcpHttpTransport(pending.endpointUrl, effectiveAccessToken);
       const probe = await probeMcpServer({
         transport,
         allowedTools: profileSpec ? new Set<string>(profileSpec.allowedTools) : undefined,
@@ -151,7 +166,7 @@ export async function GET(request: Request) {
         },
       },
       {
-        accessToken: tokenBody.access_token,
+        accessToken: effectiveAccessToken,
         ...(tokenBody.refresh_token ? { refreshToken: tokenBody.refresh_token } : {}),
         clientId: pending.clientId,
         ...(pending.clientSecret ? { clientSecret: pending.clientSecret } : {}),

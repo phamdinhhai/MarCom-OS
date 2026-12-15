@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { sessionPrincipal } from '@/lib/cloud/auth';
 import { findAuthOption } from '@/lib/cloud/connection-catalog';
 import { createMcpOAuthState } from '@/lib/cloud/mcp-connection-store';
+import { META_GRAPH_API_VERSION } from '@/lib/cloud/meta-graph-api';
 import { OFFICIAL_MCP_PROFILE_SPECS } from '@/lib/cloud/mcp-operations';
+import { discoverTikTokMcpOAuthEndpoints } from '@/lib/cloud/tiktok-oauth-discovery';
 import { env } from '@/lib/env';
 import { HttpError, apiError, noStoreJson } from '@/lib/http';
 
@@ -88,7 +90,7 @@ export async function POST(request: Request) {
         }, 400);
       }
       const scopes = [...spec.requiredScopes];
-      const authUrl = new URL('https://www.facebook.com/v27.0/dialog/oauth');
+      const authUrl = new URL(`https://www.facebook.com/${META_GRAPH_API_VERSION}/dialog/oauth`);
       authUrl.search = new URLSearchParams({
         client_id: clientId,
         redirect_uri: redirectUri,
@@ -108,7 +110,7 @@ export async function POST(request: Request) {
         authProfileId: input.authProfileId,
         label: input.label,
         endpointUrl: cleanEndpoint,
-        tokenEndpoint: 'https://graph.facebook.com/v27.0/oauth/access_token',
+        tokenEndpoint: `https://graph.facebook.com/${META_GRAPH_API_VERSION}/oauth/access_token`,
         redirectUri,
         scopes,
         codeVerifier: verifier,
@@ -119,11 +121,18 @@ export async function POST(request: Request) {
       return noStoreJson({ authorizationUrl: authUrl.toString(), redirectUri }, 200);
     }
 
-    // TikTok Official Business MCP or TikTok Social Official MCP (OAuth 2.0 + S256 PKCE + RFC 8707 resource + DCR)
+    // TikTok Official Business MCP or TikTok Social Official MCP (OAuth 2.0 + S256 PKCE + RFC 8707 resource + RFC 9728/8414 discovery + DCR)
     const serverSegment = resolveTikTokServerSegment(cleanEndpoint);
-    const authorizationEndpoint = spec.authorizationEndpoint!.replace('{server}', serverSegment).replace(/\/$/, '');
-    const tokenEndpoint = spec.tokenEndpoint!.replace('{server}', serverSegment).replace(/\/$/, '');
-    const registrationEndpoint = spec.clientRegistrationEndpoint?.replace('{server}', serverSegment).replace(/\/$/, '') ?? null;
+    const discoveredEndpoints = await discoverTikTokMcpOAuthEndpoints({
+      protectedResourceMetadataUrl: spec.protectedResourceMetadataUrl?.replace('{server}', serverSegment) ?? null,
+      authorizationMetadataUrl: spec.authorizationMetadataUrl?.replace('{server}', serverSegment) ?? null,
+      fallbackAuthorizationEndpoint: spec.authorizationEndpoint!.replace('{server}', serverSegment),
+      fallbackTokenEndpoint: spec.tokenEndpoint!.replace('{server}', serverSegment),
+      fallbackRegistrationEndpoint: spec.clientRegistrationEndpoint?.replace('{server}', serverSegment) ?? null,
+    });
+    const authorizationEndpoint = discoveredEndpoints.authorizationEndpoint;
+    const tokenEndpoint = discoveredEndpoints.tokenEndpoint;
+    const registrationEndpoint = discoveredEndpoints.registrationEndpoint;
 
     let clientId = input.clientId?.trim();
     let clientSecret = input.clientSecret?.trim();

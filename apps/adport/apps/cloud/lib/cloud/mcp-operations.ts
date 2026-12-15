@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { type CallToolResult, type Transport } from '@modelcontextprotocol/client';
 import { callMcpReadTool, createMcpHttpTransport } from './mcp-client';
+import { META_GRAPH_API_VERSION } from './meta-graph-api';
 import { McpOperationalError } from './mcp-errors';
 import {
   GOOGLE_ADS_MCP_READ_ONLY_TOOLS,
@@ -144,8 +145,8 @@ export const OFFICIAL_MCP_PROFILE_SPECS: Record<McpEndpointProfile, OfficialMcpP
     requiresAppReviewForExternalTenants: true,
     authorizationMetadataUrl: null,
     protectedResourceMetadataUrl: null,
-    authorizationEndpoint: 'https://www.facebook.com/v23.0/dialog/oauth',
-    tokenEndpoint: 'https://graph.facebook.com/v23.0/oauth/access_token',
+    authorizationEndpoint: `https://www.facebook.com/${META_GRAPH_API_VERSION}/dialog/oauth`,
+    tokenEndpoint: `https://graph.facebook.com/${META_GRAPH_API_VERSION}/oauth/access_token`,
     clientRegistrationEndpoint: null,
     discoveryTool: 'ads_get_ad_accounts',
     dailyReportTool: 'ads_get_ad_entities',
