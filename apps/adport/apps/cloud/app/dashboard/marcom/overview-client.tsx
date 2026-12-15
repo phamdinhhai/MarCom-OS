@@ -245,7 +245,7 @@ export function OverviewClient({
     for (const [k, vals] of Object.entries(filters)) {
       if (vals?.length && !qs.has(k)) qs.set(`f_${k}`, vals.join(','));
     }
-    return `/dashboard/marcom/explorer?${qs.toString()}`;
+    return `/dashboard/marcom/reports/marketing?${qs.toString()}`;
   };
 
   const activeBusinessOnlyFilters = useMemo(

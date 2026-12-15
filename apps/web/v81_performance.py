@@ -43,10 +43,11 @@ RATIOS = {
 }
 ADS_METRICS = frozenset(finalize_metrics(_new_bucket())) - {"currencies", "currency"}
 METRICS = ADS_METRICS | {
-    "c1", "c2", "c2b", "c3", *LEVELS, *RATIOS, "c3_per_c2b", "c2_per_c1",
+    "c1", "c2", "c2b", "c3", "c3_per_day", *LEVELS, *RATIOS, "c3_per_c2b", "c3_per_c2", "c2_per_c1",
     "paid_any", "cohort_revenue", "cohort_pl_pct", "collected_revenue", "attributed_revenue", "unattributed_revenue", "pl_pct", "business_roas",
-    "l4_event", "l6_event", "l8_event", "l4_event_per_c3", "l8_event_per_c3",
-    "arpu_paid", "arpu_full", "arpu_c3", "cost_per_c2b", "cost_per_c3",
+    "l4_event", "l6_event", "l8_event", "l4_event_per_c3", "l8_event_per_c3", "l8_event_per_l4_event",
+    "arpu_paid", "arpu_full", "arpu_c3", "arpu_event",
+    "cost_per_c1_cpm", "cost_per_c2", "cost_per_c2b", "cost_per_c3",
     *(f"cost_per_{key}" for key in LEVELS),
 }
 DEFAULT_COLUMNS = (
@@ -56,19 +57,23 @@ DEFAULT_COLUMNS = (
 EXPORT_COLUMN_LABELS = {
     **DIMENSIONS,
     "c1": "C1 (Reach)", "c2": "C2 (Click)", "c2b": "C2B (Tin nhắn)", "c3": "C3 (Contact Marketing)",
+    "c3_per_day": "C3/ngày",
     **{key: key.upper() for key in LEVELS},
-    "paid_any": "Khách đã thanh toán", "collected_revenue": "Doanh thu theo ngày thanh toán",
+    "paid_any": "Khách đã thanh toán", "collected_revenue": "DT lũy kế (theo ngày thanh toán)",
     "attributed_revenue": "Doanh thu gán kênh Marketing Ads",
     "unattributed_revenue": "Doanh thu chưa ánh xạ Ads",
-    "cohort_revenue": "DT theo ngày SX C3", "cohort_pl_pct": "PL theo ngày SX C3",
+    "cohort_revenue": "DT theo cts (ngày tạo C3)", "cohort_pl_pct": "PL (theo ngày tạo C3)",
     "l4_event": "L4 (ngày lên level)", "l6_event": "L6 (ngày lên level)", "l8_event": "L8 (ngày lên level)",
     "l4_event_per_c3": "L4/C3 (ngày lên level)", "l8_event_per_c3": "L8/C3 (ngày lên level)",
+    "l8_event_per_l4_event": "L8/L4 (ngày lên level)",
     "spend": "Chi phí quảng cáo", "business_roas": "ROAS kinh doanh",
     "pl_pct": "PL", "arpu_paid": "ARPU trên khách đã thanh toán",
-    "arpu_full": "ARPU trên khách đóng đủ", "arpu_c3": "Doanh thu cohort trên C3",
+    "arpu_full": "ARPU theo cts (khách đóng đủ)", "arpu_c3": "Doanh thu cohort trên C3",
+    "arpu_event": "ARPU lũy kế (theo ngày lên level)",
+    "cost_per_c1_cpm": "Giá C1 (CPM)", "cost_per_c2": "Giá C2",
     "cost_per_c2b": "Giá C2B", "cost_per_c3": "Giá C3", **{f"cost_per_{key}": f"Giá {key.upper()}" for key in LEVELS},
     **{key: f"{parts[0].upper()}/{parts[1].upper()}" for key, parts in RATIOS.items()},
-    "c3_per_c2b": "C3/C2B · Tỷ số số lượng trong kỳ", "c2_per_c1": "C2/C1",
+    "c3_per_c2b": "C3/C2B", "c3_per_c2": "C3/C2", "c2_per_c1": "C2/C1",
 }
 ACTIVE_PLATFORMS = {"meta", "tiktok"}
 SPEND_METRICS = ("spend", "cpc", "cpm", "cpa", "cpl", "cost_per_lpv", "cost_per_message", "roas")
@@ -113,7 +118,7 @@ def _load_prepared_window(fetch, token, tenant, start, end, cutoff):
     def build():
         data = _fetch_inputs(fetch, token, tenant, start, end, cutoff)
         policies = load_kpi_policies(fetch, token, tenant)
-        inputs, labels, ads = _prepare(data, start, end, cutoff)
+        inputs, labels, ads, entity_meta = _prepare(data, start, end, cutoff)
         latest = {
             row["template_code"]: row.get("source_max_date")
             for row in data["sources"] if row["status"] == "connected"
@@ -181,7 +186,7 @@ def _load_prepared_window(fetch, token, tenant, start, end, cutoff):
         }
         snapshot = sha256(json.dumps([tenant, start, end, cutoff, revision_parts], sort_keys=True).encode()).hexdigest()[:24]
         return {
-            "policies": policies, "inputs": inputs, "labels": labels, "ads": ads,
+            "policies": policies, "inputs": inputs, "labels": labels, "ads": ads, "entity_meta": entity_meta,
             "coverage": coverage, "platform_days": platform_days, "snapshot": snapshot,
         }
 
@@ -326,9 +331,9 @@ def _fetch_inputs(fetch, token, tenant, start, end, cutoff):
             **tenant_filter, "is_authoritative": "eq.true", "paid_at": [f"gte.{start}", f"lte.{max(end, cutoff)}"],
         }),
         "messages": ("v_message_events", "event_date,marketer_code,channel,tracking_key,market_code,message_count,synced_at", "event_date,marketer_code,channel,tracking_key,market_code", {**tenant_filter, "event_date": period}),
-        "maps": ("v_ad_tracking_map", "tracking_key,provider,account_id,ad_id,ad_name,match_tier,status,marketer_code,product_code,market_code,updated_at", "tracking_key", {**tenant_filter, "status": "eq.verified"}),
-        "ads": ("v_ad_entities", "provider,account_id,entity_id,name,parent_campaign_id,parent_campaign_name,parent_adset_id,parent_adset_name", "provider,account_id,entity_id", {
-            **live_filters, "entity_level": "eq.ad",
+        "maps": ("v_ad_tracking_map", "tracking_key,provider,account_id,campaign_id,adset_id,ad_id,ad_name,match_tier,status,marketer_code,product_code,market_code,updated_at", "tracking_key", {**tenant_filter, "status": "eq.verified"}),
+        "ads": ("v_ad_entities", "entity_level,provider,account_id,entity_id,name,parent_campaign_id,parent_campaign_name,parent_adset_id,parent_adset_name", "provider,account_id,entity_id", {
+            **live_filters, "entity_level": "in.(account,ad)",
         }),
         "facts": ("v_ad_fact_daily", FACT_FIELDS, "report_date,provider,account_id,entity_level,entity_id", {
             **live_filters, "entity_level": "in.(account,ad)", "report_date": period,
@@ -392,24 +397,89 @@ def _display(field, value, labels):
     return labels.get((field, value), DIMENSION_VALUES.get(field, {}).get(value, value))
 
 
+_TRACKING_NAME_RE = re.compile(r"^(?:tiktok|fa|fb|meta|ga|gg|zl|zalo)_[a-z0-9]", re.IGNORECASE)
+
+
+def _is_structured_tracking_name(raw: str | None) -> bool:
+    """Distinguish structured EDURA ad tracking codes (e.g. TIKTOK_mess_xuandt_P122_LPN_MASTERKAIWA) from Spark Ad post captions."""
+    text = (raw or "").strip()
+    if not text or len(text) > 130 or "\n" in text or "\r" in text:
+        return False
+    if _TRACKING_NAME_RE.match(text):
+        return True
+    # Structured codes with underscores and minimal spaces (not long Vietnamese prose captions)
+    if "_" in text and text.count(" ") <= 2:
+        info = classify_ad_name(text)
+        if info.get("marketer_code") or info.get("page_code"):
+            return True
+    return False
+
+
+def _canonical_ad_display_name(row: dict) -> str:
+    """Prefer structured tracking name (ad -> parent_adset -> parent_campaign) over raw TikTok post caption summaries."""
+    ad_name = (row.get("name") or "").strip()
+    adset_name = (row.get("parent_adset_name") or "").strip()
+    campaign_name = (row.get("parent_campaign_name") or "").strip()
+    if _is_structured_tracking_name(ad_name):
+        return ad_name
+    if _is_structured_tracking_name(adset_name):
+        return adset_name
+    if _is_structured_tracking_name(campaign_name):
+        return campaign_name
+    return ad_name or adset_name or campaign_name or str(row.get("entity_id") or "")
+
+
 def _ad_indexes(data):
     verified_maps = {}
+    verified_map_dims = {}
     manual = defaultdict(set)
+    labels = {}
     for row in data["maps"]:
         if row.get("status") != "verified":
             continue
-        key = _ad_key(row.get("provider"), row.get("account_id"), row.get("ad_id"))
-        if row.get("tracking_key"):
-            verified_maps[row["tracking_key"].strip().casefold()] = key
+        provider = (row.get("provider") or "").strip().lower()
+        account_id = (row.get("account_id") or "").strip()
+        campaign_id = (row.get("campaign_id") or "").strip()
+        adset_id = (row.get("adset_id") or "").strip()
+        ad_id = (row.get("ad_id") or "").strip()
+        key = _ad_key(provider, account_id, ad_id)
+        tkey = (row.get("tracking_key") or "").strip().casefold()
+        if tkey:
+            if key:
+                verified_maps[tkey] = key
+            else:
+                # Preserve verified Campaign/Adset/Account tracking attribution when ad_id is empty
+                # (never fabricates child-Ad attribution when ad_id is empty).
+                map_dim = {}
+                if provider in ACTIVE_PLATFORMS:
+                    map_dim["platform"] = provider
+                if provider and account_id:
+                    map_dim["account"] = f"{provider}|{account_id}"
+                camp_key = _ad_key(provider, account_id, campaign_id)
+                if camp_key:
+                    map_dim["campaign"] = camp_key
+                    if row.get("ad_name"):
+                        labels.setdefault(("campaign", camp_key), row["ad_name"].strip())
+                adset_key = _ad_key(provider, account_id, adset_id)
+                if adset_key:
+                    map_dim["adset"] = adset_key
+                if map_dim:
+                    verified_map_dims[tkey] = map_dim
         if key and row.get("match_tier") == 7:
             code = _canonical("marketer", row.get("marketer_code"))
             if code != "unknown":
                 manual[key].add(code)
     ad_dimensions = {}
-    labels = {}
+    entity_hierarchy_meta = {}
     for row in data["ads"]:
         provider = row["provider"]
         account = row["account_id"]
+        if row.get("entity_level") == "account":
+            acct_key = f"{provider}|{account}"
+            raw_name = (row.get("name") or "").strip()
+            labels[("account", acct_key)] = f"{raw_name} ({account})" if raw_name and raw_name != account else account
+            entity_hierarchy_meta[("account", acct_key)] = {"provider": provider, "accountKey": acct_key, "accountId": account}
+            continue
         key = _ad_key(provider, account, row["entity_id"])
         classification = classify_ad_hierarchy(
             row.get("name") or "",
@@ -431,17 +501,46 @@ def _ad_indexes(data):
                 "manual_verified" if len(manual[key]) == 1 else "manual_conflict"
             ),
         }
-        for field, name in (("ad", "name"), ("campaign", "parent_campaign_name"), ("adset", "parent_adset_name")):
+        ad_display = _canonical_ad_display_name(row)
+        if key:
+            labels[("ad", key)] = ad_display
+        for field, name in (("campaign", "parent_campaign_name"), ("adset", "parent_adset_name")):
             if dims[field] != "unknown":
-                labels[(field, dims[field])] = row.get(name) or dims[field].rsplit("|", 1)[-1]
+                labels[(field, dims[field])] = (row.get(name) or "").strip() or dims[field].rsplit("|", 1)[-1]
+        if dims["campaign"] != "unknown":
+            entity_hierarchy_meta.setdefault(("campaign", dims["campaign"]), {
+                "provider": provider, "accountKey": dims["account"], "accountId": account,
+                "campaignKey": dims["campaign"],
+            })
+        if dims["adset"] != "unknown":
+            entity_hierarchy_meta.setdefault(("adset", dims["adset"]), {
+                "provider": provider, "accountKey": dims["account"], "accountId": account,
+                "campaignKey": dims["campaign"] if dims["campaign"] != "unknown" else None,
+                "adsetKey": dims["adset"],
+            })
+        if key:
+            entity_hierarchy_meta[("ad", key)] = {
+                "provider": provider, "accountKey": dims["account"], "accountId": account,
+                "campaignKey": dims["campaign"] if dims["campaign"] != "unknown" else None,
+                "adsetKey": dims["adset"] if dims["adset"] != "unknown" else None,
+                "adKey": key,
+                "adEntityId": str(row.get("entity_id") or ""),
+                "marketer": dims["marketer"] if dims["marketer"] != "unknown" else None,
+                "page": dims["page"] if dims["page"] != "unknown" else None,
+            }
         ad_dimensions[key] = dims
-    return verified_maps, ad_dimensions, labels
+    return (verified_maps, verified_map_dims), ad_dimensions, labels, entity_hierarchy_meta
 
 
 def _business_dimensions(row, links, ad_dimensions, contact=None, *, message=False):
     contact = contact or {}
     raw = row.get("tracking_key" if message else "tracking_raw") or contact.get("tracking_raw") or ""
-    ad = ad_dimensions.get(links.get(raw.strip().casefold()), {})
+    tkey = raw.strip().casefold()
+    if isinstance(links, tuple):
+        ad_links, map_dims = links
+    else:
+        ad_links, map_dims = links, {}
+    ad = ad_dimensions.get(ad_links.get(tkey)) or map_dims.get(tkey, {})
     classification = classify_ad_name(raw, provider=ad.get("platform"))
     platform = ad.get("platform") or _canonical("platform", row.get("matched_provider") or row.get("channel") or contact.get("channel"))
     if platform == "unknown":
@@ -474,7 +573,7 @@ def _eligible(scope, contact, dimensions):
 
 
 def _prepare(data, start, end, cutoff):
-    links, ad_dimensions, labels = _ad_indexes(data)
+    links, ad_dimensions, labels, entity_meta = _ad_indexes(data)
     contacts = {row["contact_key"]: row for row in data["contacts"]}
     payments = {row["tx_key"]: row for row in data["payments"] if row.get("is_authoritative") is True}
     events = defaultdict(dict)
@@ -576,7 +675,7 @@ def _prepare(data, start, end, cutoff):
         else:
             continue
         rows["marketing"].append(("ads", row["report_date"], dims, row))
-    return rows, labels, ad_dimensions
+    return rows, labels, ad_dimensions, entity_meta
 
 
 def _money_total(parts):
@@ -727,6 +826,7 @@ def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms,
         unattributed_revenue=_money_total(bucket.unattributed),
         currency=currency,
     )
+    metrics["c3_per_day"] = _ratio(metrics["c3"], days)
     metrics["arpu_paid"] = _ratio(_money_total(bucket.paying_cohort), metrics["paid_any"])
     metrics["arpu_full"] = _ratio(_money_total(bucket.fully_paid), metrics["l8"])
     metrics["arpu_c3"] = _ratio(metrics["cohort_revenue"], metrics["c3"])
@@ -734,6 +834,7 @@ def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms,
         numerator_value = metrics[numerator] if denominator == "c3" else bucket.intersections[field]
         metrics[field] = _ratio(numerator_value, metrics[denominator])
     metrics["c3_per_c2b"] = _ratio(metrics["c3"], metrics["c2b"])
+    metrics["c3_per_c2"] = _ratio(metrics["c3"], metrics["c2"])
     metrics["c2_per_c1"] = _ratio(metrics["c2"], metrics["c1"])
     l4_ev = len(bucket.event_contacts["l4"])
     l6_ev = len(bucket.event_contacts["l6"])
@@ -743,6 +844,8 @@ def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms,
     metrics["l8_event"] = l8_ev if (contacts_observed or l8_ev > 0 or bool(bucket.period)) else None
     metrics["l4_event_per_c3"] = _ratio(metrics["l4_event"], metrics["c3"])
     metrics["l8_event_per_c3"] = _ratio(metrics["l8_event"], metrics["c3"])
+    metrics["l8_event_per_l4_event"] = _ratio(metrics["l8_event"], metrics["l4_event"])
+    metrics["arpu_event"] = _ratio(metrics["collected_revenue"], metrics["l8_event"])
     metrics["cohort_pl_pct"] = _ratio(metrics["spend"], metrics["cohort_revenue"])
     attributed_cash = _money_total(bucket.paid_period) if ads_currency in bucket.paid_period else None
     metrics["attributed_revenue"] = attributed_cash
@@ -759,6 +862,12 @@ def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms,
             "l8_per_l4": {"numerator": bucket.intersections["l8_per_l4"], "denominator": metrics["l4"]},
         },
     }
+    metrics["cost_per_c1_cpm"] = (
+        (metrics["spend"] * 1000.0 / metrics["c1"])
+        if metrics["spend"] is not None and metrics["c1"] is not None and metrics["c1"] > 0
+        else None
+    )
+    metrics["cost_per_c2"] = _ratio(metrics["spend"], metrics["c2"])
     for field in ("c2b", "c3", *LEVELS):
         metrics[f"cost_per_{field}"] = _ratio(metrics["spend"], metrics[field])
     ads_classifiable = marketing and all(dims.get(key) != "unknown" for key in ("marketer", "page") if key in dims)
@@ -874,7 +983,7 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
     paging = req.get("pagination") or {}
     try:
         page = max(1, int(paging.get("page", 1)))
-        size = min(200, max(1, int(paging.get("pageSize", 50))))
+        size = min(1000, max(1, int(paging.get("pageSize", 50))))
     except (ValueError, TypeError):
         raise ValueError("Thông số phân trang phải là số.") from None
     sections = req.get("sections") or []
@@ -917,6 +1026,7 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
     inputs = bundle["inputs"]
     labels = bundle["labels"]
     ads = bundle["ads"]
+    entity_meta = bundle.get("entity_meta") or {}
     coverage = bundle["coverage"]
     platform_days = bundle["platform_days"]
     snapshot = bundle["snapshot"]
@@ -970,9 +1080,24 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
             values = presentation(bucket, write_scope, dims, sub_dates, ads_supported=ads_supported)
             if (comparison_membership is None or key in comparison_membership) and metric_filter(values) and _matches_kpi_filter(values, kpi_filter_spec):
                 retained.add(key)
+                row_meta = None
+                for h_field in ("ad", "adset", "campaign", "account"):
+                    if h_field in dims and dims[h_field] != "unknown":
+                        base_meta = dict(entity_meta.get((h_field, dims[h_field])) or {})
+                        if "provider" not in base_meta and "|" in dims[h_field]:
+                            base_meta["provider"] = dims[h_field].split("|", 1)[0]
+                        if base_meta.get("accountKey"):
+                            base_meta["accountLabel"] = _display("account", base_meta["accountKey"], labels)
+                        if base_meta.get("campaignKey"):
+                            base_meta["campaignLabel"] = _display("campaign", base_meta["campaignKey"], labels)
+                        if base_meta.get("adsetKey"):
+                            base_meta["adsetLabel"] = _display("adset", base_meta["adsetKey"], labels)
+                        row_meta = base_meta
+                        break
                 rows.append({
                     "key": json.dumps(key, ensure_ascii=False, separators=(",", ":")),
                     **dims, "dimensionLabels": {f: _display(f, val, labels) for f, val in dims.items()},
+                    **({"entityMeta": row_meta} if row_meta else {}),
                     **values,
                 })
         if ordered:

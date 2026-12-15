@@ -179,7 +179,7 @@ export function BreakdownPicker({
   const options = allowed.filter((d) => d !== primary);
   return (
     <div className="business-inline" style={{ gap: 6 }}>
-      <details className="business-picker">
+      <details className="business-picker is-left-popover">
         <summary aria-label="Tách thêm tầng phân tích">
           {extras.length === 0 ? (
             <span>+ Tách thêm tầng</span>
@@ -413,6 +413,8 @@ export function BusinessTable({
   columnGroups,
   columnLabels,
   columnTooltips,
+  renderDimensionCell,
+  emptyMessage = 'Không có nhóm nào trong phạm vi đã chọn.',
 }: {
   block?: ReportBlock;
   metrics: string[];
@@ -425,6 +427,8 @@ export function BusinessTable({
   columnGroups?: TableColumnGroup[];
   columnLabels?: Record<string, string>;
   columnTooltips?: Record<string, string>;
+  renderDimensionCell?: (field: Dimension, row: ReportRow) => React.ReactNode;
+  emptyMessage?: string;
 }) {
   if (!block) return null;
   // Hide rows with zero observed metric values across all displayed columns (e.g. inactive marketer in period)
@@ -434,12 +438,20 @@ export function BusinessTable({
   const rowsToRender = visibleRows.length > 0 ? visibleRows : block.rows;
   const leadingCols = Math.max(1, groupBy.length) + (toggle && groupBy.length ? 1 : 0);
   const hasGroups = Boolean(columnGroups && columnGroups.length > 0 && columnGroups.reduce((s, g) => s + g.colSpan, 0) === metrics.length);
+  const groupStartIndices = new Set<number>();
+  if (hasGroups && columnGroups) {
+    let cursor = 0;
+    for (let i = 0; i < columnGroups.length; i += 1) {
+      if (i > 0) groupStartIndices.add(cursor);
+      cursor += columnGroups[i]!.colSpan;
+    }
+  }
 
   return <div className="v5-table-wrap business-table"><table className="v5-table">
     <thead>
       {hasGroups && (
         <tr className="v5-th-group-row">
-          <th colSpan={leadingCols} className="v5-th-group is-neutral" />
+          <th colSpan={leadingCols} className="v5-th-group is-neutral is-sticky-lead" />
           {columnGroups!.map((grp, idx) => (
             <th
               key={`${grp.label}-${idx}`}
@@ -453,14 +465,19 @@ export function BusinessTable({
         </tr>
       )}
       <tr>
-        {toggle && groupBy.length > 0 && <th aria-label="Chọn dòng" />}
-        {groupBy.length ? groupBy.map((key) => <th key={key}>{DIMENSIONS[key]}</th>) : <th>Phạm vi</th>}
-        {metrics.map((key) => {
+        {toggle && groupBy.length > 0 && <th aria-label="Chọn dòng" className="is-sticky-check" />}
+        {groupBy.length ? groupBy.map((key, idx) => (
+          <th key={key} className={idx === 0 ? (toggle ? 'is-sticky-entity has-check' : 'is-sticky-entity') : undefined}>
+            {DIMENSIONS[key]}
+          </th>
+        )) : <th className="is-sticky-entity">Phạm vi</th>}
+        {metrics.map((key, mIdx) => {
           const label = columnLabels?.[key] ?? businessMetricLabel(key);
           const tip = columnTooltips?.[key];
+          const cls = groupStartIndices.has(mIdx) ? 'is-num is-group-start' : 'is-num';
           return (
             <th
-              className="is-num"
+              className={cls}
               key={key}
               title={tip}
               aria-sort={sort?.field === key ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}
@@ -481,12 +498,16 @@ export function BusinessTable({
       const key = Object.fromEntries(groupBy.map((field) => [field, String(row[field] ?? 'unknown')])) as Selection;
       const checked = selection?.some((item) => groupBy.every((field) => item[field] === key[field])) ?? false;
       return <tr key={row.key ?? `${JSON.stringify(key)}-${index}`} className={checked ? 'is-selected' : undefined}>
-        {toggle && groupBy.length > 0 && <td><input type="checkbox" aria-label={`Xem Ads · ${groupBy.map((field) => dimensionLabel(field, row)).join(' / ')}`} checked={checked} onChange={() => toggle(key)} /></td>}
-        {groupBy.length ? groupBy.map((field) => <th scope="row" key={field}>{dimensionLabel(field, row)}</th>) : <th scope="row">Tổng quan</th>}
-        {metrics.map((metric) => <td className="is-num" key={metric}><BusinessValue row={row} metric={metric} /></td>)}
+        {toggle && groupBy.length > 0 && <td className="is-sticky-check"><input type="checkbox" aria-label={`Xem Ads · ${groupBy.map((field) => dimensionLabel(field, row)).join(' / ')}`} checked={checked} onChange={() => toggle(key)} /></td>}
+        {groupBy.length ? groupBy.map((field, idx) => (
+          <th scope="row" key={field} className={idx === 0 ? (toggle ? 'is-sticky-entity has-check' : 'is-sticky-entity') : undefined}>
+            {renderDimensionCell ? renderDimensionCell(field, row) : dimensionLabel(field, row)}
+          </th>
+        )) : <th scope="row" className="is-sticky-entity">Tổng quan</th>}
+        {metrics.map((metric, mIdx) => <td className={groupStartIndices.has(mIdx) ? 'is-num is-group-start' : 'is-num'} key={metric}><BusinessValue row={row} metric={metric} /></td>)}
       </tr>;
     })}</tbody>
-    {showTotal && <tfoot><tr><th scope="row" colSpan={leadingCols}>Tất cả kết quả</th>
-      {metrics.map((metric) => <td className="is-num" key={metric}><BusinessValue row={block.summary} metric={metric} /></td>)}</tr></tfoot>}
-  </table>{!rowsToRender.length && <p className="empty">Không có nhóm nào trong phạm vi đã chọn.</p>}</div>;
+    {showTotal && <tfoot><tr><th scope="row" colSpan={leadingCols} className="is-sticky-lead">Tất cả kết quả</th>
+      {metrics.map((metric, mIdx) => <td className={groupStartIndices.has(mIdx) ? 'is-num is-group-start' : 'is-num'} key={metric}><BusinessValue row={block.summary} metric={metric} /></td>)}</tr></tfoot>}
+  </table>{!rowsToRender.length && <p className="empty">{emptyMessage}</p>}</div>;
 }

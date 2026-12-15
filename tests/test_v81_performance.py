@@ -467,3 +467,99 @@ def test_v9_symmetric_partial_account_coverage_suppresses_kpi_for_meta_and_tikto
         verified_ads = [r for r in scoped["rows"] if r.get("ad") != "unknown"]
         assert len(verified_ads) > 0
         assert all(r["coverage"]["populationCompatible"] is True for r in verified_ads)
+
+
+def test_bc_mkt_tt_excel_metric_parity_and_account_entity_labels():
+    """Verify full BC MKT TT Excel metrics (Giá C1 CPM, Giá C2, C3/ngày, C3/C2, L8/L4 event, ARPU event) and account labels."""
+    def _customize(data):
+        data["v_ad_entities"].append({
+            "entity_level": "account",
+            "provider": "meta",
+            "account_id": "account",
+            "entity_id": "account",
+            "name": "EDA91",
+        })
+        # Add an in-period full L8 payment so l8_event > 0
+        data["v_business_payments"].append({
+            "contact_key": "c1",
+            "tx_key": "tx-full-in-window",
+            "paid_at": "2026-12-02",
+            "amount": 2_000_000,
+            "currency": "VND",
+            "payment_status": "full",
+            "is_authoritative": True,
+            "product_code": "kaiwa",
+        })
+
+    result = _report(customize=_customize, filters={"platform": ["meta"]}, groupBy=["account"])
+    acct_row = next(r for r in result["rows"] if r["account"] == "meta|account")
+    assert acct_row["dimensionLabels"]["account"] == "EDA91 (account)"
+    assert acct_row["entityMeta"]["provider"] == "meta"
+
+    # Spend = 360_000, C1 (Reach across 2 days) = 300, C2 (Clicks across 2 days) = 40, C3 = 2 across 2 days
+    assert acct_row["spend"] == 360_000
+    assert acct_row["c1"] == 300
+    assert acct_row["cost_per_c1_cpm"] == pytest.approx(360_000 * 1000.0 / 300)
+    assert acct_row["c2"] == 40
+    assert acct_row["cost_per_c2"] == pytest.approx(360_000 / 40)
+    assert acct_row["c3"] == 2
+    assert acct_row["c3_per_day"] == pytest.approx(2 / 2)
+    assert acct_row["c3_per_c2"] == pytest.approx(2 / 40)
+    assert acct_row["l4_event"] == 1
+    assert acct_row["l8_event"] == 1
+    assert acct_row["l8_event_per_l4_event"] == pytest.approx(1.0)
+    assert acct_row["arpu_event"] == pytest.approx(acct_row["collected_revenue"] / 1)
+
+
+def test_ad_display_prefers_structured_tracking_name_and_campaign_level_maps_resolve():
+    """TikTok ads with Spark Ad post captions must display structured tracking names, and campaign-only verified maps must resolve at campaign/account grain without fabricating child-Ad attribution."""
+    def _customize(data):
+        data["v_ad_entities"].append({
+            "entity_level": "ad",
+            "provider": "tiktok",
+            "account_id": "tt-acc-1",
+            "entity_id": "tt-ad-99",
+            "name": "🔴ĐÓNG HỌC PHÍ 1 LẦN THẤY ĐAU VÍ? EDURA CHIA KỲ KHÔNG ĐỘI CHI PHÍ...",
+            "parent_campaign_id": "tt-camp-99",
+            "parent_campaign_name": "TIKTOK_mess_xuandt_P122_LPN_MASTERKAIWA",
+            "parent_adset_id": "tt-adset-99",
+            "parent_adset_name": "TIKTOK_mess_xuandt_P122_LPN_MASTERKAIWA",
+        })
+        data["v_ad_fact_daily"].append({
+            "provider": "tiktok", "account_id": "tt-acc-1", "entity_id": "tt-ad-99", "entity_level": "ad",
+            "report_date": "2026-12-01", "spend": 500_000, "impressions": 10_000, "reach": 8_000, "clicks": 100,
+            "link_clicks": 80, "currency": "VND", "source_type": "live",
+        })
+        data["v_ad_tracking_map"].append({
+            "provider": "tiktok", "account_id": "tt-acc-1", "campaign_id": "tt-camp-99",
+            "adset_id": "", "ad_id": "", "ad_name": "TIKTOK_mess_xuandt_P122_LPN_MASTERKAIWA",
+            "tracking_key": "TIKTOK_mess_xuandt_P122_LPN_MASTERKAIWA", "status": "verified", "match_tier": 3,
+        })
+        data["v_business_contacts"].append({
+            "contact_key": "c-tt-1", "source_group": "mkt", "has_mkt_source": True, "has_sale_source": True,
+            "mkt_created_at": "2026-12-01", "sale_intake_at": "2026-12-01",
+            "current_sale_code": "thompt", "product_code": "kaiwa", "channel": "tiktok",
+            "tracking_raw": "TIKTOK_mess_xuandt_P122_LPN_MASTERKAIWA", "l4_verified": True,
+        })
+        data["v_contact_level_events"].append({
+            "contact_key": "c-tt-1", "level_code": "C3", "event_kind": "verified_source_date", "occurred_at": "2026-12-01",
+        })
+        data["v_message_events"].append({
+            "event_date": "2026-12-01", "channel": "tiktok",
+            "tracking_key": "TIKTOK_mess_xuandt_P122_LPN_MASTERKAIWA", "message_count": 7,
+        })
+
+    # 1. Ad tab displays structured tracking name (NOT raw caption!) and does NOT fabricate child-Ad C3 when ad_id is empty
+    ad_report = _report(customize=_customize, filters={"platform": ["tiktok"]}, groupBy=["ad"])
+    tt_ad_row = next(r for r in ad_report["rows"] if r["ad"] == "tiktok|tt-acc-1|tt-ad-99")
+    assert tt_ad_row["dimensionLabels"]["ad"] == "TIKTOK_mess_xuandt_P122_LPN_MASTERKAIWA"
+    assert tt_ad_row["c3"] is None
+
+    # 2. Campaign tab resolves verified campaign-level C2B & C3 alongside Spend/C1/C2!
+    camp_report = _report(customize=_customize, filters={"platform": ["tiktok"]}, groupBy=["campaign"])
+    tt_camp_row = next(r for r in camp_report["rows"] if r["campaign"] == "tiktok|tt-acc-1|tt-camp-99")
+    assert tt_camp_row["dimensionLabels"]["campaign"] == "TIKTOK_mess_xuandt_P122_LPN_MASTERKAIWA"
+    assert tt_camp_row["spend"] == 500_000
+    assert tt_camp_row["c2b"] == 7
+    assert tt_camp_row["c3"] == 1
+    assert tt_camp_row["cost_per_c3"] == 500_000

@@ -1,8 +1,6 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
-import { AdsExplorerClient } from '@/app/dashboard/marcom/explorer/ads-explorer-client';
 import { useGlobalAnalysis } from '@/lib/cloud/analysis-context';
 import {
   DATE_PRESETS,
@@ -58,49 +56,200 @@ const SALE_QUICK_FIELDS: Dimension[] = ['sale', 'marketer', 'source', 'product']
 const COHORT_QUICK_FIELDS: Dimension[] = ['platform', 'marketer', 'page', 'product', 'market'];
 const REVENUE_QUICK_FIELDS: Dimension[] = ['platform', 'product', 'marketer', 'sale', 'source'];
 
-const MKT_BASE_METRICS = ['spend', 'c3', 'cost_per_c3'];
-const MKT_COHORT_METRICS = ['l4', 'l6', 'l8', 'c2_per_c1', 'c3_per_c2b', 'l4_per_c3', 'l8_per_c3', 'cohort_revenue', 'cohort_pl_pct'];
-const MKT_EVENT_METRICS = ['l4_event', 'l6_event', 'l8_event', 'l4_event_per_c3', 'l8_event_per_c3', 'collected_revenue', 'pl_pct'];
-const MKT_DUAL_METRICS = [...MKT_BASE_METRICS, ...MKT_COHORT_METRICS, ...MKT_EVENT_METRICS];
-const MKT_COHORT_ONLY_METRICS = [...MKT_BASE_METRICS, ...MKT_COHORT_METRICS];
-const MKT_EVENT_ONLY_METRICS = [...MKT_BASE_METRICS, ...MKT_EVENT_METRICS];
-const MKT_SUMMARY_METRICS = ['collected_revenue', 'cohort_revenue', 'spend', 'pl_pct', 'c3', 'l4', 'l6', 'l8', 'l4_event', 'l8_event'];
+export const MKT_BASE_METRICS = [
+  'spend',
+  'c1',
+  'cost_per_c1_cpm',
+  'c2',
+  'cost_per_c2',
+  'c2b',
+  'cost_per_c2b',
+  'c3',
+  'c3_per_day',
+  'cost_per_c3',
+];
+export const MKT_COHORT_METRICS = [
+  'l4',
+  'l6',
+  'l8',
+  'c2_per_c1',
+  'c3_per_c2b',
+  'l4_per_c3',
+  'l8_per_c3',
+  'cohort_revenue',
+  'cohort_pl_pct',
+  'arpu_full',
+];
+export const MKT_EVENT_METRICS = [
+  'l4_event',
+  'l6_event',
+  'l8_event',
+  'l4_event_per_c3',
+  'l8_event_per_c3',
+  'l8_event_per_l4_event',
+  'collected_revenue',
+  'pl_pct',
+  'arpu_event',
+];
+export const MKT_DUAL_METRICS = [...MKT_BASE_METRICS, ...MKT_COHORT_METRICS, ...MKT_EVENT_METRICS];
+export const MKT_COHORT_ONLY_METRICS = [...MKT_BASE_METRICS, ...MKT_COHORT_METRICS];
+export const MKT_EVENT_ONLY_METRICS = [...MKT_BASE_METRICS, ...MKT_EVENT_METRICS];
+const MKT_SUMMARY_METRICS = ['collected_revenue', 'cohort_revenue', 'spend', 'pl_pct', 'c1', 'c2', 'c2b', 'c3', 'cost_per_c2b', 'cost_per_c3', 'l4', 'l6', 'l8', 'l4_event', 'l8_event'];
 
-const MKT_SHORT_LABELS: Record<string, string> = {
-  spend: 'Chi tiêu',
+export type MarketingTimeMode = 'cohort' | 'event' | 'dual';
+export type MarketingMetricBand = 'base' | 'cohort' | 'event';
+export type MarketingBandState = {
+  base: string[];
+  cohort: string[];
+  event: string[];
+  pinnedCross: string[];
+};
+
+const EVENT_BAND_KEYS = new Set<string>([
+  ...MKT_EVENT_METRICS,
+  'attributed_revenue',
+  'unattributed_revenue',
+  'business_roas',
+]);
+
+const COHORT_BAND_KEYS = new Set<string>([
+  ...MKT_COHORT_METRICS,
+  ...LEVELS,
+  ...LEVELS.map((lvl) => `cost_per_${lvl}`),
+  'c3_per_c2',
+  'l2_per_c3',
+  'l8_per_l4',
+  'l8_per_l6',
+  'l6_per_l4',
+  'l5_per_l4',
+  'l2_per_l1',
+  'l4_per_l1',
+  'l8_per_l1',
+  'arpu_paid',
+  'arpu_c3',
+]);
+
+export function getMarketingMetricBand(key: string): MarketingMetricBand {
+  if (EVENT_BAND_KEYS.has(key)) return 'event';
+  if (COHORT_BAND_KEYS.has(key)) return 'cohort';
+  return 'base';
+}
+
+const MARKETING_BAND_META: Record<MarketingMetricBand, Omit<TableColumnGroup, 'colSpan'>> = {
+  base: {
+    label: 'Chi phí & Phễu C1–C3',
+    tone: 'neutral',
+    hint: 'Chi phí quảng cáo, C1 (Reach), Giá C1 (CPM), C2 (Click), Giá C2, C2B (Tin nhắn), Giá C2B, C3, C3/ngày, Giá C3',
+  },
+  cohort: {
+    label: 'Bộ chỉ số theo ngày tạo C3 (Ngày SX cts)',
+    tone: 'cohort',
+    hint: 'Đánh giá chất lượng và chuyển đổi của lứa contact C3 sinh trong kỳ lọc',
+  },
+  event: {
+    label: 'Bộ chỉ số theo ngày đạt Level (Ngày lên level)',
+    tone: 'event',
+    hint: 'Đánh giá chuyển đổi phát sinh trong kỳ & doanh thu lũy kế kỳ (tách biệt với cohort tạo C3)',
+  },
+};
+
+/** Always produces valid 2-tier grouped column spans whose sum equals visibleMetrics.length. */
+export function buildMarketingColumnGroups(visibleMetrics: string[]): TableColumnGroup[] | undefined {
+  if (!visibleMetrics.length) return undefined;
+  const groups: TableColumnGroup[] = [];
+  let currentBand: MarketingMetricBand | null = null;
+  for (const key of visibleMetrics) {
+    const band = getMarketingMetricBand(key);
+    if (band === currentBand && groups.length > 0) {
+      groups[groups.length - 1]!.colSpan += 1;
+    } else {
+      currentBand = band;
+      groups.push({ ...MARKETING_BAND_META[band], colSpan: 1 });
+    }
+  }
+  return groups;
+}
+
+export function createDefaultMarketingBands(): MarketingBandState {
+  return {
+    base: [...MKT_BASE_METRICS],
+    cohort: [...MKT_COHORT_METRICS],
+    event: [...MKT_EVENT_METRICS],
+    pinnedCross: [],
+  };
+}
+
+export function composeMarketingMetrics(mode: MarketingTimeMode, bands: MarketingBandState): string[] {
+  const pinned = new Set(bands.pinnedCross);
+  const cohortPart = mode === 'cohort' || mode === 'dual' ? bands.cohort : bands.cohort.filter((k) => pinned.has(k));
+  const eventPart = mode === 'event' || mode === 'dual' ? bands.event : bands.event.filter((k) => pinned.has(k));
+  return [...new Set([...bands.base, ...cohortPart, ...eventPart])];
+}
+
+export const MKT_SHORT_LABELS: Record<string, string> = {
+  spend: 'Chi phí',
+  c1: 'C1',
+  cost_per_c1_cpm: 'Giá C1 (CPM)',
+  c2: 'C2',
+  cost_per_c2: 'Giá C2',
+  c2b: 'C2B',
+  cost_per_c2b: 'Giá C2B',
   c3: 'C3',
+  c3_per_day: 'C3/ngày',
   cost_per_c3: 'Giá C3',
   l4: 'L4',
   l6: 'L6',
   l8: 'L8',
   c2_per_c1: 'C2/C1',
+  c3_per_c2: 'C3/C2',
   c3_per_c2b: 'C3/C2B',
   l4_per_c3: 'L4/C3',
   l8_per_c3: 'L8/C3',
-  cohort_revenue: 'DT theo C3',
-  cohort_pl_pct: 'PL (C3)',
+  cohort_revenue: 'DT theo cts',
+  cohort_pl_pct: 'PL',
+  arpu_full: 'ARPU (cts)',
   l4_event: 'L4',
   l6_event: 'L6',
   l8_event: 'L8',
   l4_event_per_c3: 'L4/C3',
   l8_event_per_c3: 'L8/C3',
+  l8_event_per_l4_event: 'L8/L4',
   collected_revenue: 'DT lũy kế',
   pl_pct: 'PL',
+  arpu_event: 'ARPU lũy kế',
 };
 
 const MKT_COL_TOOLTIPS: Record<string, string> = {
+  spend: 'Chi phí quảng cáo từ nền tảng Meta Ads / TikTok Ads trong kỳ lọc',
+  c1: 'C1 (Reach) lấy từ Meta/TikTok theo quy ước ADR-0013',
+  cost_per_c1_cpm: 'Giá C1 (CPM) = Chi phí / C1 × 1.000 (theo công thức BC MKT TT)',
+  c2: 'C2 (Click) theo định nghĩa click đã duyệt từ nền tảng Ads',
+  cost_per_c2: 'Giá C2 = Chi phí / C2',
+  c2b: 'C2B: Số lượt tin nhắn phát sinh thực tế theo sheet C2B Marketing',
+  cost_per_c2b: 'Giá C2B = Chi phí / C2B (Ngưỡng KPI: <70k Đạt · 70–90k Theo dõi · >90k Vượt ngưỡng)',
+  c3: 'Tổng số contact Marketing đã lọc trùng (tương ứng cột C3/tháng trong BC MKT TT)',
+  c3_per_day: 'Trung bình C3 mỗi ngày = Tổng C3 / Số ngày trong khoảng lọc',
+  cost_per_c3: 'Giá C3 = Chi phí / C3 (Ngưỡng KPI: <180k Đạt · 180–200k Theo dõi · >200k Vượt ngưỡng)',
   l4: 'Số khách đặt lịch test trong lứa contact C3 sinh trong kỳ',
   l6: 'Số khách đã tư vấn lộ trình trong lứa contact C3 sinh trong kỳ',
   l8: 'Số khách đóng đủ học phí trong lứa contact C3 sinh trong kỳ',
-  cohort_revenue: 'Tổng học phí thu được từ các contact C3 sinh trong kỳ',
-  cohort_pl_pct: 'PL theo ngày SX C3 = Chi tiêu / DT theo C3',
-  l4_event: 'Số khách đặt lịch test có ngày L4 phát sinh trong kỳ (gồm cả khách C3 kỳ trước)',
-  l6_event: 'Nguồn Google Sheets chưa có cột Ngày lên L6 (chỉ lưu snapshot hiện tại) nên không suy diễn lùi ngày',
-  l8_event: 'Số khách đóng đủ học phí (L8) có giao dịch học phí phát sinh trong kỳ',
-  l4_event_per_c3: 'Hiệu suất phát sinh = L4 lên level trong kỳ / C3 tạo trong kỳ',
-  l8_event_per_c3: 'Hiệu suất phát sinh = L8 đóng đủ trong kỳ / C3 tạo trong kỳ',
-  collected_revenue: 'Tổng học phí thực thu theo ngày giao dịch trong kỳ (DT lũy kế kỳ)',
-  pl_pct: 'PL thực thu = Chi tiêu / Doanh thu gán kênh Marketing Ads theo ngày thanh toán',
+  c2_per_c1: 'Tỷ lệ nhấp trên tiếp cận = C2 / C1',
+  c3_per_c2: 'Tỷ lệ ra C3 trên lượt click = C3 / C2',
+  c3_per_c2b: 'Tỷ lệ ra C3 trên tin nhắn = C3 / C2B',
+  l4_per_c3: 'Tỷ lệ đặt lịch test theo cohort ngày tạo C3 = L4 / C3',
+  l8_per_c3: 'Tỷ lệ đóng đủ học phí theo cohort ngày tạo C3 = L8 / C3',
+  cohort_revenue: 'DT theo cts: Tổng học phí thu được từ lứa contact C3 sinh trong kỳ',
+  cohort_pl_pct: 'PL theo ngày tạo C3 = Chi phí / DT theo cts',
+  arpu_full: 'ARPU theo ngày tạo C3 = Học phí khách đóng đủ / Số L8 (cohort C3)',
+  l4_event: 'Số khách đạt mốc L4 có ngày lên level phát sinh trong kỳ (gồm cả C3 kỳ trước)',
+  l6_event: 'Số khách đạt mốc L6 có ngày lên level xác thực trong kỳ (trống nếu nguồn chỉ lưu snapshot)',
+  l8_event: 'Số khách đóng đủ học phí (L8) có giao dịch phát sinh trong kỳ',
+  l4_event_per_c3: 'Tỷ lệ L4 phát sinh trong kỳ / C3 tạo trong kỳ',
+  l8_event_per_c3: 'Tỷ lệ L8 phát sinh trong kỳ / C3 tạo trong kỳ',
+  l8_event_per_l4_event: 'Tỷ lệ chốt từ test trong kỳ = L8 (ngày lên level) / L4 (ngày lên level)',
+  collected_revenue: 'DT lũy kế: Tổng học phí thực thu theo ngày giao dịch trong kỳ',
+  pl_pct: 'PL lũy kế = Chi phí / Doanh thu thực thu gán kênh Marketing Ads (Ngưỡng KPI: <28% Đạt · 28–30% Theo dõi · >30% Vượt ngưỡng)',
+  arpu_event: 'ARPU lũy kế = DT lũy kế / L8 phát sinh trong kỳ',
 };
 
 const sameMetricList = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
@@ -146,7 +295,7 @@ function metricExplanation(key: string, summary?: ReportRow): string | undefined
   return undefined;
 }
 
-export function useBusinessReport(payload: object | null, revision = 0) {
+export function useBusinessReport(payload: object | null, revision = 0, debounceMs = 90) {
   const body = payload === null ? null : JSON.stringify(payload);
   const [result, setResult] = useState<{ body: string; data?: BusinessReport; error?: string }>();
   const [lastOptions, setLastOptions] = useState<BusinessReport['filterOptions']>();
@@ -182,12 +331,12 @@ export function useBusinessReport(payload: object | null, revision = 0) {
           setResult((prev) => ({ body, data: prev?.data, error: error instanceof Error ? error.message : 'Không thể tải báo cáo.' }));
         }
       }
-    }, 90);
+    }, debounceMs);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [body, revision]);
+  }, [body, revision, debounceMs]);
 
   const isExact = result?.body === body;
   return {
@@ -312,10 +461,377 @@ export function BusinessCoverage({ report }: { report?: BusinessReport }) {
   );
 }
 
+export type AdsHierarchyTab = 'account' | 'campaign' | 'adset' | 'ad';
+
+const ADS_HIERARCHY_TABS: { id: AdsHierarchyTab; label: string; childTab?: AdsHierarchyTab; childLabel?: string }[] = [
+  { id: 'account', label: 'Tài khoản', childTab: 'campaign', childLabel: 'Chiến dịch' },
+  { id: 'campaign', label: 'Chiến dịch', childTab: 'adset', childLabel: 'Nhóm QC' },
+  { id: 'adset', label: 'Nhóm quảng cáo', childTab: 'ad', childLabel: 'Quảng cáo' },
+  { id: 'ad', label: 'Quảng cáo' },
+];
+
+type AdsDrillPath = {
+  account?: { key: string; label: string };
+  campaign?: { key: string; label: string };
+  adset?: { key: string; label: string };
+};
+
+export function MarketingAdsTablesSection({
+  context,
+  selection,
+  metrics,
+  columnGroups,
+  initialLevel = 'campaign',
+  enabled = true,
+  onClearSelection,
+}: {
+  context: BusinessContext;
+  selection: Selection[];
+  metrics: string[];
+  columnGroups?: TableColumnGroup[];
+  initialLevel?: AdsHierarchyTab;
+  enabled?: boolean;
+  onClearSelection?: () => void;
+}) {
+  const [adsLevel, setAdsLevel] = useState<AdsHierarchyTab>(initialLevel);
+  const [adsSort, setAdsSort] = useState<{ field: string; direction: 'asc' | 'desc' }>({ field: 'spend', direction: 'desc' });
+  const [adsSearch, setAdsSearch] = useState('');
+  const [hideUnmapped, setHideUnmapped] = useState(false);
+  const [drill, setDrill] = useState<AdsDrillPath>({});
+  const [adsPage, setAdsPage] = useState(1);
+  const [adsPageSize, setAdsPageSize] = useState<number>(25);
+
+  useEffect(() => {
+    setAdsLevel(initialLevel);
+  }, [initialLevel]);
+
+  // Reset pagination when scope, tab, search, pageSize, or drill changes
+  useEffect(() => {
+    setAdsPage(1);
+  }, [adsLevel, adsSearch, hideUnmapped, adsPageSize, JSON.stringify(selection), JSON.stringify(drill), context.dateRange.from, context.dateRange.to, JSON.stringify(context.filters)]);
+
+  // Build combined filters & exact multi-column tuple conditions from upper-table selection + drill-down breadcrumbs
+  const adsRequestPayload = useMemo(() => {
+    if (!enabled) return null;
+    const mergedFilters: FilterValues = { ...context.filters };
+    if (drill.account) mergedFilters.account = [drill.account.key];
+    if (drill.campaign) mergedFilters.campaign = [drill.campaign.key];
+    if (drill.adset) mergedFilters.adset = [drill.adset.key];
+
+    const tupleBranches = selection
+      .map((sel) => {
+        const leaves = Object.entries(sel)
+          .filter(([, v]) => typeof v === 'string' && v.length > 0)
+          .map(([field, value]) => ({ field: field as Dimension, operator: 'eq', value: String(value) }));
+        if (!leaves.length) return null;
+        return leaves.length === 1 ? leaves[0]! : { logic: 'AND' as const, conditions: leaves };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+
+    const selectionCond =
+      tupleBranches.length === 0
+        ? undefined
+        : tupleBranches.length === 1 && 'conditions' in tupleBranches[0]!
+          ? tupleBranches[0]!
+          : { logic: 'OR' as const, conditions: tupleBranches };
+
+    const combinedConditions =
+      context.conditions && selectionCond
+        ? { logic: 'AND' as const, conditions: [context.conditions, selectionCond] }
+        : context.conditions ?? selectionCond;
+
+    const effectiveSortField = metrics.includes(adsSort.field) || adsSort.field === adsLevel ? adsSort.field : 'spend';
+
+    return {
+      mode: 'bi',
+      view: 'performance',
+      dateRange: context.dateRange,
+      scope: 'marketing' as Scope,
+      groupBy: [adsLevel] as Dimension[],
+      filters: mergedFilters,
+      ...(combinedConditions ? { conditions: combinedConditions } : {}),
+      ...(context.kpiFilter ? { kpiFilter: context.kpiFilter } : {}),
+      columns: [adsLevel, ...metrics],
+      sort: { field: effectiveSortField, direction: adsSort.direction },
+      pagination: { page: 1, pageSize: 1000 },
+    };
+  }, [enabled, context, selection, drill, adsLevel, metrics, adsSort]);
+
+  // Debounce 120ms so primary upper report (90ms) runs first & warms V8.1 server snapshot cache
+  const adsReport = useBusinessReport(adsRequestPayload, 0, 120);
+
+  const scopeLabel = selection
+    .map((row) => Object.keys(row).map((field) => dimensionLabel(field as Dimension, row)).join(' / '))
+    .join(' · ');
+
+  const activeTabMeta = ADS_HIERARCHY_TABS.find((t) => t.id === adsLevel) ?? ADS_HIERARCHY_TABS[1]!;
+
+  const filteredBlock = useMemo(() => {
+    if (!adsReport.data) return undefined;
+    const q = adsSearch.trim().toLocaleLowerCase('vi');
+    let rows = adsReport.data.rows;
+    if (hideUnmapped) {
+      rows = rows.filter((r) => r[adsLevel] !== 'unknown' && r[adsLevel] !== 'unmapped' && r[adsLevel] != null);
+    }
+    if (q) {
+      rows = rows.filter((r) => {
+        const label = dimensionLabel(adsLevel, r);
+        const meta = r.entityMeta;
+        const haystack = [
+          label,
+          String(r[adsLevel] ?? ''),
+          meta?.accountLabel ?? '',
+          meta?.campaignLabel ?? '',
+          meta?.adsetLabel ?? '',
+          meta?.adEntityId ?? '',
+          meta?.marketer ?? '',
+          meta?.page ?? '',
+        ]
+          .join(' ')
+          .toLocaleLowerCase('vi');
+        return haystack.includes(q);
+      });
+    }
+    const totalRows = rows.length;
+    const effectiveSize = adsPageSize <= 0 ? Math.max(1, totalRows) : adsPageSize;
+    const totalPages = Math.max(1, Math.ceil(totalRows / effectiveSize));
+    const safePage = Math.min(adsPage, totalPages);
+    const startIdx = (safePage - 1) * effectiveSize;
+    const pagedRows = rows.slice(startIdx, startIdx + effectiveSize);
+    return {
+      summary: adsReport.data.summary,
+      rows: pagedRows,
+      totalMatched: totalRows,
+      startNum: totalRows === 0 ? 0 : startIdx + 1,
+      endNum: startIdx + pagedRows.length,
+      totalPages,
+      safePage,
+    };
+  }, [adsReport.data, adsSearch, hideUnmapped, adsLevel, adsPage, adsPageSize]);
+
+  const drillIntoRow = (row: ReportRow) => {
+    const rawKey = String(row[adsLevel] ?? '');
+    if (!rawKey || rawKey === 'unknown' || !activeTabMeta.childTab) return;
+    const lbl = dimensionLabel(adsLevel, row);
+    if (adsLevel === 'account') {
+      setDrill({ account: { key: rawKey, label: lbl } });
+      setAdsLevel('campaign');
+    } else if (adsLevel === 'campaign') {
+      setDrill((prev) => ({ ...prev, campaign: { key: rawKey, label: lbl } }));
+      setAdsLevel('adset');
+    } else if (adsLevel === 'adset') {
+      setDrill((prev) => ({ ...prev, adset: { key: rawKey, label: lbl } }));
+      setAdsLevel('ad');
+    }
+  };
+
+  return (
+    <section
+      className={adsReport.loading ? 'business-panel mkt-ads-section is-fetching' : 'business-panel mkt-ads-section'}
+      id="marketing-ads-tables-section"
+      aria-label="Bảng hiệu suất Quảng cáo"
+    >
+      {/* Compact Single-Row Balanced Header Bar */}
+      <div className="mkt-ads-toolbar">
+        <div className="mkt-ads-toolbar-left">
+          <h2 className="mkt-ads-heading">Hiệu suất Quảng cáo</h2>
+          <div className="business-segmented" role="tablist" aria-label="Cấp bảng quảng cáo">
+            {ADS_HIERARCHY_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={adsLevel === tab.id}
+                className={adsLevel === tab.id ? 'is-active' : undefined}
+                onClick={() => setAdsLevel(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          {adsReport.loading ? (
+            <span className="business-meta-pill">Đang tải…</span>
+          ) : filteredBlock ? (
+            <span className="mkt-ads-count-badge" title={`${filteredBlock.totalMatched} ${activeTabMeta.label.toLocaleLowerCase('vi')}`}>
+              {filteredBlock.totalMatched.toLocaleString('vi-VN')}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="mkt-ads-toolbar-right">
+          <input
+            type="search"
+            className="mkt-ads-search-input"
+            aria-label="Tìm nhanh đối tượng quảng cáo"
+            placeholder={`Tìm ${activeTabMeta.label.toLocaleLowerCase('vi')}, mã tracking...`}
+            value={adsSearch}
+            onChange={(e) => setAdsSearch(e.target.value)}
+          />
+          <label className="mkt-ads-toggle-label">
+            <input type="checkbox" checked={hideUnmapped} onChange={(e) => setHideUnmapped(e.target.checked)} />
+            <span>Ẩn chưa gắn Ads</span>
+          </label>
+        </div>
+      </div>
+
+      {/* Active Contextual Chips (only shown when upper rows checked or drilled down) */}
+      {(scopeLabel || drill.account || drill.campaign || drill.adset) && (
+        <div className="mkt-ads-active-chips">
+          {scopeLabel && (
+            <span className="business-scope-pill is-filtered">
+              Lọc theo bảng trên ({selection.length}): {scopeLabel}
+              {onClearSelection && (
+                <button
+                  type="button"
+                  className="mkt-scope-clear"
+                  aria-label="Bỏ lọc dòng chọn"
+                  onClick={onClearSelection}
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          )}
+          {drill.account && (
+            <button
+              type="button"
+              className="business-chip is-active"
+              onClick={() => setDrill({})}
+              title="Bỏ lọc tài khoản khoan sâu"
+            >
+              TK: {drill.account.label} ×
+            </button>
+          )}
+          {drill.campaign && (
+            <button
+              type="button"
+              className="business-chip is-active"
+              onClick={() => setDrill((prev) => ({ account: prev.account }))}
+              title="Bỏ lọc chiến dịch khoan sâu"
+            >
+              CD: {drill.campaign.label} ×
+            </button>
+          )}
+          {drill.adset && (
+            <button
+              type="button"
+              className="business-chip is-active"
+              onClick={() => setDrill((prev) => ({ account: prev.account, campaign: prev.campaign }))}
+              title="Bỏ lọc nhóm quảng cáo khoan sâu"
+            >
+              Nhóm: {drill.adset.label} ×
+            </button>
+          )}
+        </div>
+      )}
+
+      {adsReport.error && <p role="alert">{adsReport.error}</p>}
+
+      <BusinessTable
+        block={filteredBlock ? { summary: filteredBlock.summary, rows: filteredBlock.rows } : adsReport.data}
+        groupBy={[adsLevel]}
+        metrics={metrics}
+        sort={adsSort}
+        sortBy={(field) => {
+          setAdsPage(1);
+          setAdsSort({ field, direction: field === adsSort.field && adsSort.direction === 'desc' ? 'asc' : 'desc' });
+        }}
+        columnGroups={columnGroups}
+        columnLabels={MKT_SHORT_LABELS}
+        columnTooltips={MKT_COL_TOOLTIPS}
+        emptyMessage={`Không có ${activeTabMeta.label.toLocaleLowerCase('vi')} nào phát sinh dữ liệu trong phạm vi bộ lọc.`}
+        renderDimensionCell={(field, row) => {
+          const rawVal = String(row[field] ?? 'unknown');
+          const label = dimensionLabel(field, row);
+          const isUnmapped = rawVal === 'unknown' || rawVal === 'unmapped';
+          const meta = row.entityMeta;
+          const prov = meta?.provider ?? (rawVal.includes('|') ? rawVal.split('|')[0] : undefined);
+          const subParts: string[] = [];
+          if (field !== 'account' && meta?.accountLabel) subParts.push(meta.accountLabel);
+          if (field === 'ad' && meta?.campaignLabel && meta.campaignLabel !== label) subParts.push(meta.campaignLabel);
+          if (field === 'ad' && meta?.adEntityId) subParts.push(`ID ${meta.adEntityId}`);
+          if (meta?.marketer) subParts.push(meta.marketer);
+          if (meta?.page) subParts.push(meta.page);
+
+          return (
+            <div className="mkt-ads-entity-cell">
+              <div className="mkt-ads-entity-main">
+                {prov === 'meta' && <span className="mkt-plat-pill is-meta">Meta</span>}
+                {prov === 'tiktok' && <span className="mkt-plat-pill is-tiktok">TikTok</span>}
+                <span className="mkt-ads-entity-name">{isUnmapped ? 'Contact / DT chưa gắn ID Ads' : label}</span>
+                {!isUnmapped && activeTabMeta.childTab && (
+                  <button
+                    type="button"
+                    className="mkt-ads-drill-btn"
+                    onClick={() => drillIntoRow(row)}
+                    title={`Khoan sâu xem ${activeTabMeta.childLabel} thuộc ${label}`}
+                  >
+                    {activeTabMeta.childLabel} →
+                  </button>
+                )}
+              </div>
+              {subParts.length > 0 && (
+                <div className="mkt-ads-entity-sub">{subParts.join(' · ')}</div>
+              )}
+            </div>
+          );
+        }}
+      />
+
+      {filteredBlock && filteredBlock.totalMatched > 0 && (
+        <div className="mkt-ads-footer-bar">
+          <div className="mkt-ads-footer-left">
+            <span>
+              Hiển thị <strong>{filteredBlock.startNum}–{filteredBlock.endNum}</strong> / {filteredBlock.totalMatched.toLocaleString('vi-VN')} {activeTabMeta.label.toLocaleLowerCase('vi')}
+            </span>
+            <label className="mkt-ads-pagesize-wrap">
+              <span>Số dòng:</span>
+              <select
+                aria-label="Số dòng hiển thị bảng quảng cáo"
+                className="mkt-ads-pagesize-select"
+                value={adsPageSize}
+                onChange={(e) => setAdsPageSize(Number(e.target.value))}
+              >
+                <option value={5}>5</option>
+                <option value={15}>15</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+              </select>
+            </label>
+          </div>
+          {filteredBlock.totalPages > 1 && (
+            <div className="business-inline" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                disabled={filteredBlock.safePage <= 1}
+                onClick={() => setAdsPage(Math.max(1, filteredBlock.safePage - 1))}
+              >
+                Trang trước
+              </button>
+              <span className="mkt-ads-page-indicator">
+                {filteredBlock.safePage} / {filteredBlock.totalPages}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                disabled={filteredBlock.safePage >= filteredBlock.totalPages}
+                onClick={() => setAdsPage(Math.min(filteredBlock.totalPages, filteredBlock.safePage + 1))}
+              >
+                Trang sau
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function EmbeddedAds({
   context,
   selection,
-  compareRange,
   onClear,
   onCollapse,
 }: {
@@ -325,46 +841,24 @@ export function EmbeddedAds({
   onClear?: () => void;
   onCollapse?: () => void;
 }) {
-  const scopeLabel = selection.map((row) => Object.keys(row).map((field) => dimensionLabel(field as Dimension, row)).join(' / ')).join(' · ');
-  const explorerHref = buildReportHref('explorer', {
-    from: context.dateRange.from,
-    to: context.dateRange.to,
-    filters: context.filters,
-    level: 'ad',
-  });
   return (
-    <section className="business-panel business-detail" id="business-embedded-ads-section" aria-label="Chi tiết quảng cáo">
-      <div className="business-section-head">
-        <div className="business-inline">
-          <h2>Chi tiết quảng cáo</h2>
-          <span className={scopeLabel ? 'business-scope-pill is-filtered' : 'business-scope-pill'}>
-            {scopeLabel ? `Đang lọc (${selection.length} nhóm): ${scopeLabel}` : 'Toàn bộ phạm vi báo cáo'}
-          </span>
+    <div className="business-detail">
+      {onCollapse && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onCollapse}>
+            Thu gọn bảng Ads ×
+          </button>
         </div>
-        <div className="business-inline">
-          <Link href={explorerHref} className="btn btn-sm btn-ghost">Mở toàn màn hình →</Link>
-          {onClear && selection.length > 0 && (
-            <button type="button" className="btn btn-sm btn-ghost" onClick={onClear}>
-              Bỏ chọn ({selection.length}) ×
-            </button>
-          )}
-          {onCollapse && (
-            <button type="button" className="btn btn-sm btn-ghost" onClick={onCollapse}>
-              Thu gọn
-            </button>
-          )}
-        </div>
-      </div>
-      <AdsExplorerClient
-        key={JSON.stringify([context, selection, compareRange])}
-        initialData={null}
-        initialSavedPresets={[]}
+      )}
+      <MarketingAdsTablesSection
+        context={context}
+        selection={selection}
+        metrics={MKT_COHORT_ONLY_METRICS}
+        columnGroups={buildMarketingColumnGroups(MKT_COHORT_ONLY_METRICS)}
         initialLevel="ad"
-        initialFrom={context.dateRange.from}
-        initialTo={context.dateRange.to}
-        embedded={{ context, selection, compareRange }}
+        onClearSelection={onClear}
       />
-    </section>
+    </div>
   );
 }
 
@@ -813,7 +1307,10 @@ export function BusinessWorkspace({
     groupBy: isSale ? ['sale'] : ['marketer'],
   });
   // Owner Decision 2 (V9.0): Default Marketing analysis to Ngày tạo C3 (MKT_COHORT_ONLY_METRICS);
-  // keep Song song hai chiều (Excel 2-tier grouped header) & Ngày đạt Level as 1-click modes.
+  // keep Song song hai chiều (Excel 2-tier grouped header) & Ngày đạt Level as 1-click modes while preserving custom added/removed columns.
+  const [mktTimeMode, setMktTimeMode] = useState<MarketingTimeMode>('cohort');
+  const [mktBands, setMktBands] = useState<MarketingBandState>(() => createDefaultMarketingBands());
+  const [initialAdsTab, setInitialAdsTab] = useState<AdsHierarchyTab>('campaign');
   const [metrics, setMetrics] = useState(
     isSale ? SALE_DEFAULT_METRICS : MKT_COHORT_ONLY_METRICS,
   );
@@ -823,13 +1320,68 @@ export function BusinessWorkspace({
   const [pageSize, setPageSize] = useState(25);
   const [restoreError, setRestoreError] = useState('');
   const [selection, setSelection] = useState<Selection[]>([]);
-  const [adsExpanded, setAdsExpanded] = useState(false);
   const [unsupportedNotice, setUnsupportedNotice] = useState<{ field: string; label: string; reason: string }[]>([]);
   const [saved, setSaved] = useState<V5SavedReport[]>([]);
   const [saveName, setSaveName] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const adsSectionRef = useRef<HTMLDivElement>(null);
+
+  const handleMarketingMetricsChange = (nextRaw: string[]) => {
+    const modeDefault = composeMarketingMetrics(mktTimeMode, createDefaultMarketingBands());
+    if (sameMetricList(nextRaw, modeDefault)) {
+      const resetBands = createDefaultMarketingBands();
+      setMktBands(resetBands);
+      setMetrics(composeMarketingMetrics(mktTimeMode, resetBands));
+      return;
+    }
+
+    const added = nextRaw.filter((k) => !metrics.includes(k));
+    const removed = new Set(metrics.filter((k) => !nextRaw.includes(k)));
+
+    if (added.length === 0 && removed.size === 0 && nextRaw.length === metrics.length) {
+      // Pure column reorder via ↑ / ↓ buttons: respect exact user order & update relative band order
+      setMetrics(nextRaw);
+      setMktBands((prev) => ({
+        base: nextRaw.filter((k) => getMarketingMetricBand(k) === 'base'),
+        cohort:
+          mktTimeMode === 'cohort' || mktTimeMode === 'dual'
+            ? nextRaw.filter((k) => getMarketingMetricBand(k) === 'cohort')
+            : prev.cohort,
+        event:
+          mktTimeMode === 'event' || mktTimeMode === 'dual'
+            ? nextRaw.filter((k) => getMarketingMetricBand(k) === 'event')
+            : prev.event,
+        pinnedCross: prev.pinnedCross,
+      }));
+      return;
+    }
+
+    const nextBands: MarketingBandState = {
+      base: mktBands.base.filter((k) => !removed.has(k)),
+      cohort: mktBands.cohort.filter((k) => !removed.has(k)),
+      event: mktBands.event.filter((k) => !removed.has(k)),
+      pinnedCross: mktBands.pinnedCross.filter((k) => !removed.has(k)),
+    };
+
+    for (const key of added) {
+      const band = getMarketingMetricBand(key);
+      if (!nextBands[band].includes(key)) nextBands[band].push(key);
+      if ((mktTimeMode === 'cohort' && band === 'event') || (mktTimeMode === 'event' && band === 'cohort')) {
+        if (!nextBands.pinnedCross.includes(key)) nextBands.pinnedCross.push(key);
+      }
+    }
+
+    setMktBands(nextBands);
+    const composed = composeMarketingMetrics(mktTimeMode, nextBands);
+    // Guarantee non-empty metrics list
+    setMetrics(composed.length > 0 ? composed : nextRaw);
+  };
+
+  const switchMarketingTimeMode = (nextMode: MarketingTimeMode) => {
+    setMktTimeMode(nextMode);
+    setMetrics(composeMarketingMetrics(nextMode, mktBands));
+  };
 
   const validated = useMemo(
     () => parseBusinessReportConfig({ kind: 'business_performance_v81', context, metrics, trend, sort, pagination: { page, pageSize } }),
@@ -908,10 +1460,23 @@ export function BusinessWorkspace({
     const config = restored.data;
     setContext(config.context);
     setMetrics(config.metrics);
+    if (config.context.scope === 'marketing') {
+      const hasCohort = config.metrics.some((k) => getMarketingMetricBand(k) === 'cohort');
+      const hasEvent = config.metrics.some((k) => getMarketingMetricBand(k) === 'event');
+      const inferredMode: MarketingTimeMode = hasCohort && hasEvent ? 'dual' : hasEvent ? 'event' : 'cohort';
+      setMktTimeMode(inferredMode);
+      setMktBands((prev) => ({
+        base: config.metrics.some((k) => getMarketingMetricBand(k) === 'base')
+          ? config.metrics.filter((k) => getMarketingMetricBand(k) === 'base')
+          : prev.base,
+        cohort: hasCohort ? config.metrics.filter((k) => getMarketingMetricBand(k) === 'cohort') : prev.cohort,
+        event: hasEvent ? config.metrics.filter((k) => getMarketingMetricBand(k) === 'event') : prev.event,
+        pinnedCross: [],
+      }));
+    }
     setTrend(config.trend);
     setSort(config.sort);
     setSelection([]);
-    setAdsExpanded(false);
     setPage(config.pagination.page);
     setPageSize(config.pagination.pageSize);
     setRestoreError('');
@@ -929,6 +1494,9 @@ export function BusinessWorkspace({
       }
     } else {
       const parsed = parseReportUrlParams(sp);
+      if (parsed.adsLevel) {
+        setInitialAdsTab(parsed.adsLevel);
+      }
       const inheritedFilters = Object.keys(parsed.filters).length
         ? parsed.filters
         : (global.businessReport?.filters && Object.keys(global.businessReport.filters).length
@@ -1061,44 +1629,8 @@ export function BusinessWorkspace({
     },
   };
 
-  const mktTimeMode: 'dual' | 'cohort' | 'event' | 'custom' = sameMetricList(metrics, MKT_DUAL_METRICS)
-    ? 'dual'
-    : sameMetricList(metrics, MKT_COHORT_ONLY_METRICS)
-      ? 'cohort'
-      : sameMetricList(metrics, MKT_EVENT_ONLY_METRICS)
-        ? 'event'
-        : 'custom';
-
   const mktColumnGroups: TableColumnGroup[] | undefined =
-    effectiveMode !== 'marketing'
-      ? undefined
-      : mktTimeMode === 'dual'
-        ? [
-            { label: 'Chi phí & C3', colSpan: MKT_BASE_METRICS.length, tone: 'neutral' },
-            {
-              label: 'Theo ngày SX C3 (Cohort tạo contact)',
-              colSpan: MKT_COHORT_METRICS.length,
-              tone: 'cohort',
-              hint: 'Tính trên lứa contact C3 sinh trong kỳ lọc',
-            },
-            {
-              label: 'Theo ngày đạt Level (Chuyển đổi trong kỳ)',
-              colSpan: MKT_EVENT_METRICS.length,
-              tone: 'event',
-              hint: 'Đánh giá kết quả chuyển đổi phát sinh trong kỳ (tách biệt với Ngày thanh toán)',
-            },
-          ]
-        : mktTimeMode === 'cohort'
-          ? [
-              { label: 'Chi phí & C3', colSpan: MKT_BASE_METRICS.length, tone: 'neutral' },
-              { label: 'Theo ngày SX C3 (Cohort tạo contact)', colSpan: MKT_COHORT_METRICS.length, tone: 'cohort' },
-            ]
-          : mktTimeMode === 'event'
-            ? [
-                { label: 'Chi phí & C3', colSpan: MKT_BASE_METRICS.length, tone: 'neutral' },
-                { label: 'Theo ngày đạt Level (Chuyển đổi trong kỳ)', colSpan: MKT_EVENT_METRICS.length, tone: 'event' },
-              ]
-            : undefined;
+    effectiveMode === 'marketing' ? buildMarketingColumnGroups(metrics) : undefined;
 
   const meta = headerMeta[effectiveMode];
 
@@ -1256,12 +1788,12 @@ export function BusinessWorkspace({
               {report.loading && <span className="business-meta-pill">Đang cập nhật…</span>}
             </div>
             <BusinessCoverage report={report.data} />
-            <BusinessSummary summary={report.data?.summary} metrics={effectiveMode === 'marketing' && mktTimeMode !== 'custom' ? MKT_SUMMARY_METRICS : metrics} />
+            <BusinessSummary summary={report.data?.summary} metrics={effectiveMode === 'marketing' ? MKT_SUMMARY_METRICS : metrics} />
           </section>
 
           {/* Subject-Anchored Analytical Table: Marketing (3 core views + 2-dimension time mode + Marketing breakdown) / Sale (locked Nhân sự Sale + Sale breakdown) */}
           <section className={report.loading ? 'business-panel is-fetching' : 'business-panel'}>
-            <div className="business-section-head">
+            <div className="mkt-upper-toolbar">
               <div className="business-inline" style={{ flexWrap: 'wrap', gap: 10 }}>
                 {isSale ? (
                   <span className="business-subject-anchor">
@@ -1290,16 +1822,16 @@ export function BusinessWorkspace({
                 {effectiveMode === 'marketing' && (
                   <div className="business-segmented" role="group" aria-label="Chiều thời gian báo cáo Marketing">
                     {([
-                      ['cohort', 'Ngày tạo C3', MKT_COHORT_ONLY_METRICS],
-                      ['event', 'Ngày đạt Level', MKT_EVENT_ONLY_METRICS],
-                      ['dual', 'Song song hai chiều', MKT_DUAL_METRICS],
-                    ] as const).map(([id, lbl, presetMetrics]) => (
+                      ['cohort', 'Ngày tạo C3'],
+                      ['event', 'Ngày đạt Level'],
+                      ['dual', 'Song song hai chiều'],
+                    ] as const).map(([id, lbl]) => (
                       <button
                         key={id}
                         type="button"
                         className={mktTimeMode === id ? 'is-active' : undefined}
                         aria-pressed={mktTimeMode === id}
-                        onClick={() => setMetrics([...presetMetrics])}
+                        onClick={() => switchMarketingTimeMode(id)}
                       >
                         {lbl}
                       </button>
@@ -1312,24 +1844,22 @@ export function BusinessWorkspace({
                   allowed={isSale ? SALE_BREAKDOWN_ALLOWED : MARKETING_BREAKDOWN_ALLOWED}
                   onChange={(nextExtras) => updateContext({ groupBy: [primaryDim, ...nextExtras] })}
                 />
-                {effectiveMode === 'marketing' && (
+              </div>
+              <div className="mkt-upper-toolbar-row2">
+                {effectiveMode === 'marketing' ? (
                   <div className="table-kpi-filter-wrap">
                     <span className="table-kpi-filter-label">Lọc dòng:</span>
                     <KpiRowQuickFilter value={context.kpiFilter ?? null} onChange={(kpiFilter) => updateContext({ kpiFilter })} />
                   </div>
+                ) : (
+                  <span />
                 )}
-              </div>
-              <div className="business-inline">
-                <BusinessMetricPicker label="Cột hiển thị" value={metrics} change={setMetrics} defaults={isSale ? SALE_DEFAULT_METRICS : MKT_COHORT_ONLY_METRICS} />
-                {effectiveMode === 'marketing' && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost"
-                    onClick={() => setAdsExpanded((v) => !v)}
-                  >
-                    {adsExpanded ? 'Ẩn Chi tiết Ads' : 'Chi tiết Ads'}
-                  </button>
-                )}
+                <BusinessMetricPicker
+                  label="Cột hiển thị"
+                  value={metrics}
+                  change={effectiveMode === 'marketing' ? handleMarketingMetricsChange : setMetrics}
+                  defaults={isSale ? SALE_DEFAULT_METRICS : composeMarketingMetrics(mktTimeMode, createDefaultMarketingBands())}
+                />
               </div>
             </div>
 
@@ -1341,12 +1871,11 @@ export function BusinessWorkspace({
               onViewAds={
                 effectiveMode === 'marketing'
                   ? () => {
-                      setAdsExpanded(true);
-                      setTimeout(() => adsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+                      adsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     }
                   : undefined
               }
-              adsExpanded={adsExpanded}
+              adsExpanded={false}
               onApplyToScope={context.groupBy.length === 1 ? applySelectionToScope : undefined}
               secondaryLink={
                 isSale
@@ -1376,7 +1905,7 @@ export function BusinessWorkspace({
                 setSort({ field, direction: field === sort.field && sort.direction === 'desc' ? 'asc' : 'desc' });
               }}
               columnGroups={mktColumnGroups}
-              columnLabels={mktColumnGroups ? MKT_SHORT_LABELS : undefined}
+              columnLabels={effectiveMode === 'marketing' ? MKT_SHORT_LABELS : undefined}
               columnTooltips={effectiveMode === 'marketing' ? MKT_COL_TOOLTIPS : undefined}
             />
             {report.data && (totalPages > 1 || page > 1) && (
@@ -1392,15 +1921,16 @@ export function BusinessWorkspace({
             )}
           </section>
 
-          {/* Inline Collapsible Ads Detail for Marketing (Wireframe 7.2 & Section 9 — preserves tuple selection!) */}
-          {effectiveMode === 'marketing' && adsExpanded && valid && payload && (
+          {/* Integrated Advertising Tables Directly Inside Marketing (Tài khoản · Chiến dịch · Nhóm quảng cáo · Quảng cáo) with 100% Identical Default Excel Columns */}
+          {effectiveMode === 'marketing' && initialized && valid && payload && (
             <div ref={adsSectionRef}>
-              <EmbeddedAds
+              <MarketingAdsTablesSection
                 context={payload}
                 selection={selection}
-                compareRange={context.compareRange}
-                onClear={() => setSelection([])}
-                onCollapse={() => setAdsExpanded(false)}
+                metrics={metrics}
+                columnGroups={mktColumnGroups}
+                initialLevel={initialAdsTab}
+                onClearSelection={() => setSelection([])}
               />
             </div>
           )}

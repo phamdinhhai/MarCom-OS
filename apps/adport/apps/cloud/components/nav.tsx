@@ -53,7 +53,7 @@ const SINGLE_USER_NAV_GROUPS: NavGroup[] = [
         i18nKey: 'nav.reportMarketing',
         href: '/dashboard/marcom/reports/marketing',
         icon: icon.accounts,
-        paths: ['/dashboard/marcom/reports/marketing', '/dashboard/marcom/reports/cohort', '/dashboard/marcom/bi'],
+        paths: ['/dashboard/marcom/reports/marketing', '/dashboard/marcom/reports/cohort', '/dashboard/marcom/bi', '/dashboard/marcom/explorer'],
       },
       {
         label: 'Hiệu quả Sale',
@@ -82,13 +82,6 @@ const SINGLE_USER_NAV_GROUPS: NavGroup[] = [
   {
     groupKey: 'nav.group.ads',
     items: [
-      {
-        label: 'Quản lý quảng cáo',
-        i18nKey: 'nav.ads',
-        href: '/dashboard/marcom/explorer',
-        icon: icon.explorer,
-        paths: ['/dashboard/marcom/explorer'],
-      },
       {
         label: 'Nội dung quảng cáo',
         i18nKey: 'nav.creatives',

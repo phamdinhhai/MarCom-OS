@@ -34,11 +34,26 @@ export type MetricMeta = {
   plBasis?: string;
   intersections?: Record<string, { numerator: number; denominator: number | null }>;
 };
+export type EntityHierarchyMeta = {
+  provider?: string;
+  accountKey?: string;
+  accountId?: string;
+  accountLabel?: string;
+  campaignKey?: string | null;
+  campaignLabel?: string;
+  adsetKey?: string | null;
+  adsetLabel?: string;
+  adKey?: string;
+  adEntityId?: string;
+  marketer?: string | null;
+  page?: string | null;
+};
 export type ReportRow = Record<string, unknown> & {
   key?: string;
   date?: string;
   sourceDate?: string;
   dimensionLabels?: Record<string, string>;
+  entityMeta?: EntityHierarchyMeta;
   metricMeta?: MetricMeta;
 };
 export type ReportBlock = { summary: ReportRow; rows: ReportRow[]; pagination?: { totalRows: number; totalPages: number } };
@@ -56,28 +71,31 @@ export type BusinessReport = ReportBlock & {
 };
 
 const EXTRA_LABELS: Record<string, string> = {
-  spend: 'Chi tiêu', c1: 'C1 · Reach (cộng theo ngày)', reach: 'Reach', c2: 'C2 · Click',
+  spend: 'Chi phí', c1: 'C1 · Reach (cộng theo ngày)', reach: 'Reach', c2: 'C2 · Click',
+  c2b: 'C2B · Tin nhắn', c3: 'C3 · Contact MKT', c3_per_day: 'C3/ngày',
+  cost_per_c1_cpm: 'Giá C1 (CPM)', cost_per_c2: 'Giá C2', cost_per_c2b: 'Giá C2B', cost_per_c3: 'Giá C3',
   clicks: 'Tất cả lượt click', link_clicks: 'Lượt click liên kết',
-  collected_revenue: 'Học phí thực thu', attributed_revenue: 'Doanh thu gán kênh Ads', pl_pct: 'PL', arpu_paid: 'ARPU · Khách đã trả tiền',
-  cohort_revenue: 'DT theo ngày SX C3', cohort_pl_pct: 'PL (ngày SX C3)',
+  collected_revenue: 'DT lũy kế (ngày thanh toán)', attributed_revenue: 'Doanh thu gán kênh Ads', pl_pct: 'PL',
+  arpu_paid: 'ARPU · Khách đã trả tiền', arpu_event: 'ARPU lũy kế (ngày lên level)',
+  cohort_revenue: 'DT theo cts (ngày tạo C3)', cohort_pl_pct: 'PL (ngày tạo C3)',
   l4_event: 'L4 (ngày lên level)', l6_event: 'L6 (ngày lên level)', l8_event: 'L8 (ngày lên level)',
-  l4_event_per_c3: 'L4/C3 (lên level)', l8_event_per_c3: 'L8/C3 (lên level)',
+  l4_event_per_c3: 'L4/C3 (lên level)', l8_event_per_c3: 'L8/C3 (lên level)', l8_event_per_l4_event: 'L8/L4 (lên level)',
   unattributed_revenue: 'Học phí chưa liên kết với Ads',
-  arpu_full: 'ARPU · Khách đóng đủ', arpu_c3: 'Doanh thu cohort / C3',
-  c2_per_c1: 'C2/C1', c3_per_c2b: 'C3/C2B · Tỷ số lượt', l6_per_l4: 'L6/L4', l8_per_l6: 'L8/L6',
+  arpu_full: 'ARPU theo cts (khách đóng đủ)', arpu_c3: 'Doanh thu cohort / C3',
+  c2_per_c1: 'C2/C1', c3_per_c2: 'C3/C2', c3_per_c2b: 'C3/C2B', l6_per_l4: 'L6/L4', l8_per_l6: 'L8/L6',
   l2_per_l1: 'L2/L1', l4_per_l1: 'L4/L1', l8_per_l1: 'L8/L1',
 };
 
 export const LEVELS = ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7', 'l8'];
-export const MARKETING_RATIOS = ['l8_per_c3', 'l8_per_l6', 'l6_per_l4', 'l4_per_c3', 'c3_per_c2b', 'c2_per_c1'];
+export const MARKETING_RATIOS = ['l8_per_c3', 'l8_per_l6', 'l6_per_l4', 'l4_per_c3', 'c3_per_c2b', 'c3_per_c2', 'c2_per_c1'];
 export const SALE_RATIOS = ['l2_per_l1', 'l4_per_l1', 'l5_per_l4', 'l6_per_l4', 'l8_per_l6', 'l8_per_l1'];
 export const METRIC_CATEGORIES = {
-  'Tài chính': ['collected_revenue', 'cohort_revenue', 'attributed_revenue', 'spend', 'pl_pct', 'cohort_pl_pct', 'arpu_paid', 'arpu_full', 'arpu_c3', 'business_roas', 'unattributed_revenue'],
-  'Phễu Marketing': ['c1', 'c2', 'c2b', 'c3'],
-  'Phễu Sale (theo ngày SX C3)': LEVELS,
-  'Phát sinh theo ngày lên level': ['l4_event', 'l6_event', 'l8_event', 'l4_event_per_c3', 'l8_event_per_c3'],
+  'Tài chính': ['collected_revenue', 'cohort_revenue', 'attributed_revenue', 'spend', 'pl_pct', 'cohort_pl_pct', 'arpu_paid', 'arpu_full', 'arpu_event', 'arpu_c3', 'business_roas', 'unattributed_revenue'],
+  'Phễu Marketing': ['c1', 'c2', 'c2b', 'c3', 'c3_per_day'],
+  'Phễu Sale (theo ngày tạo C3)': LEVELS,
+  'Phát sinh theo ngày lên level': ['l4_event', 'l6_event', 'l8_event', 'l4_event_per_c3', 'l8_event_per_c3', 'l8_event_per_l4_event'],
   'Hiệu quả chuyển đổi': [...new Set([...MARKETING_RATIOS, ...SALE_RATIOS, 'l2_per_c3', 'l8_per_l4'])],
-  'Chi phí theo giai đoạn': ['cost_per_c2b', 'cost_per_c3', ...LEVELS.map((level) => `cost_per_${level}`)],
+  'Chi phí theo giai đoạn': ['cost_per_c1_cpm', 'cost_per_c2', 'cost_per_c2b', 'cost_per_c3', ...LEVELS.map((level) => `cost_per_${level}`)],
   'Dữ liệu nền tảng': ['impressions', 'clicks', 'link_clicks', 'ctr', 'cpc', 'cpm', 'conversions', 'conversion_value', 'roas'],
 };
 export const REPORT_METRICS = Object.values(METRIC_CATEGORIES).flat();
@@ -106,9 +124,11 @@ export function businessMetricLabel(key: string) {
 }
 
 export function businessMetricUnit(key: string) {
+  if (key === 'c3_per_day') return 'Contact / ngày';
   if (key.startsWith('cost_per_') || ['cpc', 'cpm'].includes(key)) return 'VND / đơn vị';
   if (key === 'arpu_paid') return 'VND / khách đã trả tiền';
   if (key === 'arpu_full') return 'VND / khách đóng đủ';
+  if (key === 'arpu_event') return 'VND / L8 trong kỳ';
   if (key === 'arpu_c3') return 'VND / C3';
   if (key === 'unattributed_revenue' || key === 'attributed_revenue' || key === 'cohort_revenue') return 'VND';
   if (key === 'pl_pct' || key === 'cohort_pl_pct' || key === 'ctr' || /^[lc]\d+\w*_per_/.test(key)) return '%';
@@ -119,6 +139,9 @@ export function businessMetricUnit(key: string) {
 
 export function businessMetricValue(key: string, value: unknown, currency = 'VND') {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  if (key === 'c3_per_day') {
+    return new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 }).format(value);
+  }
   if (businessMetricUnit(key) === '%') {
     return new Intl.NumberFormat('vi-VN', { style: 'percent', maximumFractionDigits: 2 }).format(value);
   }
@@ -304,13 +327,14 @@ export function buildReportHref(
   return qs ? `${base}?${qs}` : base;
 }
 
-/** Parses URL query parameters back into validated filters, date range, groupBy and KPI quick filter. */
+/** Parses URL query parameters back into validated filters, date range, groupBy, KPI quick filter, and target Ads tab level. */
 export function parseReportUrlParams(sp: URLSearchParams): {
   dateRange?: { from: string; to: string };
   scope?: Scope;
   groupBy?: Dimension[];
   filters: FilterValues;
   kpiFilter?: KpiFilterSpec | null;
+  adsLevel?: 'account' | 'campaign' | 'adset' | 'ad';
 } {
   const from = sp.get('from');
   const to = sp.get('to');
@@ -330,6 +354,21 @@ export function parseReportUrlParams(sp: URLSearchParams): {
       if (vals.length) filters[dim] = vals;
     }
   }
+  const plat = sp.get('platform');
+  const accountId = sp.get('accountId')?.trim();
+  const campaignId = sp.get('campaignId')?.trim();
+  if ((plat === 'meta' || plat === 'tiktok') && accountId && !filters.account) {
+    filters.account = [accountId.includes('|') ? accountId : `${plat}|${accountId}`];
+  }
+  if ((plat === 'meta' || plat === 'tiktok') && accountId && campaignId && !filters.campaign) {
+    const rawAcct = accountId.includes('|') ? accountId.split('|')[1] : accountId;
+    filters.campaign = [campaignId.includes('|') ? campaignId : `${plat}|${rawAcct}|${campaignId}`];
+  }
+  const rawLevel = sp.get('level');
+  const adsLevel =
+    rawLevel === 'account' || rawLevel === 'campaign' || rawLevel === 'adset' || rawLevel === 'ad'
+      ? rawLevel
+      : undefined;
   let kpiFilter: KpiFilterSpec | null | undefined;
   const rawKpi = sp.get('kpi');
   if (rawKpi === 'any_bad' || rawKpi === 'warning_only' || rawKpi === 'all_good' || rawKpi === 'insufficient') {
@@ -340,5 +379,5 @@ export function parseReportUrlParams(sp: URLSearchParams): {
       kpiFilter = { mode: 'metric', metric: m as 'pl_pct' | 'cost_per_c2b' | 'cost_per_c3', status: st as 'GOOD' | 'WARNING' | 'BAD' | 'INSUFFICIENT_DATA' | 'UNAVAILABLE' };
     }
   }
-  return { dateRange, scope, groupBy: groupBy?.length ? groupBy : undefined, filters, kpiFilter };
+  return { dateRange, scope, groupBy: groupBy?.length ? groupBy : undefined, filters, kpiFilter, ...(adsLevel ? { adsLevel } : {}) };
 }

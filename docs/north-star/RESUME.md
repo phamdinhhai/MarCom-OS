@@ -1,5 +1,14 @@
 # Resume checkpoint — update each session
 
+## Checkpoint 2026-12-15 · V9.0 Live UAT Refinement (`V9-08` REVIEW — Unified Marketing + Ads Tables & Excel `BC MKT TT` Parity)
+
+- Đã khởi động lại đầy đủ Docker (`supabase_*_adport` + `marcom-engine-db` volume `marcom-engine-pgdata`) và runtime sản phẩm tại `http://localhost:3110` + `http://127.0.0.1:4173/healthz`, đồng thời xử lý trọn bộ phản hồi UAT trực tiếp của Owner:
+  - **Gộp 4 bảng Quảng cáo (`Tài khoản · Chiến dịch · Nhóm quảng cáo · Quảng cáo`) vào thẳng `Hiệu quả Marketing`** với bộ cột mặc định và tiêu đề 2 tầng đồng bộ 100% với bảng tổng hợp phía trên; bỏ mục `Quản lý quảng cáo` tách rời khỏi sidebar (`nav.tsx`), giữ route `/dashboard/marcom/explorer` tương thích ngược.
+  - **Đủ 100% cột chuẩn Excel `BC MKT TT`** (`20` cột mặc định ở `Ngày tạo C3`, `29` cột ở `Song song hai chiều`: bổ sung `C1`, `Giá C1 (CPM)`, `C2`, `Giá C2`, `C2B`, `Giá C2B`, `C3/ngày`, `L8/L4`, `ARPU (cts)`, `ARPU lũy kế`), sửa tên Ads ưu tiên mã tracking chuẩn (không hiện caption dài), mở khóa 52 map `verified` cấp Chiến dịch (`v81_performance.py`) mà không nhân bản xuống Ad con.
+  - **Sửa lỗi mất tiêu đề 2 tầng & mất cột tùy chỉnh** khi thêm/bỏ cột trong `Cột hiển thị` và chuyển qua lại `Ngày tạo C3` / `Ngày đạt Level` / `Song song hai chiều`; tinh gọn thanh tiêu đề `Hiệu suất Quảng cáo` 1 hàng cân đối, hiển thị đủ tên không cắt chữ, thêm chọn `Số dòng` cố định `{5, 15, 25, 50, 100}` (mặc định `25`).
+- **Kiểm thử:** `pytest tests/` **87/87 PASS**, `tsc` **0 lỗi**, Cloud Vitest **48/48 PASS**, `next build` **63/63 PASS**, Chrome live verification tại `:3110` **0 lỗi console/page/5xx**.
+- **Cổng tiếp theo:** Chủ sở hữu kiểm tra trực tiếp trên `http://localhost:3110/dashboard/marcom/reports/marketing` và xác nhận chốt `V9-08` (giữ `V7-07` chỉ đọc mặc định).
+
 ## Checkpoint 2026-12-14 · V9.0 Gate C Production Rollout (`V9-03..V9-07` REVIEW · Gate B `V9-02` PASS)
 
 - Đã triển khai trọn bộ **Gate C (`V9-03..V9-07`)** lên các trang sản xuất sau khi Owner phê duyệt Gate B & chốt 4 quyết định chính sách + giữ định dạng bảng 2 tầng kiểu Excel cho `Song song hai chiều`:
