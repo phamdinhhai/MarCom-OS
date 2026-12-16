@@ -1239,10 +1239,12 @@ def normalize_edura_jlpt_sale(
         reject_reason = _clean_str(_cell(r, 19), 200) or _clean_str(_cell(r, 25), 200)
 
         ckey = f"id:{raw_id}"
-        row_hash = _stable_hash([
-            ckey, mkt_date, intake_date, marketer, sale_code, channel,
-            market, tracking, level_short, level_raw, reject_reason,
-        ])
+        row_hash = hashlib.sha256(
+            "|".join(str(x) for x in (
+                ckey, "jlpt_sale", mkt_date, intake_date, marketer, sale_code, channel,
+                market, tracking, level_short, level_raw, reject_reason,
+            )).encode()
+        ).hexdigest()[:32]
         contacts[ckey] = {
             "contact_key": ckey,
             "source_id": raw_id,

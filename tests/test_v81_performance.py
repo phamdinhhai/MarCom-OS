@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / "apps" / "web"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from v6_bi_engine import query_v6_bi
-from v6_sheets_connector import normalize_edura_jlpt_marketing, normalize_edura_sale
+from v6_sheets_connector import normalize_edura_jlpt_marketing, normalize_edura_jlpt_sale, normalize_edura_sale
 
 
 def _report(*, customize=None, **overrides):
@@ -703,3 +703,23 @@ def test_normalize_edura_jlpt_marketing_and_stable_tx_keys():
         "jlpt_mkt_l8:10099901:2026-12-07:4000000:2",
     }
     assert all(p["source_sheet"] == "JLPT_MKT:L8" and p["payment_status"] == "partial" for p in norm["payments"])
+
+
+def test_normalize_edura_jlpt_sale_maps_owner_and_strips_pii():
+    """EDURA_JLPT_SALE_V1: Tổng JLPT rows + JLPT.<sale> owner tabs -> contacts without PII, no crash."""
+    tong = [None] * 28
+    tong[1], tong[2], tong[3], tong[4] = "22/03", "10054330", "datkh", "22/03"
+    tong[5], tong[6], tong[7] = "TIKTOK", "IB", "TIKTOK_mess_datkh_P131_C183_M199_LPN_N3+"
+    tong[9], tong[10], tong[12] = "kieu_tho.01", "secret text", "JP"
+    tong[15], tong[16], tong[22], tong[23] = "secret@example.com", "L8: Full HP", "L8", "03/2026"
+    norm = normalize_edura_jlpt_sale({
+        "Tổng JLPT": [["hdr"], tong],
+        "JLPT.TamTTT": [["hdr"], ["22/03/2026", "10054330"]],
+    })
+    assert len(norm["contacts"]) == 1
+    c = norm["contacts"][0]
+    assert c["product_code"] == "jlpt" and c["has_sale_source"] is True and c["has_mkt_source"] is False
+    assert c["current_level"] == "L8" and c["current_sale_code"]
+    assert c["row_hash"] and len(c["row_hash"]) == 32
+    assert "secret" not in str(c) and "kieu_tho" not in str(c)
+    assert norm["row_counts"]["contacts"] == 1
