@@ -208,6 +208,7 @@ def fetch_paginated(token: str, view: str, select: str, order: str | None = None
             keyset_col = col
 
     last_cursor: str | None = None
+    effective_page_size = 5000 if keyset_col else page_size
     for _ in range(max_pages):
         query_items = [("select", select)]
         if order:
@@ -222,16 +223,16 @@ def fetch_paginated(token: str, view: str, select: str, order: str | None = None
                 query_items.append((k, v))
         if keyset_col and last_cursor is not None:
             query_items.append((keyset_col, f"gt.{last_cursor}"))
-            query_items.append(("limit", str(page_size)))
+            query_items.append(("limit", str(effective_page_size)))
         else:
-            query_items.append(("limit", str(page_size)))
+            query_items.append(("limit", str(effective_page_size)))
             query_items.append(("offset", str(offset)))
         chunk = supabase_request(view + "?" + urlencode(query_items), token)
         if not isinstance(chunk, list) or not chunk:
             break
         rows.extend(chunk)
-        # If server returned fewer than page_size AND not an exact 1000-row PostgREST cap, we reached the end
-        if len(chunk) < page_size and len(chunk) != 1000:
+        # If server returned fewer than effective_page_size AND not an exact 1000-row PostgREST cap, we reached the end
+        if len(chunk) < effective_page_size and len(chunk) != 1000:
             break
         if keyset_col:
             next_cursor = chunk[-1].get(keyset_col)
