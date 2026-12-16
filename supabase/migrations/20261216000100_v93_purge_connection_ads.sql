@@ -77,9 +77,14 @@ begin
 
     delete from public.ad_performance_daily
     where tenant_id = p_tenant_id
-      and provider = p_provider
+      and source_name = p_provider
       and (p_connection_id is null or connection_id <> p_connection_id);
     get diagnostics v_rows = row_count; v_perf_deleted := v_perf_deleted + v_rows;
+
+    delete from public.provider_evidence
+    where tenant_id = p_tenant_id
+      and provider = p_provider
+      and (p_connection_id is null or connection_id <> p_connection_id);
 
     delete from marcom_private.provider_assets
     where tenant_id = p_tenant_id
@@ -128,9 +133,15 @@ begin
     delete from public.ad_performance_daily
     where tenant_id = p_tenant_id
       and connection_id = p_connection_id
-      and (p_provider is null or provider = p_provider)
+      and (p_provider is null or source_name = p_provider)
       and (p_keep_account_ids is null or not (account_id = any(p_keep_account_ids)));
     get diagnostics v_rows = row_count; v_perf_deleted := v_perf_deleted + v_rows;
+
+    delete from public.provider_evidence
+    where tenant_id = p_tenant_id
+      and connection_id = p_connection_id
+      and (p_provider is null or provider = p_provider)
+      and (p_keep_account_ids is null or not (asset_id = any(p_keep_account_ids)));
 
     delete from marcom_private.provider_assets
     where tenant_id = p_tenant_id
