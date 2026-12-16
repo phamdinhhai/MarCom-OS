@@ -1157,6 +1157,180 @@ def normalize_edura_jlpt_marketing(
     }
 
 
+def _parse_ddmm_with_my(raw_date: Any, raw_my: Any) -> str | None:
+    """Parses DD/MM or full date serial using 'MM/YYYY' column X as year fallback."""
+    direct = _parse_date(raw_date)
+    if direct:
+        return direct
+    s = _clean_str(raw_date, 32) or ""
+    m_dm = re.match(r"^(\d{1,2})/(\d{1,2})$", s)
+    if not m_dm:
+        return None
+    day, month = int(m_dm.group(1)), int(m_dm.group(2))
+    my = _clean_str(raw_my, 32) or ""
+    m_my = re.match(r"^(\d{1,2})/(\d{4})$", my)
+    year = int(m_my.group(2)) if m_my else None
+    if year is None or not (1 <= month <= 12) or not (1 <= day <= 31):
+        return None
+    try:
+        return date(year, month, day).isoformat()
+    except ValueError:
+        return None
+
+
+def normalize_edura_jlpt_sale(
+    sheets: dict[str, list[list[Any]]],
+    *,
+    ad_entities: list[dict] | None = None,
+    min_date_cutoff: str | None = None,
+) -> dict[str, Any]:
+    """Normalizes EDURA_JLPT_SALE_V1 (Edura_ Sales_MKT_HỌP 2026: Tổng JLPT + JLPT.<sale> owner mapping) with strict PII stripping."""
+    sale_owner_by_id: dict[str, tuple[str, str | None]] = {}
+    for sheet_name, rows in sheets.items():
+        if not sheet_name.startswith("JLPT."):
+            continue
+        sale_code = _normalize_sale(sheet_name.split(".", 1)[1])
+        if not sale_code:
+            continue
+        for r in rows[1:]:
+            intake_raw = _cell(r, 0)
+            raw_id = _normalize_id(_cell(r, 1))
+            if not raw_id:
+                continue
+            intake_date = _parse_date(intake_raw)
+            if raw_id not in sale_owner_by_id or (intake_date and not sale_owner_by_id[raw_id][1]):
+                sale_owner_by_id[raw_id] = (sale_code, intake_date)
+
+    contacts: dict[str, dict[str, Any]] = {}
+    level_events: list[dict[str, Any]] = []
+    tracking_seen: dict[str, dict[str, Any]] = {}
+    quality_checks: list[dict[str, Any]] = []
+    max_date_seen: str | None = None
+
+    def bump_max(d: str | None) -> None:
+        nonlocal max_date_seen
+        if d and (max_date_seen is None or d > max_date_seen):
+            max_date_seen = d
+
+    for r in (sheets.get("Tổng JLPT") or [])[1:]:
+        raw_id = _normalize_id(_cell(r, 2))
+        if not raw_id:
+            continue
+        my_raw = _cell(r, 23)
+        mkt_date = _parse_ddmm_with_my(_cell(r, 4), my_raw)
+        intake_date = _parse_ddmm_with_my(_cell(r, 1), my_raw)
+        owner_info = sale_owner_by_id.get(raw_id)
+        sale_code = owner_info[0] if owner_info else None
+        if not intake_date and owner_info and owner_info[1]:
+            intake_date = owner_info[1]
+
+        ref_date = mkt_date or intake_date
+        if min_date_cutoff and ref_date and ref_date < min_date_cutoff:
+            continue
+        bump_max(mkt_date)
+        bump_max(intake_date)
+
+        marketer = _normalize_marketer(_cell(r, 3))
+        tracking = _clean_str(_cell(r, 7), 500)
+        channel = _normalize_channel(_clean_str(_cell(r, 5), 64), tracking)
+        market = _normalize_market(_clean_str(_cell(r, 12), 64))
+        level_raw = _clean_str(_cell(r, 16), 160)
+        level_short = _normalize_level(_clean_str(_cell(r, 22), 32) or level_raw)
+        reject_reason = _clean_str(_cell(r, 19), 200) or _clean_str(_cell(r, 25), 200)
+
+        ckey = f"id:{raw_id}"
+        row_hash = _stable_hash([
+            ckey, mkt_date, intake_date, marketer, sale_code, channel,
+            market, tracking, level_short, level_raw, reject_reason,
+        ])
+        contacts[ckey] = {
+            "contact_key": ckey,
+            "source_id": raw_id,
+            "source_group": _clean_str(_cell(r, 6), 128),
+            "mkt_created_at": mkt_date,
+            "sale_intake_at": intake_date,
+            "marketer_code": marketer,
+            "current_sale_code": sale_code,
+            "product_code": "jlpt",
+            "market_code": market,
+            "channel": channel,
+            "tracking_raw": tracking,
+            "current_level": level_short,
+            "current_level_raw": level_raw,
+            "l4_verified": bool(level_short in ("L4", "L5", "L6", "L7", "L8")),
+            "l4_date": None,
+            "l5_verified": bool(level_short in ("L5", "L6", "L7", "L8")),
+            "l5_date": None,
+            "test_status_raw": None,
+            "time_in_japan_group": "unknown",
+            "reject_reason": reject_reason,
+            "has_mkt_source": False,
+            "has_sale_source": True,
+            "provisional_flags": {
+                "dedup_rule": "provisional_id_only",
+                "source_workbook": "EDURA_JLPT_SALE_V1",
+            },
+            "row_hash": row_hash,
+        }
+        if intake_date:
+            level_events.append({
+                "contact_key": ckey,
+                "level_code": "L1",
+                "event_kind": "verified_source_date",
+                "occurred_at": intake_date,
+                "evidence": "JLPT_SALE:Tong_JLPT",
+            })
+        if level_short:
+            level_events.append({
+                "contact_key": ckey,
+                "level_code": level_short,
+                "event_kind": "observed_snapshot_change",
+                "occurred_at": None,
+                "evidence": f"JLPT_SALE:Tong_JLPT:{level_raw or level_short}",
+            })
+        if tracking and tracking not in tracking_seen:
+            tracking_seen[tracking] = classify_ad_name(tracking)
+
+    tracking_map_rows = _match_tracking_to_ads(tracking_seen, ad_entities or [])
+    for item in tracking_map_rows:
+        if item.get("product_code") in (None, "", "unknown"):
+            item["product_code"] = "jlpt"
+    matched_by_key = {t["tracking_key"]: t for t in tracking_map_rows if t["status"] == "verified"}
+    for c in contacts.values():
+        tr = c.get("tracking_raw")
+        if tr and tr in matched_by_key:
+            c["matched_provider"] = matched_by_key[tr]["provider"]
+            c["matched_campaign_id"] = matched_by_key[tr]["campaign_id"]
+            c["matched_ad_id"] = matched_by_key[tr]["ad_id"]
+            c["match_tier"] = matched_by_key[tr]["match_tier"]
+
+    sale_mapped = sum(1 for c in contacts.values() if c.get("current_sale_code"))
+    quality_checks.append({
+        "check_key": "jlpt_sale:owner_coverage",
+        "source_code": "EDURA_JLPT_SALE_V1",
+        "category": "coverage",
+        "severity": "info",
+        "title": "JLPT Sale owner tab mapping",
+        "detail": f"Matched {sale_mapped}/{len(contacts)} JLPT Sale contacts to individual JLPT.<sale> tabs.",
+        "affected_count": len(contacts),
+    })
+
+    return {
+        "source_max_date": max_date_seen,
+        "contacts": list(contacts.values()),
+        "level_events": level_events,
+        "payments": [],
+        "messages": [],
+        "tracking_map": tracking_map_rows,
+        "quality_checks": quality_checks,
+        "row_counts": {
+            "contacts": len(contacts),
+            "sale_mapped": sale_mapped,
+            "tracking_keys": len(tracking_map_rows),
+        },
+    }
+
+
 def _match_tracking_to_ads(tracking_seen: dict[str, dict], ad_entities: list[dict]) -> list[dict]:
     """Runs Tiers 1, 3, 5, and 6 matching of Sheet tracking strings against live Meta/TikTok ad_entities."""
     by_entity_id: dict[str, list[dict]] = defaultdict(list)
@@ -1261,11 +1435,7 @@ def sync_v6_business_source(
     min_date_cutoff: str | None = "2026-09-01",
 ) -> dict[str, Any]:
     """Parses live Google Sheets or local EDURA XLSX and persists atomically in chunks to PostgreSQL."""
-    if template_code == "EDURA_JLPT_SALE_V1":
-        raise ValueError(
-            "EDURA_JLPT_SALE_V1 schema is awaiting first live sheet access. Share Viewer access on the JLPT Sale Google Sheet with the Service Account so MarCom can inspect exact column headers before ingesting."
-        )
-    if template_code not in ("EDURA_MARKETING_V1", "EDURA_SALE_V1", "EDURA_JLPT_MARKETING_V1"):
+    if template_code not in ("EDURA_MARKETING_V1", "EDURA_SALE_V1", "EDURA_JLPT_MARKETING_V1", "EDURA_JLPT_SALE_V1"):
         raise ValueError(f"Unsupported template_code: {template_code}")
 
     if sheets_data is None:
@@ -1296,6 +1466,8 @@ def sync_v6_business_source(
         if template_code == "EDURA_MARKETING_V1"
         else normalize_edura_jlpt_marketing(sheets_data, ad_entities=ad_entities, min_date_cutoff=min_date_cutoff)
         if template_code == "EDURA_JLPT_MARKETING_V1"
+        else normalize_edura_jlpt_sale(sheets_data, ad_entities=ad_entities, min_date_cutoff=min_date_cutoff)
+        if template_code == "EDURA_JLPT_SALE_V1"
         else normalize_edura_sale(sheets_data, ad_entities=ad_entities, min_date_cutoff=min_date_cutoff)
     )
 

@@ -301,7 +301,18 @@ const TEMPLATE_RANGES: Record<BusinessTemplateCode, string[]> = {
     "'L8'!A1:AB",
     "'L6'!A1:W",
   ],
-  EDURA_JLPT_SALE_V1: [],
+  EDURA_JLPT_SALE_V1: [
+    "'Tổng JLPT'!A1:AC",
+    "'JLPT.TamTTT'!B1:C",
+    "'JLPT.AnhNM'!B1:C",
+    "'JLPT.Phuongnt'!B1:C",
+    "'JLPT.TrinhNH'!B1:C",
+    "'JLPT.DuyenLT'!B1:C",
+    "'JLPT.Thompt'!B1:C",
+    "'JLPT.QuânNV'!B1:C",
+    "'JLPT.TrangNL'!B1:C",
+    "'JLPT.KhanhKT2'!B1:C",
+  ],
 };
 
 /** Fetches metadata + batched raw sheet values via Google Sheets API v4 with 429 retry/backoff. */
