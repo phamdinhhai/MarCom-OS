@@ -39,6 +39,7 @@ from v5_reporting import (
     fetch_paginated,
     ingest_v5_ads_payload,
     list_saved_reports,
+    purge_v5_connection_ads,
     query_v5_ads,
     save_report_config,
 )
@@ -2261,6 +2262,34 @@ class Dashboard(BaseHTTPRequestHandler):
                 return self.json(status, {"error": f"V5 ingest database rejected request: {err_body}"})
             except (URLError, TimeoutError):
                 return self.json(502, {"error": "V5 ingest database unavailable"})
+        if path.path == "/reporting/v5/purge-connection":
+            origin = self.headers.get("Origin")
+            if origin is not None and origin != "http://" + self.headers["Host"]:
+                return self.json(403, {"error": "Invalid origin"})
+            try:
+                raw_body = self.read_body(256 * 1024)
+                payload = json.loads(raw_body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid purge payload")
+                tenant_value = str(UUID(str(payload.get("tenant", ""))))
+                read_token, expected_tenant = reporting_scope(self.headers, {"tenant": [tenant_value]})
+            except AccessDenied:
+                return self.json(403, {"error": "Reporting scope unavailable"})
+            except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+                return self.json(400, {"error": "Invalid purge payload"})
+            try:
+                res_purge = purge_v5_connection_ads(read_token, expected_tenant, payload)
+                invalidate_v6_cache()
+                return self.json(200, json_safe(res_purge))
+            except (KeyError, ValueError) as exc:
+                return self.json(400, {"error": f"Invalid purge parameters: {exc}"})
+            except HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")[:200]
+                status = 403 if exc.code in (401, 403) else 400 if exc.code == 400 else 502
+                exc.close()
+                return self.json(status, {"error": f"V5 purge database rejected request: {err_body}"})
+            except (URLError, TimeoutError):
+                return self.json(502, {"error": "V5 purge database unavailable"})
         if path.path == "/reporting/v5/query":
             origin = self.headers.get("Origin")
             if origin is not None and origin != "http://" + self.headers["Host"]:

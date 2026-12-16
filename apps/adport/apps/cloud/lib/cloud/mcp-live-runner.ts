@@ -19,7 +19,7 @@ import {
   type StoredMcpSyncState,
 } from './mcp-connection-store';
 import { resolveSingleUserTenantId } from '@/lib/marcom-analytics';
-import { ingestV5AdsPayload } from '@/lib/marcom-v5';
+import { ingestV5AdsPayload, purgeV5ConnectionAds } from '@/lib/marcom-v5';
 
 export const ALLOWED_LIVE_MCP_READ_TOOLS = new Set([
   // TikTok Business Official MCP
@@ -470,6 +470,38 @@ export async function persistV5SyncToEngine(input: {
   }
 }
 
+export async function purgeConnectionAdsInEngine(
+  organizationId: string,
+  input: {
+    connectionId?: string | null;
+    provider?: 'meta' | 'tiktok' | null;
+    keepAccountIds?: string[] | null;
+    purgeOtherConnections?: boolean;
+  },
+): Promise<{ purged: boolean; entitiesDeleted: number; factsDeleted: number; error?: string }> {
+  const origin = process.env.MARCOM_ANALYTICS_ORIGIN?.trim().replace(/\/+$/, '');
+  const token = process.env.MARCOM_REPORTING_TOKEN?.trim();
+  const tenantId = resolveSingleUserTenantId(organizationId);
+  if (!origin || !token || !tenantId) {
+    return { purged: false, entitiesDeleted: 0, factsDeleted: 0, error: 'MarCom Data Engine bridge not configured.' };
+  }
+  try {
+    const res = await purgeV5ConnectionAds({ origin, token, tenantId }, input);
+    return {
+      purged: Boolean(res.purged),
+      entitiesDeleted: Number(res.entities_deleted ?? 0),
+      factsDeleted: Number(res.facts_deleted ?? 0),
+    };
+  } catch (err) {
+    return {
+      purged: false,
+      entitiesDeleted: 0,
+      factsDeleted: 0,
+      error: err instanceof Error ? err.message.slice(0, 200) : 'V5 connection purge failed.',
+    };
+  }
+}
+
 export async function ensureFreshAccessToken(
   organizationId: string,
   connectionId: string,
@@ -916,19 +948,23 @@ async function discoverAccountsWithClient(
 function selectActiveTargetAccounts(
   accounts: StoredMcpAccount[],
   advertiserId?: string,
-  options?: { allowMetaGraphFallback?: boolean },
+  options?: { allowMetaGraphFallback?: boolean; selectedAccountIds?: string[] },
 ): StoredMcpAccount[] {
   if (advertiserId && advertiserId !== 'all') {
     const exact = accounts.find(a => a.id === advertiserId);
     return exact ? [exact] : [{ id: advertiserId, name: `Account ${advertiserId}` }];
   }
-  const enabled = accounts.filter(a => {
+  const selectedSet = Array.isArray(options?.selectedAccountIds) && options.selectedAccountIds.length > 0
+    ? new Set(options.selectedAccountIds)
+    : null;
+  const scoped = selectedSet ? accounts.filter(a => selectedSet.has(a.id)) : accounts;
+  const enabled = scoped.filter(a => {
     const activeStatus = !a.status || a.status === 'STATUS_ENABLE' || a.status === 'ACTIVE';
     if (!activeStatus) return false;
     if (options?.allowMetaGraphFallback) return true;
     return a.mcpEnabled !== false && a.queryable !== false;
   });
-  return enabled.length > 0 ? enabled : accounts;
+  return enabled.length > 0 ? enabled : scoped;
 }
 
 function extractMetaResultsCount(row: Record<string, unknown>): number | null {
@@ -2216,6 +2252,7 @@ export async function executeLiveMcpOperation(input: {
       const requestedAdvertiser = input.advertiserId || 'all';
       const targets = selectActiveTargetAccounts(accounts, requestedAdvertiser, {
         allowMetaGraphFallback: stored.summary.platform === 'meta_ads' && Boolean(token),
+        selectedAccountIds: stored.summary.selectedAccountIds,
       });
       const window = resolveReportWindow({
         preset: input.preset ?? (input.from && input.to ? 'custom' : '30d'),
@@ -2515,8 +2552,14 @@ export async function executeLiveMcpOperation(input: {
           ? `All enabled Meta accounts (${targets.length})`
           : (targets[0]?.name ?? requestedAdvertiser);
 
+        const selectedSet = Array.isArray(stored.summary.selectedAccountIds) && stored.summary.selectedAccountIds.length > 0
+          ? new Set(stored.summary.selectedAccountIds)
+          : null;
         const blockedActiveMetaAccounts = mergedAccounts.filter(
-          a => (!a.status || a.status === 'ACTIVE') && !succeededAccountIds.has(a.id) && (a.mcpEnabled === false || a.queryable === false),
+          a => (!selectedSet || selectedSet.has(a.id))
+            && (!a.status || a.status === 'ACTIVE')
+            && !succeededAccountIds.has(a.id)
+            && (a.mcpEnabled === false || a.queryable === false),
         );
         const metaCompleteCoverage = blockedActiveMetaAccounts.length === 0 && result.failedAccountIds.length === 0;
 

@@ -82,6 +82,7 @@ export interface V5AvailableAccount {
   provider: AdsPlatform;
   account_id: string;
   name: string;
+  business_name?: string | null;
   status?: string | null;
   currency: string;
   source_timezone: string;
@@ -380,6 +381,49 @@ export async function ingestV5AdsPayload(
       throw new Error(body.error ?? `V5 ingest failed (HTTP ${res.status})`);
     }
     return body;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function purgeV5ConnectionAds(
+  config: V5EngineConfig,
+  payload: {
+    connectionId?: string | null;
+    provider?: AdsPlatform | null;
+    keepAccountIds?: string[] | null;
+    purgeOtherConnections?: boolean;
+  },
+  timeoutMs = 30000,
+): Promise<{
+  purged: boolean;
+  entities_deleted?: number;
+  facts_deleted?: number;
+  error?: string;
+}> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${config.origin}/reporting/v5/purge-connection`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ...payload, tenant: config.tenantId }),
+      signal: controller.signal,
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      purged?: boolean;
+      entities_deleted?: number;
+      facts_deleted?: number;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(body.error ?? `V5 connection purge failed (HTTP ${res.status})`);
+    }
+    return { purged: Boolean(body.purged), ...body };
   } finally {
     clearTimeout(timer);
   }

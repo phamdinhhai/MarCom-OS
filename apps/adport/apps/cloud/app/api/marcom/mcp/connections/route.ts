@@ -5,6 +5,7 @@ import { createMcpHttpTransport, probeMcpServer } from '@/lib/cloud/mcp-client';
 import {
   deleteStoredMcpConnection,
   findReusableMcpConnectionId,
+  getStoredMcpConnection,
   listStoredMcpConnections,
   saveStoredMcpConnection,
 } from '@/lib/cloud/mcp-connection-store';
@@ -12,6 +13,7 @@ import {
   DEFAULT_SYNC_INTERVAL_MINUTES,
   DEFAULT_SYNC_WINDOW_DAYS,
   generateMetaConversationId,
+  purgeConnectionAdsInEngine,
   syncLiveMcpConnection,
 } from '@/lib/cloud/mcp-live-runner';
 import { OFFICIAL_MCP_PROFILE_SPECS } from '@/lib/cloud/mcp-operations';
@@ -216,6 +218,20 @@ export async function POST(request: Request) {
     );
 
     if (status === 'connected' && input.verifyNow !== false) {
+      // If replacing a previous connection of this same Ads platform, purge any stale orphaned connection rows in DB
+      if (!reusableId && (resolved.method.platform === 'meta_ads' || resolved.method.platform === 'tiktok_ads')) {
+        const currentPlatformConns = (await listStoredMcpConnections(principal.organizationId)).filter(
+          c => c.platform === resolved.method.platform,
+        );
+        if (currentPlatformConns.length <= 1) {
+          const provider = resolved.method.platform === 'meta_ads' ? 'meta' : 'tiktok';
+          await purgeConnectionAdsInEngine(principal.organizationId, {
+            connectionId: saved.id,
+            provider,
+            purgeOtherConnections: true,
+          }).catch(() => undefined);
+        }
+      }
       try {
         const synced = await syncLiveMcpConnection({
           organizationId: principal.organizationId,
@@ -268,19 +284,28 @@ export async function DELETE(request: Request) {
       return noStoreJson({ error: 'Owner or admin access is required to disconnect an MCP server.' }, 403);
     }
 
+    const existing = await getStoredMcpConnection(principal.organizationId, input.connectionId);
     const deleted = await deleteStoredMcpConnection(principal.organizationId, input.connectionId);
     if (!deleted) {
       return noStoreJson({ error: 'MCP connection not found.' }, 404);
+    }
+    let purgeResult: { purged: boolean; entitiesDeleted: number; factsDeleted: number } | undefined;
+    if (existing?.summary.platform === 'meta_ads' || existing?.summary.platform === 'tiktok_ads') {
+      const provider = existing.summary.platform === 'meta_ads' ? 'meta' : 'tiktok';
+      purgeResult = await purgeConnectionAdsInEngine(principal.organizationId, {
+        connectionId: input.connectionId,
+        provider,
+      }).catch(() => undefined);
     }
     await recordAudit(principal, {
       event: 'revoked',
       provider: 'mcp',
       tool: 'mcp_connection_delete',
       accountId: '*',
-      summary: `Removed MCP connection ${input.connectionId}`,
+      summary: `Removed MCP connection ${input.connectionId}${purgeResult?.purged ? ` (purged ${purgeResult.entitiesDeleted} entities / ${purgeResult.factsDeleted} facts)` : ''}`,
     }).catch(() => undefined);
 
-    return noStoreJson({ disconnected: true }, 200);
+    return noStoreJson({ disconnected: true, purge: purgeResult }, 200);
   } catch (error) {
     if (error instanceof HttpError) return apiError(error, error.status);
     return apiError(error, 403);

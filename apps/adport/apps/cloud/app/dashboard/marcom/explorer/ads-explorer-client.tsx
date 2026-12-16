@@ -603,7 +603,7 @@ export function AdsExplorerClient({
                   .filter((a) => platform === 'all' || a.provider === platform)
                   .map((a) => (
                     <option key={`${a.provider}:${a.account_id}`} value={a.account_id}>
-                      [{a.provider === 'meta' ? 'Meta' : 'TikTok'}] {a.name}
+                      [{a.provider === 'meta' ? (a.business_name ? `Meta · ${a.business_name}` : 'Meta') : 'TikTok'}] {a.name}
                     </option>
                   ))}
               </select>
@@ -980,6 +980,9 @@ export function AdsExplorerClient({
                         </button>
                         <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
                           ID: {row.entity_id}
+                          {entityLevel === 'account' && typeof row.metadata?.business_name === 'string' && row.metadata.business_name
+                            ? ` · BM: ${row.metadata.business_name}`
+                            : ''}
                           {row.account_name && entityLevel !== 'account' ? ` · ${row.account_name}` : ''}
                           {typeof row.page_code === 'string' && ` · ${row.page_code}`}
                           {typeof row.marketer_code === 'string' && ` · ${row.marketer_code}`}

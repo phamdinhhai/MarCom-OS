@@ -36,14 +36,21 @@ export default async function DataSourcesPage() {
     .filter((c) => c.platform === 'meta_ads' || c.platform === 'tiktok_ads')
     .map((c) => {
       const accounts = Array.isArray(c.discoveredAccounts) ? c.discoveredAccounts : [];
-      const activeList = accounts.filter(
+      const selectedSet = Array.isArray(c.selectedAccountIds) && c.selectedAccountIds.length > 0
+        ? new Set(c.selectedAccountIds)
+        : null;
+      const scopedAccounts = selectedSet ? accounts.filter((a) => selectedSet.has(a.id)) : accounts;
+      const activeList = scopedAccounts.filter(
         (a) => !a.status || ['ACTIVE', 'STATUS_ENABLE'].includes(a.status.toUpperCase()),
       );
-      const blockedList = activeList.filter((a) => a.mcpEnabled === false || a.queryable === false);
+      const blockedList = activeList.filter(
+        (a) => (a.mcpEnabled === false || a.queryable === false) && typeof a.spend !== 'number',
+      );
       return {
         id: c.id,
+        organizationId: c.organizationId,
         platform: c.platform as 'meta_ads' | 'tiktok_ads',
-        label: c.platform === 'meta_ads' ? 'Meta Ads (Official MCP)' : 'TikTok Ads (Official MCP)',
+        label: c.platform === 'meta_ads' ? 'Meta Ads (Official MCP + Graph API v27.0)' : 'TikTok Ads (Official MCP)',
         status: c.status,
         lastSyncAt: c.syncState?.lastSyncAt ?? null,
         lastSyncStatus: c.syncState?.lastSyncStatus ?? 'never',
@@ -52,9 +59,11 @@ export default async function DataSourcesPage() {
         queriedAccounts: c.syncState?.accountsSynced ?? Math.max(0, activeList.length - blockedList.length),
         blockedAccounts: blockedList.length,
         campaignsSynced: c.syncState?.campaignRowsPersisted ?? 0,
+        selectedAccountIds: c.selectedAccountIds ?? [],
         accounts: accounts.map((a) => ({
           id: a.id,
           name: a.name || a.id,
+          businessName: a.businessName ?? null,
           status: a.status ?? 'ACTIVE',
           mcpEnabled: a.mcpEnabled !== false,
           queryable: a.queryable !== false,

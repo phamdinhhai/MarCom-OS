@@ -919,6 +919,7 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None, *, ad_members
             "provider": er["provider"],
             "account_id": er["account_id"],
             "name": er.get("name") or f"Account {er['account_id']}",
+            "business_name": (er.get("metadata") or {}).get("business_name") if isinstance(er.get("metadata"), dict) else None,
             "status": er.get("status"),
             "currency": er.get("currency") or "VND",
             "source_timezone": er.get("source_timezone") or "Asia/Ho_Chi_Minh",
@@ -1333,6 +1334,31 @@ def ingest_v5_ads_payload(token: str, tenant: str, payload: dict) -> dict:
     return supabase_request("rpc/ingest_v5_ads_sync", token, rpc_payload)
 
 
+def purge_v5_connection_ads(token: str, tenant: str, payload: dict) -> dict:
+    """Purges stale/disconnected Ads rows for a connection_id or deselected account_ids via RPC."""
+    raw_conn = payload.get("connectionId")
+    connection_id = str(UUID(str(raw_conn))) if raw_conn else None
+    raw_prov = payload.get("provider")
+    provider = str(raw_prov).lower() if raw_prov else None
+    if provider is not None and provider not in VALID_PLATFORMS:
+        raise ValueError(f"Unsupported V5 provider: {provider}")
+    keep_raw = payload.get("keepAccountIds")
+    keep_account_ids = (
+        [str(x).strip() for x in keep_raw if str(x).strip()]
+        if isinstance(keep_raw, list)
+        else None
+    )
+    purge_others = bool(payload.get("purgeOtherConnections", False))
+    rpc_payload = {
+        "p_tenant_id": tenant,
+        "p_connection_id": connection_id,
+        "p_provider": provider,
+        "p_keep_account_ids": keep_account_ids,
+        "p_purge_other_connections": purge_others,
+    }
+    return supabase_request("rpc/purge_v5_connection_ads", token, rpc_payload)
+
+
 def list_saved_reports(token: str, tenant: str, report_kind: str | None = None, fetcher=None) -> list[dict]:
     fetch = fetcher or fetch_paginated
     filters = {"tenant_id": f"eq.{tenant}"}
@@ -1475,6 +1501,9 @@ def coverage_v5_report(token: str, tenant: str, fetcher=None) -> dict:
             entry["status"] = er.get("status") or entry["status"]
             entry["currency"] = er.get("currency") or entry["currency"]
             entry["source_timezone"] = er.get("source_timezone") or entry["source_timezone"]
+            meta = er.get("metadata") if isinstance(er.get("metadata"), dict) else {}
+            if meta.get("business_name"):
+                entry["business_name"] = meta["business_name"]
         ts = er.get("synced_at")
         if ts and (entry["lastSyncedAt"] is None or ts > entry["lastSyncedAt"]):
             entry["lastSyncedAt"] = ts

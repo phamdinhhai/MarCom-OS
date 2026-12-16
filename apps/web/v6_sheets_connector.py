@@ -1084,6 +1084,28 @@ def normalize_edura_jlpt_marketing(
             "source_sheet": "JLPT_MKT:L8",
             "is_authoritative": True,
         }
+        ckey = f"id:{raw_id}"
+        if ckey in contacts:
+            if p_status == "full":
+                contacts[ckey]["current_level"] = "L8"
+            elif p_status == "partial" and contacts[ckey].get("current_level") != "L8":
+                contacts[ckey]["current_level"] = "L7"
+        if p_status == "full":
+            level_events.append({
+                "contact_key": ckey,
+                "level_code": "L8",
+                "event_kind": "verified_source_date",
+                "occurred_at": paid_at,
+                "evidence": f"JLPT_MKT:L8:{status_raw or 'full'}",
+            })
+        elif p_status == "partial":
+            level_events.append({
+                "contact_key": ckey,
+                "level_code": "L7",
+                "event_kind": "verified_source_date",
+                "occurred_at": paid_at,
+                "evidence": f"JLPT_MKT:L8:{status_raw or 'partial'}",
+            })
 
     tracking_map_rows = _match_tracking_to_ads(tracking_seen, ad_entities or [])
     for item in tracking_map_rows:

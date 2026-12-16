@@ -4,6 +4,7 @@ import {
   DEFAULT_SYNC_INTERVAL_MINUTES,
   DEFAULT_SYNC_WINDOW_DAYS,
   executeLiveMcpOperation,
+  purgeConnectionAdsInEngine,
   syncLiveMcpConnection,
 } from '@/lib/cloud/mcp-live-runner';
 import {
@@ -27,7 +28,8 @@ const executeSchema = z.object({
     'update_sync_config',
   ]),
   advertiserId: z.string().trim().max(128).optional(),
-  selectedAccountIds: z.array(z.string().trim().min(1).max(128)).max(50).optional(),
+  selectedAccountIds: z.array(z.string().trim().min(1).max(128)).max(200).optional(),
+  purgeUnselected: z.boolean().optional(),
   preset: z.enum(['7d', '30d', '90d', 'lifetime', 'custom']).optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -72,11 +74,22 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
 
     if (input.action === 'select_accounts') {
+      const nextSelected = input.selectedAccountIds ?? [];
       const updated = await updateStoredMcpConnectionStatus(principal.organizationId, id, {
-        selectedAccountIds: input.selectedAccountIds ?? [],
+        selectedAccountIds: nextSelected,
       });
       if (!updated) return noStoreJson({ error: 'MCP connection not found.' }, 404);
-      return noStoreJson({ ok: true, connection: updated }, 200);
+      let purge: { purged: boolean; entitiesDeleted: number; factsDeleted: number; error?: string } | undefined;
+      if (input.purgeUnselected !== false && (updated.platform === 'meta_ads' || updated.platform === 'tiktok_ads')) {
+        const provider = updated.platform === 'meta_ads' ? 'meta' : 'tiktok';
+        purge = await purgeConnectionAdsInEngine(principal.organizationId, {
+          connectionId: id,
+          provider,
+          keepAccountIds: nextSelected.length > 0 ? nextSelected : null,
+          purgeOtherConnections: true,
+        }).catch(() => undefined);
+      }
+      return noStoreJson({ ok: true, connection: updated, purge }, 200);
     }
 
     if (input.action === 'update_sync_config') {

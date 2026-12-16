@@ -97,6 +97,7 @@ interface SourcesDbPayload {
 
 export interface AdsConnectionCardSummary {
   id: string;
+  organizationId?: string;
   platform: 'meta_ads' | 'tiktok_ads';
   label: string;
   status: string;
@@ -107,9 +108,11 @@ export interface AdsConnectionCardSummary {
   queriedAccounts: number;
   blockedAccounts: number;
   campaignsSynced: number;
+  selectedAccountIds?: string[];
   accounts: Array<{
     id: string;
     name: string;
+    businessName?: string | null;
     status: string;
     mcpEnabled: boolean;
     queryable: boolean;
@@ -152,7 +155,27 @@ export function DataSourcesClient({
     initialVault.sources[0]?.syncIntervalMinutes ?? 5,
   );
   const [importCutoff, setImportCutoff] = useState<string>('all');
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busyKeys, setBusyKeys] = useState<Record<string, boolean>>({});
+  const isBusy = (key: string) => Boolean(busyKeys[key]);
+  const setKeyBusy = (key: string, val: boolean) =>
+    setBusyKeys((prev) => {
+      if (val) return { ...prev, [key]: true };
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  const [selectedByConn, setSelectedByConn] = useState<Record<string, string[]>>(() => {
+    const map: Record<string, string[]> = {};
+    for (const c of initialAdsConnections) {
+      map[c.id] = c.selectedAccountIds && c.selectedAccountIds.length > 0
+        ? c.selectedAccountIds
+        : c.accounts
+            .filter((a) => ['ACTIVE', 'STATUS_ENABLE'].includes(a.status.toUpperCase()))
+            .map((a) => a.id);
+    }
+    return map;
+  });
+  const [bmFilter, setBmFilter] = useState<string>('all');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState(false);
@@ -167,7 +190,7 @@ export function DataSourcesClient({
   }, []);
 
   const callSourcesApi = async (busyKey: string, payload: Record<string, unknown>, successMsg: string) => {
-    setBusy(busyKey);
+    setKeyBusy(busyKey, true);
     setNotice(null);
     setError(null);
     try {
@@ -184,9 +207,45 @@ export function DataSourcesClient({
       return data;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Operation failed.');
+      await reload().catch(() => undefined);
       return null;
     } finally {
-      setBusy(null);
+      setKeyBusy(busyKey, false);
+    }
+  };
+
+  const saveAdsScope = async (conn: AdsConnectionCardSummary) => {
+    if (!conn.organizationId) return;
+    const ids = selectedByConn[conn.id] ?? [];
+    if (ids.length === 0) {
+      setError('Vui lòng chọn ít nhất 1 tài khoản quảng cáo để đồng bộ.');
+      return;
+    }
+    const key = `scope:${conn.id}`;
+    setKeyBusy(key, true);
+    setNotice(null);
+    setError(null);
+    try {
+      const res = await fetch(`/api/marcom/mcp/connections/${encodeURIComponent(conn.id)}/execute`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          organizationId: conn.organizationId,
+          action: 'select_accounts',
+          selectedAccountIds: ids,
+          purgeUnselected: true,
+        }),
+      });
+      const body = (await res.json()) as { ok?: boolean; error?: string; purge?: { purged?: boolean; entitiesDeleted?: number; factsDeleted?: number } };
+      if (!res.ok) throw new Error(body.error ?? `Lưu phạm vi thất bại (${res.status})`);
+      const purgeNote = body.purge?.purged
+        ? ` Đã tự động dọn ${body.purge.entitiesDeleted ?? 0} đối tượng và ${body.purge.factsDeleted ?? 0} dòng dữ liệu ngoài phạm vi.`
+        : '';
+      setNotice(`Đã lưu phạm vi ${ids.length} tài khoản cho ${conn.label}.${purgeNote}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể lưu phạm vi tài khoản.');
+    } finally {
+      setKeyBusy(key, false);
     }
   };
 
@@ -200,7 +259,8 @@ export function DataSourcesClient({
   };
 
   const verifyTrackingRow = async (row: SourcesDbPayload['trackingMap'][number], nextStatus: 'verified' | 'rejected') => {
-    setBusy(`map:${row.tracking_key}`);
+    const key = `map:${row.tracking_key}`;
+    setKeyBusy(key, true);
     setError(null);
     try {
       const res = await fetch('/api/marcom/v6/optimization', {
@@ -219,7 +279,7 @@ export function DataSourcesClient({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Mapping update failed.');
     } finally {
-      setBusy(null);
+      setKeyBusy(key, false);
     }
   };
 
@@ -340,50 +400,203 @@ export function DataSourcesClient({
                 </div>
 
                 {initialAdsConnections.some((c) => c.accounts.length > 0) ? (
-                  <div style={{ overflowX: 'auto' }}>
-                    <table className="v5-table" style={{ fontSize: '0.8rem' }}>
-                      <thead>
-                        <tr>
-                          <th>Nền tảng</th>
-                          <th>Tài khoản (ID)</th>
-                          <th>Trạng thái</th>
-                          <th>Độ phủ đồng bộ</th>
-                          <th style={{ textAlign: 'right' }}>Chi tiêu kỳ gần nhất</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {initialAdsConnections.flatMap((conn) =>
-                          conn.accounts.map((acc) => {
-                            const inactive = !['ACTIVE', 'STATUS_ENABLE'].includes(acc.status.toUpperCase());
-                            const blocked = !inactive && (!acc.mcpEnabled || !acc.queryable);
-                            return (
-                              <tr key={`${conn.id}-${acc.id}`}>
-                                <td><PlatformBadge platform={conn.platform === 'meta_ads' ? 'meta' : 'tiktok'} /></td>
-                                <td>
-                                  <div style={{ fontWeight: 600 }}>{acc.name}</div>
-                                  <code style={{ fontSize: '0.72rem', color: '#64748b' }}>{acc.id}</code>
-                                </td>
-                                <td>{acc.status}</td>
-                                <td>
-                                  {blocked ? (
-                                    <span style={{ color: '#b91c1c', fontWeight: 600 }} title={acc.unavailableReason ?? ''}>
-                                      Chặn MCP rollout (Chưa đủ dữ liệu)
-                                    </span>
-                                  ) : inactive ? (
-                                    <span style={{ color: '#64748b' }}>Chưa kích hoạt</span>
-                                  ) : (
-                                    <span style={{ color: '#15803d', fontWeight: 600 }}>Đã truy vấn</span>
-                                  )}
-                                </td>
-                                <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-                                  {blocked || inactive || acc.spend === null ? '—' : formatViVnd(acc.spend)}
-                                </td>
-                              </tr>
-                            );
-                          }),
-                        )}
-                      </tbody>
-                    </table>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {/* Meta Business Manager (BM) quick scope picker */}
+                    {initialAdsConnections
+                      .filter((c) => c.platform === 'meta_ads' && c.accounts.length > 0)
+                      .map((conn) => {
+                        const selectedSet = new Set(selectedByConn[conn.id] ?? []);
+                        const bmGroups = new Map<string, AdsConnectionCardSummary['accounts']>();
+                        for (const acc of conn.accounts) {
+                          const bm = acc.businessName?.trim() || '(Chưa gắn BM)';
+                          const list = bmGroups.get(bm) ?? [];
+                          list.push(acc);
+                          bmGroups.set(bm, list);
+                        }
+                        const sortedBms = Array.from(bmGroups.entries()).sort((a, b) => {
+                          const aSelected = a[1].some((x) => selectedSet.has(x.id)) ? 0 : 1;
+                          const bSelected = b[1].some((x) => selectedSet.has(x.id)) ? 0 : 1;
+                          if (aSelected !== bSelected) return aSelected - bSelected;
+                          return a[0].localeCompare(b[0]);
+                        });
+                        return (
+                          <div key={`bm-picker-${conn.id}`} style={{ padding: 12, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                              <div>
+                                <strong style={{ fontSize: '0.84rem', color: '#0f172a' }}>
+                                  Chọn phạm vi Business Manager (BM) đồng bộ cho Meta Ads
+                                </strong>
+                                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                                  Đang chọn <strong>{selectedSet.size}</strong> / {conn.accounts.length} tài khoản. Bỏ chọn BM ngoài phạm vi và bấm Lưu để chỉ đồng bộ đúng BM đã chọn và tự động gỡ dữ liệu cũ ngoài phạm vi.
+                                </div>
+                              </div>
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                                <select
+                                  aria-label="Lọc theo Business Manager"
+                                  className="ufb-select"
+                                  value={bmFilter}
+                                  onChange={(e) => setBmFilter(e.target.value)}
+                                >
+                                  <option value="all">Hiển thị tất cả BM ({sortedBms.length})</option>
+                                  <option value="__selected__">Chỉ tài khoản đang chọn ({selectedSet.size})</option>
+                                  {sortedBms.map(([bmName, list]) => (
+                                    <option key={bmName} value={bmName}>{bmName} ({list.length} TK)</option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-primary"
+                                  disabled={isBusy(`scope:${conn.id}`) || !conn.organizationId}
+                                  onClick={() => void saveAdsScope(conn)}
+                                >
+                                  {isBusy(`scope:${conn.id}`) ? 'Đang lưu & dọn...' : 'Lưu phạm vi BM & dọn ngoài phạm vi'}
+                                </button>
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                              {sortedBms.map(([bmName, list]) => {
+                                const bmIds = list.map((x) => x.id);
+                                const selectedInBm = bmIds.filter((id) => selectedSet.has(id)).length;
+                                const allChecked = selectedInBm === bmIds.length && bmIds.length > 0;
+                                const someChecked = selectedInBm > 0;
+                                return (
+                                  <label
+                                    key={bmName}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 6,
+                                      padding: '4px 9px',
+                                      borderRadius: 6,
+                                      fontSize: '0.76rem',
+                                      cursor: 'pointer',
+                                      background: someChecked ? '#eff6ff' : '#fff',
+                                      border: `1px solid ${someChecked ? '#93c5fd' : '#cbd5e1'}`,
+                                      color: someChecked ? '#1e3a8a' : '#475569',
+                                      fontWeight: someChecked ? 600 : 400,
+                                    }}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={allChecked}
+                                      onChange={(e) => {
+                                        const checked = e.target.checked;
+                                        setSelectedByConn((prev) => {
+                                          const next = new Set(prev[conn.id] ?? []);
+                                          for (const id of bmIds) {
+                                            if (checked) next.add(id);
+                                            else next.delete(id);
+                                          }
+                                          return { ...prev, [conn.id]: Array.from(next) };
+                                        });
+                                      }}
+                                    />
+                                    <span>{bmName}</span>
+                                    <span style={{ fontSize: '0.7rem', opacity: 0.8 }}>({selectedInBm}/{bmIds.length})</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                    <div style={{ overflowX: 'auto' }}>
+                      <table className="v5-table" style={{ fontSize: '0.8rem' }}>
+                        <thead>
+                          <tr>
+                            <th style={{ width: 34 }}>Chọn</th>
+                            <th>Nền tảng</th>
+                            <th>Business Manager (BM)</th>
+                            <th>Tài khoản (ID)</th>
+                            <th>Trạng thái</th>
+                            <th>Độ phủ đồng bộ</th>
+                            <th style={{ textAlign: 'right' }}>Chi tiêu kỳ gần nhất</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {initialAdsConnections.flatMap((conn) => {
+                            const selectedSet = new Set(selectedByConn[conn.id] ?? []);
+                            return conn.accounts
+                              .filter((acc) => {
+                                if (conn.platform !== 'meta_ads' || bmFilter === 'all') return true;
+                                if (bmFilter === '__selected__') return selectedSet.has(acc.id);
+                                return (acc.businessName?.trim() || '(Chưa gắn BM)') === bmFilter;
+                              })
+                              .map((acc) => {
+                                const inactive = !['ACTIVE', 'STATUS_ENABLE'].includes(acc.status.toUpperCase());
+                                const syncedViaGraph = !inactive && !acc.mcpEnabled && acc.spend !== null;
+                                const blocked = !inactive && !syncedViaGraph && (!acc.mcpEnabled || !acc.queryable);
+                                const isChecked = selectedSet.has(acc.id);
+                                return (
+                                  <tr key={`${conn.id}-${acc.id}`} style={{ opacity: isChecked ? 1 : 0.6 }}>
+                                    <td>
+                                      <input
+                                        type="checkbox"
+                                        aria-label={`Chọn tài khoản ${acc.name}`}
+                                        checked={isChecked}
+                                        onChange={(e) => {
+                                          const checked = e.target.checked;
+                                          setSelectedByConn((prev) => {
+                                            const next = new Set(prev[conn.id] ?? []);
+                                            if (checked) next.add(acc.id);
+                                            else next.delete(acc.id);
+                                            return { ...prev, [conn.id]: Array.from(next) };
+                                          });
+                                        }}
+                                      />
+                                    </td>
+                                    <td><PlatformBadge platform={conn.platform === 'meta_ads' ? 'meta' : 'tiktok'} /></td>
+                                    <td>
+                                      {conn.platform === 'meta_ads' ? (
+                                        <span
+                                          style={{
+                                            display: 'inline-block',
+                                            padding: '2px 7px',
+                                            borderRadius: 6,
+                                            fontSize: '0.74rem',
+                                            fontWeight: 600,
+                                            background: acc.businessName ? '#f1f5f9' : '#fafafa',
+                                            color: acc.businessName ? '#1e293b' : '#94a3b8',
+                                            border: '1px solid #e2e8f0',
+                                          }}
+                                        >
+                                          {acc.businessName || 'Chưa gắn BM'}
+                                        </span>
+                                      ) : (
+                                        <span style={{ color: '#94a3b8', fontSize: '0.75rem' }}>TikTok BC</span>
+                                      )}
+                                    </td>
+                                    <td>
+                                      <div style={{ fontWeight: 600 }}>{acc.name}</div>
+                                      <code style={{ fontSize: '0.72rem', color: '#64748b' }}>{acc.id}</code>
+                                    </td>
+                                    <td>{acc.status}</td>
+                                    <td>
+                                      {syncedViaGraph ? (
+                                        <span style={{ color: '#15803d', fontWeight: 600 }} title="Tự động đồng bộ qua Meta Marketing Graph API v27.0">
+                                          Đã đồng bộ (Graph API v27.0)
+                                        </span>
+                                      ) : blocked ? (
+                                        <span style={{ color: '#b91c1c', fontWeight: 600 }} title={acc.unavailableReason ?? ''}>
+                                          Chặn MCP rollout (Chưa đủ dữ liệu)
+                                        </span>
+                                      ) : inactive ? (
+                                        <span style={{ color: '#64748b' }}>Chưa kích hoạt</span>
+                                      ) : (
+                                        <span style={{ color: '#15803d', fontWeight: 600 }}>Đã truy vấn (MCP)</span>
+                                      )}
+                                    </td>
+                                    <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                                      {blocked || inactive || acc.spend === null ? '—' : formatViVnd(acc.spend)}
+                                    </td>
+                                  </tr>
+                                );
+                              });
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 ) : null}
               </div>
@@ -432,7 +645,7 @@ export function DataSourcesClient({
                     type="button"
                     className="btn btn-sm btn-ghost"
                     style={{ color: '#b91c1c' }}
-                    disabled={busy !== null}
+                    disabled={isBusy('clear_sa')}
                     onClick={async () => {
                       const res = await callSourcesApi('clear_sa', { action: 'clear_service_account' }, tx('Đã gỡ khóa tài khoản dịch vụ khỏi kho mã hóa.', 'Removed Service Account JSON from vault.'));
                       if (res) setShowJsonEditor(true);
@@ -469,7 +682,7 @@ export function DataSourcesClient({
                   <button
                     type="button"
                     className="btn btn-sm btn-primary"
-                    disabled={!saJsonInput.trim() || busy !== null}
+                    disabled={!saJsonInput.trim() || isBusy('save_sa')}
                     onClick={async () => {
                       const res = await callSourcesApi(
                         'save_sa',
@@ -482,7 +695,7 @@ export function DataSourcesClient({
                       }
                     }}
                   >
-                    {busy === 'save_sa' ? tx('Đang mã hóa & lưu...', 'Encrypting & Saving...') : tx('Lưu khóa vào kho mã hóa', 'Save Service Account JSON')}
+                    {isBusy('save_sa') ? tx('Đang mã hóa & lưu...', 'Encrypting & Saving...') : tx('Lưu khóa vào kho mã hóa', 'Save Service Account JSON')}
                   </button>
                   {vault.hasServiceAccount && (
                     <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowJsonEditor(false)}>
@@ -579,7 +792,7 @@ export function DataSourcesClient({
                     <button
                       type="button"
                       className="btn btn-sm btn-primary"
-                      disabled={!tpl.urlValue.trim() || !vault.hasServiceAccount || busy !== null}
+                      disabled={!tpl.urlValue.trim() || !vault.hasServiceAccount || isBusy(`live:${tpl.code}`)}
                       onClick={() =>
                         void callSourcesApi(
                           `live:${tpl.code}`,
@@ -594,13 +807,13 @@ export function DataSourcesClient({
                         )
                       }
                     >
-                      {busy === `live:${tpl.code}` ? tx('Đang đồng bộ...', 'Syncing Google Sheet...') : tx('Xác minh & Đồng bộ URL', 'Verify & Sync Live URL')}
+                      {isBusy(`live:${tpl.code}`) ? tx('Đang đồng bộ...', 'Syncing Google Sheet...') : tx('Xác minh & Đồng bộ URL', 'Verify & Sync Live URL')}
                     </button>
                     {localAvail[tpl.code] && (
                       <button
                         type="button"
                         className="btn btn-sm btn-ghost"
-                        disabled={busy !== null}
+                        disabled={isBusy(`xlsx:${tpl.code}`)}
                         onClick={() =>
                           void callSourcesApi(
                             `xlsx:${tpl.code}`,
@@ -613,7 +826,7 @@ export function DataSourcesClient({
                           )
                         }
                       >
-                        {busy === `xlsx:${tpl.code}` ? tx('Đang nhập Excel...', 'Importing XLSX...') : tx('Đồng bộ từ file Excel nội bộ', 'Sync Local EDURA XLSX')}
+                        {isBusy(`xlsx:${tpl.code}`) ? tx('Đang nhập Excel...', 'Importing XLSX...') : tx('Đồng bộ từ file Excel nội bộ', 'Sync Local EDURA XLSX')}
                       </button>
                     )}
                   </div>
@@ -775,7 +988,7 @@ export function DataSourcesClient({
                           <button
                             type="button"
                             className="btn btn-sm btn-primary"
-                            disabled={busy === `map:${row.tracking_key}`}
+                            disabled={isBusy(`map:${row.tracking_key}`)}
                             onClick={() => void verifyTrackingRow(row, 'verified')}
                           >
                             {tx("Xác nhận", "Confirm")}
@@ -784,7 +997,7 @@ export function DataSourcesClient({
                           <button
                             type="button"
                             className="btn btn-sm btn-ghost"
-                            disabled={busy === `map:${row.tracking_key}`}
+                            disabled={isBusy(`map:${row.tracking_key}`)}
                             onClick={() => void verifyTrackingRow(row, 'rejected')}
                           >
                             {tx("Gỡ liên kết", "Unlink")}

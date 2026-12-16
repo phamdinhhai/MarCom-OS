@@ -415,19 +415,22 @@ function LiveMcpWorkspaceCard({
                 All enabled accounts ({enabledCount || accounts.length})
               </option>
               {accounts.map(acc => {
+                const bmPrefix = acc.businessName ? `[${acc.businessName}] ` : '';
                 const spendLabel = typeof acc.spend === 'number'
                   ? ` · ${formatMoney(acc.spend, acc.currency ?? currency)}`
                   : '';
-                const statusSuffix = acc.mcpEnabled === false
-                  ? ' [Ads MCP not enabled]'
-                  : acc.queryable === false
-                    ? ' [Not queryable]'
-                    : acc.status && acc.status !== 'STATUS_ENABLE' && acc.status !== 'ACTIVE'
-                      ? ` [${acc.status}]`
-                      : '';
+                const statusSuffix = acc.mcpEnabled === false && typeof acc.spend === 'number'
+                  ? ' [Graph API v27.0]'
+                  : acc.mcpEnabled === false
+                    ? ' [Ads MCP not enabled]'
+                    : acc.queryable === false
+                      ? ' [Not queryable]'
+                      : acc.status && acc.status !== 'STATUS_ENABLE' && acc.status !== 'ACTIVE'
+                        ? ` [${acc.status}]`
+                        : '';
                 return (
                   <option key={acc.id} value={acc.id}>
-                    {acc.name}{spendLabel}{statusSuffix}
+                    {bmPrefix}{acc.name}{spendLabel}{statusSuffix}
                   </option>
                 );
               })}
