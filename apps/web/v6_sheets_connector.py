@@ -1285,13 +1285,13 @@ def normalize_edura_jlpt_sale(
                 "occurred_at": intake_date,
                 "evidence": "JLPT_SALE:Tong_JLPT",
             })
-        if level_short:
+        if level_short in ("C3", "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"):
             level_events.append({
                 "contact_key": ckey,
                 "level_code": level_short,
                 "event_kind": "observed_snapshot_change",
                 "occurred_at": None,
-                "evidence": f"JLPT_SALE:Tong_JLPT:{level_raw or level_short}",
+                "evidence": f"JLPT_SALE:Tong_JLPT:{level_raw or level_short}"[:250],
             })
         if tracking and tracking not in tracking_seen:
             tracking_seen[tracking] = classify_ad_name(tracking)
@@ -1313,7 +1313,7 @@ def normalize_edura_jlpt_sale(
     quality_checks.append({
         "check_key": "jlpt_sale:owner_coverage",
         "source_code": "EDURA_JLPT_SALE_V1",
-        "category": "coverage",
+        "category": "reconciliation_diff",
         "severity": "info",
         "title": "JLPT Sale owner tab mapping",
         "detail": f"Matched {sale_mapped}/{len(contacts)} JLPT Sale contacts to individual JLPT.<sale> tabs.",

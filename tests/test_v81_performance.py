@@ -724,3 +724,6 @@ def test_normalize_edura_jlpt_sale_maps_owner_and_strips_pii():
     assert c["row_hash"] and len(c["row_hash"]) == 32
     assert "secret" not in str(c) and "kieu_tho" not in str(c)
     assert norm["row_counts"]["contacts"] == 1
+    valid_categories = {"duplicate_id", "missing_id", "formula_error", "unmapped_tracking", "stale_source", "reconciliation_diff", "schema_drift"}
+    assert all(q["category"] in valid_categories for q in norm["quality_checks"])
+    assert all(e["level_code"] in {"C3", "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"} for e in norm["level_events"])
