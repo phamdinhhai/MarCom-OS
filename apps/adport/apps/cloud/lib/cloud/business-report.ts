@@ -116,11 +116,25 @@ export const PRESETS: { name: string; scope: Scope; groupBy: Dimension[]; metric
   { name: 'Xu hướng', scope: 'marketing', groupBy: [], metrics: ['spend', 'collected_revenue', 'c3'] },
 ];
 
-export function businessMetricLabel(key: string) {
+export function businessMetricLabel(key: string, options?: { c1Basis?: 'account' | 'ad' | string | null }) {
+  if (key === 'c1') {
+    if (options?.c1Basis === 'account') return 'C1 · Reach (cấp TK)';
+    if (options?.c1Basis === 'ad') return 'C1 · Reach (cộng Ads)';
+  }
   if (EXTRA_LABELS[key]) return EXTRA_LABELS[key];
   if (key.startsWith('cost_per_l')) return `Giá ${key.slice(-2).toUpperCase()}`;
   if (key.includes('_per_') && /^[lc]\d/.test(key)) return key.replace('_per_', '/').toUpperCase();
   return adsMetricLabel(key, 'vi');
+}
+
+export function c1BasisTooltip(c1Basis?: 'account' | 'ad' | string | null): string | undefined {
+  if (c1Basis === 'account') {
+    return 'C1 (Reach) lấy ở cấp Tài khoản theo ngày — đã khử trùng người xem giữa các quảng cáo trong cùng 1 tài khoản.';
+  }
+  if (c1Basis === 'ad') {
+    return 'C1 (Reach) cộng dồn từ cấp Quảng cáo theo ngày — 1 người xem nhiều quảng cáo được đếm ở từng quảng cáo nên tổng sẽ lớn hơn C1 cấp Tài khoản.';
+  }
+  return undefined;
 }
 
 export function businessMetricUnit(key: string) {

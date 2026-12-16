@@ -927,7 +927,7 @@ def _payment_value(row):
     return amount, currency
 
 
-def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms, *, ads_supported, platform_days=None):
+def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms, *, ads_supported, platform_days=None, ads_basis="account"):
     # Reach follows Owner-confirmed ADR-0013 (exact single-row reach on 1 grain, daily-summed C1 across multiple rows,
     # None if any active row is missing reach). C2 follows Owner-confirmed ADR-0013 (all platform clicks).
     metrics = finalize_metrics(bucket.ads)
@@ -1064,6 +1064,7 @@ def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms,
         "contactsObserved": contacts_observed,
         "messagesObserved": messages_observed,
         "c1IsDailySum": metrics["c1_is_daily_sum"],
+        "c1Basis": ads_basis if ads_supported else None,
     }
     return metrics
 
@@ -1206,10 +1207,10 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
                 expected &= {value.split("|", 1)[0] for value in filters[field]}
         return expected
 
-    def presentation(bucket, write_scope, dims, sub_dates, *, ads_supported=True):
+    def presentation(bucket, write_scope, dims, sub_dates, *, ads_supported=True, ads_basis="account"):
         return _metrics(
             bucket, write_scope, dims, sub_dates, policies, coverage, platform_scope(dims),
-            ads_supported=ads_supported, platform_days=platform_days,
+            ads_supported=ads_supported, platform_days=platform_days, ads_basis=ads_basis,
         )
 
     def fact_allowed(event, fields, basis):
@@ -1237,7 +1238,7 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
         retained = set()
         for key, bucket in sorted(buckets.items()):
             dims = dict(zip(groups, key))
-            values = presentation(bucket, write_scope, dims, sub_dates, ads_supported=ads_supported)
+            values = presentation(bucket, write_scope, dims, sub_dates, ads_supported=ads_supported, ads_basis=basis)
             if (comparison_membership is None or key in comparison_membership) and metric_filter(values) and _matches_kpi_filter(values, kpi_filter_spec):
                 retained.add(key)
                 row_meta = None
@@ -1269,7 +1270,7 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
         take_all = bool(req.get("exportAll")) and req.get("mode") == "export"
         offset = (page - 1) * size if ordered else 0
         result = {
-            "summary": presentation(totals, write_scope, {}, sub_dates, ads_supported=ads_supported),
+            "summary": presentation(totals, write_scope, {}, sub_dates, ads_supported=ads_supported, ads_basis=basis),
             "rows": rows if take_all else rows[offset:offset + size],
             "pagination": {
                 "page": page if ordered else 1, "pageSize": size, "total": len(rows), "totalRows": len(rows),

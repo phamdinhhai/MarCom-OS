@@ -383,6 +383,7 @@ export function SaleScopeSelect({ value, change }: { value: Scope; change: (valu
 }
 
 export function BusinessSummary({ summary, metrics }: { summary?: BusinessReport['summary']; metrics: string[] }) {
+  const c1Basis = (summary?.coverage as { c1Basis?: string | null } | undefined)?.c1Basis ?? null;
   return (
     <div className="business-summary">
       {Object.entries(METRIC_CATEGORIES).map(([category, items]) => {
@@ -393,13 +394,17 @@ export function BusinessSummary({ summary, metrics }: { summary?: BusinessReport
             <h3>{category}</h3>
             <dl>
               {selected.map((key) => {
-                const tip = metricExplanation(key, summary);
+                const tip = key === 'c1' && c1Basis
+                  ? (c1Basis === 'account'
+                    ? 'C1 (Reach) lấy ở cấp Tài khoản theo ngày — đã khử trùng người xem giữa các quảng cáo trong cùng 1 tài khoản.'
+                    : 'C1 (Reach) cộng dồn từ cấp Quảng cáo theo ngày — 1 người xem nhiều quảng cáo được đếm ở từng quảng cáo nên tổng sẽ lớn hơn C1 cấp Tài khoản.')
+                  : metricExplanation(key, summary);
                 const plDenom = key === 'pl_pct' ? summary?.metricMeta?.plDenominator : undefined;
                 const currency = typeof summary?.currency === 'string' ? summary.currency : 'VND';
                 return (
                   <div key={key} title={tip}>
                     <dt>
-                      <span>{businessMetricLabel(key)}</span>
+                      <span>{businessMetricLabel(key, { c1Basis })}</span>
                       {tip && <span className="metric-info-dot" aria-label={tip}>ⓘ</span>}
                     </dt>
                     <dd>
