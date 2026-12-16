@@ -5,8 +5,8 @@ from collections.abc import Collection
 
 
 AD_NAME_PATTERN = re.compile(
-    r"^(?:(?:Bản\s+sao(?:\s+số\s+\d+)?\s+của|Copy\s+of)\s+)*"
-    r"(?P<platform>FA|TIKTOK)_mess_{1,2}"
+    r"^(?:(?:Bản\s+sao(?:\s+số\s+\d+)?\s+của|Copy(?:\s+\d+)?\s+of)\s+)*"
+    r"(?P<platform>FA|TIKTOK)_(?:[a-z0-9]+_)?mess_{1,2}"
     r"(?P<marketer>[^_]+)_(?P<page_code>[^_]+)(?:_.*)?$",
     re.IGNORECASE,
 )

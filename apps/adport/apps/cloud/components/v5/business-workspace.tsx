@@ -461,13 +461,14 @@ export function BusinessCoverage({ report }: { report?: BusinessReport }) {
   );
 }
 
-export type AdsHierarchyTab = 'account' | 'campaign' | 'adset' | 'ad';
+export type AdsHierarchyTab = 'tracking' | 'account' | 'campaign' | 'adset' | 'ad';
 
 const ADS_HIERARCHY_TABS: { id: AdsHierarchyTab; label: string; childTab?: AdsHierarchyTab; childLabel?: string }[] = [
+  { id: 'tracking', label: 'Mã quảng cáo' },
   { id: 'account', label: 'Tài khoản', childTab: 'campaign', childLabel: 'Chiến dịch' },
   { id: 'campaign', label: 'Chiến dịch', childTab: 'adset', childLabel: 'Nhóm QC' },
-  { id: 'adset', label: 'Nhóm quảng cáo', childTab: 'ad', childLabel: 'Quảng cáo' },
-  { id: 'ad', label: 'Quảng cáo' },
+  { id: 'adset', label: 'Nhóm quảng cáo', childTab: 'ad', childLabel: 'Quảng cáo (ID)' },
+  { id: 'ad', label: 'Quảng cáo (ID)' },
 ];
 
 type AdsDrillPath = {
@@ -481,7 +482,7 @@ export function MarketingAdsTablesSection({
   selection,
   metrics,
   columnGroups,
-  initialLevel = 'ad',
+  initialLevel = 'tracking',
   enabled = true,
   onClearSelection,
 }: {
@@ -1303,7 +1304,7 @@ export function BusinessWorkspace({
   // across BOTH the upper Marketing summary table and the lower Hiệu suất Quảng cáo table,
   // while keeping custom added/removed columns intact inside their 2-tier Excel bands.
   const [mktBands, setMktBands] = useState<MarketingBandState>(() => createDefaultMarketingBands());
-  const [initialAdsTab, setInitialAdsTab] = useState<AdsHierarchyTab>('ad');
+  const [initialAdsTab, setInitialAdsTab] = useState<AdsHierarchyTab>('tracking');
   const [metrics, setMetrics] = useState(
     isSale ? SALE_DEFAULT_METRICS : MKT_DUAL_METRICS,
   );

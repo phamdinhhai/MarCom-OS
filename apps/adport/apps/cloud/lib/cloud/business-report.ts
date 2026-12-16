@@ -5,7 +5,7 @@ import { adsMetricLabel } from '@/lib/i18n/ads';
 export const DIMENSIONS = {
   platform: 'Kênh', account: 'Tài khoản', marketer: 'Nhân sự Marketing', sale: 'Nhân sự Sale',
   page: 'Page', product: 'Sản phẩm', market: 'Thị trường', source: 'Nguồn contact',
-  campaign: 'Chiến dịch', adset: 'Nhóm quảng cáo', ad: 'Quảng cáo',
+  campaign: 'Chiến dịch', adset: 'Nhóm quảng cáo', ad: 'Quảng cáo', tracking: 'Mã quảng cáo',
 } as const;
 export type Dimension = keyof typeof DIMENSIONS;
 export type Scope = 'marketing' | 'sale_marketing' | 'sale_all';

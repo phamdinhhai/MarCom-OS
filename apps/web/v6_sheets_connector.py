@@ -1363,15 +1363,28 @@ def normalize_edura_jlpt_sale(
     }
 
 
+_COPY_PREFIX_RE = re.compile(
+    r"^(?:(?:Bản\s+sao(?:\s+số\s+\d+)?\s+của|Copy(?:\s+\d+)?\s+of)\s+)+",
+    re.IGNORECASE,
+)
+
+
+def _strip_copy_prefix(name: str) -> str:
+    return _COPY_PREFIX_RE.sub("", name.strip()).strip()
+
+
 def _match_tracking_to_ads(tracking_seen: dict[str, dict], ad_entities: list[dict]) -> list[dict]:
-    """Runs Tiers 1, 3, 5, and 6 matching of Sheet tracking strings against live Meta/TikTok ad_entities."""
+    """Runs Tiers 1, 3, 5, and 6 matching of Sheet tracking strings against live Meta/TikTok ad_entities.
+    When multiple child Ads/Campaigns share the exact same tracking name inside one unambiguous Account
+    (standard EDURA practice on Meta/TikTok), verifies Account (and Campaign if unique) without
+    arbitrarily fabricating a single child Ad ID."""
     by_entity_id: dict[str, list[dict]] = defaultdict(list)
     by_name_lower: dict[str, list[dict]] = defaultdict(list)
     campaigns_by_name: dict[str, list[dict]] = defaultdict(list)
 
     for ent in ad_entities:
         eid = str(ent.get("entity_id") or "").strip()
-        ename = str(ent.get("name") or "").strip()
+        ename = _strip_copy_prefix(str(ent.get("name") or ""))
         lvl = ent.get("entity_level")
         if eid and lvl in ("ad", "campaign"):
             by_entity_id[eid].append(ent)
@@ -1384,7 +1397,7 @@ def _match_tracking_to_ads(tracking_seen: dict[str, dict], ad_entities: list[dic
 
     out: list[dict] = []
     for tkey, cls in tracking_seen.items():
-        low = tkey.strip().lower()
+        low = _strip_copy_prefix(tkey).lower()
         row = {
             "tracking_key": tkey,
             "provider": cls.get("provider"),
@@ -1419,13 +1432,36 @@ def _match_tracking_to_ads(tracking_seen: dict[str, dict], ad_entities: list[dic
                 "match_tier": 1 if exact_id else 3,
                 "confidence": 1.0 if exact_id else (0.95 if is_ad else 0.92),
                 "status": "verified",
-                "marketer_code": ad_classification.get("marketer_code"),
-                "page_code": ad_classification.get("page_code"),
-                "campaign_purpose": ad_classification.get("campaign_purpose"),
+                "marketer_code": ad_classification.get("marketer_code") or row["marketer_code"],
+                "page_code": ad_classification.get("page_code") or row["page_code"],
+                "campaign_purpose": ad_classification.get("campaign_purpose") or row["campaign_purpose"],
                 "classification_status": ad_classification.get("classification_status", "campaign_only"),
             })
         elif candidates:
-            row["classification_status"] = "ambiguous_identity"
+            # Multiple ads/campaigns share the same tracking code: verify unambiguous parent Account / Campaign
+            # without inventing child Ad attribution.
+            unique_accounts = {(e.get("provider"), e.get("account_id")) for e in candidates if e.get("account_id")}
+            unique_campaigns = {
+                (e.get("provider"), e.get("account_id"), e.get("parent_campaign_id") if e.get("entity_level") == "ad" else e.get("entity_id"))
+                for e in candidates
+                if (e.get("parent_campaign_id") if e.get("entity_level") == "ad" else e.get("entity_id"))
+            }
+            if len(unique_accounts) == 1:
+                prov, acct_id = next(iter(unique_accounts))
+                camp_id = next(iter(unique_campaigns))[2] if len(unique_campaigns) == 1 else None
+                row.update({
+                    "provider": prov,
+                    "account_id": acct_id,
+                    "campaign_id": camp_id,
+                    "ad_id": None,
+                    "ad_name": _strip_copy_prefix(tkey),
+                    "match_tier": 3,
+                    "confidence": 0.92 if camp_id else 0.88,
+                    "status": "verified",
+                    "classification_status": "campaign_only" if camp_id else "account_only",
+                })
+            else:
+                row["classification_status"] = "ambiguous_identity"
         elif len(low) >= 10:
             suggestions = [
                 ent

@@ -756,3 +756,23 @@ def test_reconciliation_ad_product_duplicate_prefix_and_vn_sale_accents():
     assert c["current_sale_code"] == "quannv"
     snap_levels = {e["level_code"] for e in norm["level_events"] if e["event_kind"] == "observed_snapshot_change"}
     assert {"L2", "L3", "L4", "L5", "L6"} <= snap_levels
+
+    # Brand prefix before _mess_ (e.g. TIKTOK_Shiraki_mess_xuandt_P126_...)
+    shiraki = classify_ad_name("TIKTOK_Shiraki_mess_xuandt_P126_LPN_demoxuacu", provider="tiktok")
+    assert shiraki["marketer_code"] == "xuandt" and shiraki["page_code"] == "P126"
+
+    # Tracking-level grouping joins multi-ad spend/C1/C2 with Sheet C2B/C3/L8/revenue cleanly without splitting child ad_ids
+    from v6_sheets_connector import _match_tracking_to_ads
+    matched = _match_tracking_to_ads(
+        {"FA_mess_datkh_P21_C183_M172_LPN_baodojlpt": {"provider": "meta", "product_code": "jlpt"}},
+        [
+            {"provider": "meta", "account_id": "932807305894815", "entity_level": "ad", "entity_id": "ad1", "name": "FA_mess_datkh_P21_C183_M172_LPN_baodojlpt", "parent_campaign_id": "c1"},
+            {"provider": "meta", "account_id": "932807305894815", "entity_level": "ad", "entity_id": "ad2", "name": "FA_mess_datkh_P21_C183_M172_LPN_baodojlpt", "parent_campaign_id": "c2"},
+        ],
+    )
+    assert matched[0]["status"] == "verified"
+    assert matched[0]["account_id"] == "932807305894815"
+    assert matched[0]["ad_id"] is None  # Never fabricates single child ad_id
+
+    tracking_rep = _report(groupBy=["tracking"])
+    assert any(r.get("tracking") != "unknown" and r.get("spend") and r.get("c3") for r in tracking_rep["rows"])
