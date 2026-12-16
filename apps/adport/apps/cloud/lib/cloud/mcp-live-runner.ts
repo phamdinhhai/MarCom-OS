@@ -1382,67 +1382,77 @@ async function fetchMetaCompleteReport(
 
       // Pass 4: Ad Set (adset) & Ad entities + REAL adset/day & ad/day facts
       const adsetNamesById = new Map<string, { name: string; campaignId: string | null; campaignName: string | null }>();
+      let mcpAdDailySpend = 0;
+      const accEntitiesStartIdx = entitiesForDb.length;
+      const accV5EntitiesStartIdx = v5Entities.length;
+      const accV5FactsStartIdx = v5FactDaily.length;
       for (const [dbLevel, metaLevel] of [['adgroup', 'adset'], ['ad', 'ad']] as const) {
         try {
           const richMetaMeta = metaLevel === 'adset'
             ? ['name', 'effective_status', 'campaign_id', 'optimization_goal', 'daily_budget', 'lifetime_budget', ...META_CORE_METRIC_FIELDS]
             : ['name', 'effective_status', 'campaign_id', 'adset_id', 'creative_id', ...META_CORE_METRIC_FIELDS];
-          const raw = await invokeMetaEntitiesWithFallback(
-            invoke,
-            {
-              ad_account_id: acc.id,
-              level: metaLevel,
-              ...timeArgs,
-              filtering: [{ field: 'amount_spent', operator: 'GREATER_THAN', value: ['0'] }],
-              limit: 100,
-            },
-            richMetaMeta,
-            ['name', ...META_CORE_METRIC_FIELDS],
-          );
-          const { entities } = extractMetaRawEntities(raw);
-          for (const r of entities) {
-            const entityId = String(r.id ?? '').trim();
-            if (!entityId) continue;
-            const entityName = String(r.name ?? `${metaLevel} ${entityId}`).slice(0, 500);
-            const parentCampaignId = r.campaign_id ? String(r.campaign_id).trim() : null;
-            const parentCampaignName = parentCampaignId ? (campaignNamesById.get(parentCampaignId) ?? null) : null;
-            const parentAdsetId = r.adset_id ? String(r.adset_id).trim() : null;
-            const parentAdsetInfo = parentAdsetId ? adsetNamesById.get(parentAdsetId) : undefined;
-            if (metaLevel === 'adset') {
-              adsetNamesById.set(entityId, { name: entityName, campaignId: parentCampaignId, campaignName: parentCampaignName });
+          let eCursor: string | undefined;
+          for (let ePage = 0; ePage < 5; ePage += 1) {
+            const raw = await invokeMetaEntitiesWithFallback(
+              invoke,
+              {
+                ad_account_id: acc.id,
+                level: metaLevel,
+                ...timeArgs,
+                filtering: [{ field: 'amount_spent', operator: 'GREATER_THAN', value: ['0'] }],
+                limit: 100,
+                ...(eCursor ? { cursor: eCursor } : {}),
+              },
+              richMetaMeta,
+              ['name', ...META_CORE_METRIC_FIELDS],
+            );
+            const { entities, nextCursor } = extractMetaRawEntities(raw);
+            for (const r of entities) {
+              const entityId = String(r.id ?? '').trim();
+              if (!entityId) continue;
+              const entityName = String(r.name ?? `${metaLevel} ${entityId}`).slice(0, 500);
+              const parentCampaignId = r.campaign_id ? String(r.campaign_id).trim() : null;
+              const parentCampaignName = parentCampaignId ? (campaignNamesById.get(parentCampaignId) ?? null) : null;
+              const parentAdsetId = r.adset_id ? String(r.adset_id).trim() : null;
+              const parentAdsetInfo = parentAdsetId ? adsetNamesById.get(parentAdsetId) : undefined;
+              if (metaLevel === 'adset') {
+                adsetNamesById.set(entityId, { name: entityName, campaignId: parentCampaignId, campaignName: parentCampaignName });
+              }
+              entitiesForDb.push({
+                asset_id: acc.id,
+                entity_level: dbLevel,
+                entity_id: entityId,
+                entity_name: entityName,
+                parent_campaign_id: parentCampaignId ?? parentAdsetInfo?.campaignId ?? null,
+                parent_campaign_name: parentCampaignName ?? parentAdsetInfo?.campaignName ?? null,
+                parent_adgroup_name: parentAdsetInfo?.name ?? null,
+                spend: toNullableNumber(metricValue(r.amount_spent)),
+                impressions: toNullableInt(r.impressions),
+                clicks: toNullableInt(r.clicks),
+                platform_conversions: extractMetaResultsCount(r),
+                platform_value: toNullableNumber(metricValue(r.omni_purchase_values)),
+              });
+              v5Entities.push({
+                account_id: acc.id,
+                entity_level: metaLevel,
+                entity_id: entityId,
+                name: entityName,
+                status: String(r.effective_status ?? 'ACTIVE'),
+                effective_status: r.effective_status ? String(r.effective_status) : null,
+                parent_campaign_id: parentCampaignId ?? parentAdsetInfo?.campaignId ?? null,
+                parent_campaign_name: parentCampaignName ?? parentAdsetInfo?.campaignName ?? null,
+                parent_adset_id: parentAdsetId,
+                parent_adset_name: parentAdsetInfo?.name ?? null,
+                creative_id: r.creative_id ? String(r.creative_id).trim() : (metaLevel === 'ad' ? entityId : null),
+                optimization_goal: r.optimization_goal ? String(r.optimization_goal) : null,
+                daily_budget: toNullableNumber(metricValue(r.daily_budget)),
+                lifetime_budget: toNullableNumber(metricValue(r.lifetime_budget)),
+                currency: accCurrency,
+                source_timezone: acc.timezone ?? 'Asia/Ho_Chi_Minh',
+              });
             }
-            entitiesForDb.push({
-              asset_id: acc.id,
-              entity_level: dbLevel,
-              entity_id: entityId,
-              entity_name: entityName,
-              parent_campaign_id: parentCampaignId ?? parentAdsetInfo?.campaignId ?? null,
-              parent_campaign_name: parentCampaignName ?? parentAdsetInfo?.campaignName ?? null,
-              parent_adgroup_name: parentAdsetInfo?.name ?? null,
-              spend: toNullableNumber(metricValue(r.amount_spent)),
-              impressions: toNullableInt(r.impressions),
-              clicks: toNullableInt(r.clicks),
-              platform_conversions: extractMetaResultsCount(r),
-              platform_value: toNullableNumber(metricValue(r.omni_purchase_values)),
-            });
-            v5Entities.push({
-              account_id: acc.id,
-              entity_level: metaLevel,
-              entity_id: entityId,
-              name: entityName,
-              status: String(r.effective_status ?? 'ACTIVE'),
-              effective_status: r.effective_status ? String(r.effective_status) : null,
-              parent_campaign_id: parentCampaignId ?? parentAdsetInfo?.campaignId ?? null,
-              parent_campaign_name: parentCampaignName ?? parentAdsetInfo?.campaignName ?? null,
-              parent_adset_id: parentAdsetId,
-              parent_adset_name: parentAdsetInfo?.name ?? null,
-              creative_id: r.creative_id ? String(r.creative_id).trim() : (metaLevel === 'ad' ? entityId : null),
-              optimization_goal: r.optimization_goal ? String(r.optimization_goal) : null,
-              daily_budget: toNullableNumber(metricValue(r.daily_budget)),
-              lifetime_budget: toNullableNumber(metricValue(r.lifetime_budget)),
-              currency: accCurrency,
-              source_timezone: acc.timezone ?? 'Asia/Ho_Chi_Minh',
-            });
+            if (!nextCursor || nextCursor === eCursor) break;
+            eCursor = nextCursor;
           }
 
           // Real daily rows for adset and ad (never fabricated!)
@@ -1467,13 +1477,45 @@ async function fetchMetaCompleteReport(
               const eid = String(r.id ?? '').trim();
               const sDate = normalizeIsoDate(r.date_start);
               if (!eid || !sDate) continue;
-              v5FactDaily.push(buildMetaV5FactRow(acc, accCurrency, metaLevel, eid, sDate, r));
+              const factRow = buildMetaV5FactRow(acc, accCurrency, metaLevel, eid, sDate, r);
+              if (metaLevel === 'ad') {
+                mcpAdDailySpend += toNullableNumber(metricValue(r.amount_spent)) ?? 0;
+              }
+              v5FactDaily.push(factRow);
             }
             if (!nextCursor || nextCursor === dCursor) break;
             dCursor = nextCursor;
           }
         } catch {
           // Non-fatal
+        }
+      }
+
+      // Automatic Meta Graph API v27.0 parity fallback:
+      // If MCP ad-level pagination truncated high-volume accounts (>100 ads, e.g. EDA103) so ad-level spend
+      // lags account-level spend by >0.5% (or >10k VND), replace Pass 4 adset/ad entities & daily facts via
+      // Graph API `/act_{id}/insights?limit=500` so Account-level and Ad-level totals reconcile to 0 diff.
+      if (accessToken && accSpend > 0 && accSpend - mcpAdDailySpend > Math.max(10_000, accSpend * 0.005)) {
+        try {
+          const g = await fetchMetaGraphAccountComplete(acc, window, accessToken);
+          const graphAdEntities = g.v5Entities.filter(e => e.entity_level === 'adset' || e.entity_level === 'ad');
+          const graphAdFacts = g.v5FactDaily.filter(f => f.entity_level === 'adset' || f.entity_level === 'ad');
+          const graphAdSpend = graphAdFacts
+            .filter(f => f.entity_level === 'ad')
+            .reduce((sum, f) => sum + (toNullableNumber(f.spend) ?? 0), 0);
+          if (graphAdSpend > mcpAdDailySpend && graphAdFacts.length > 0) {
+            entitiesForDb.splice(accEntitiesStartIdx);
+            v5Entities.splice(accV5EntitiesStartIdx);
+            v5FactDaily.splice(accV5FactsStartIdx);
+            entitiesForDb.push(...g.entitiesForDb);
+            v5Entities.push(...graphAdEntities);
+            v5FactDaily.push(...graphAdFacts);
+            if (!graphSyncedAccountIds.includes(acc.id)) {
+              graphSyncedAccountIds.push(acc.id);
+            }
+          }
+        } catch {
+          // Non-fatal: keep MCP rows if Graph API temporarily unavailable
         }
       }
 
