@@ -719,6 +719,7 @@ def test_normalize_edura_jlpt_sale_maps_owner_and_strips_pii():
     assert len(norm["contacts"]) == 1
     c = norm["contacts"][0]
     assert c["product_code"] == "jlpt" and c["has_sale_source"] is True and c["has_mkt_source"] is False
+    assert c["source_group"] == "mkt"
     assert c["current_level"] == "L8" and c["current_sale_code"]
     assert c["row_hash"] and len(c["row_hash"]) == 32
     assert "secret" not in str(c) and "kieu_tho" not in str(c)

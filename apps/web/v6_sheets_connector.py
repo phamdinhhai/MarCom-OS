@@ -1230,11 +1230,14 @@ def normalize_edura_jlpt_sale(
         bump_max(mkt_date)
         bump_max(intake_date)
 
-        marketer = _normalize_marketer(_cell(r, 3))
+        marketer = _clean_str(_normalize_marketer(_cell(r, 3)), 128)
+        sale_code = _clean_str(sale_code, 128)
+        raw_id = raw_id[:150]
         tracking = _clean_str(_cell(r, 7), 500)
         channel = _normalize_channel(_clean_str(_cell(r, 5), 64), tracking)
+        source_group = _normalize_source_group(_clean_str(_cell(r, 6), 128), channel, has_mkt=False)
         market = _normalize_market(_clean_str(_cell(r, 12), 64))
-        level_raw = _clean_str(_cell(r, 16), 160)
+        level_raw = _clean_str(_cell(r, 16), 128)
         level_short = _normalize_level(_clean_str(_cell(r, 22), 32) or level_raw)
         reject_reason = _clean_str(_cell(r, 19), 200) or _clean_str(_cell(r, 25), 200)
 
@@ -1248,7 +1251,7 @@ def normalize_edura_jlpt_sale(
         contacts[ckey] = {
             "contact_key": ckey,
             "source_id": raw_id,
-            "source_group": _clean_str(_cell(r, 6), 128),
+            "source_group": source_group,
             "mkt_created_at": mkt_date,
             "sale_intake_at": intake_date,
             "marketer_code": marketer,
