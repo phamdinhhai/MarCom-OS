@@ -727,3 +727,32 @@ def test_normalize_edura_jlpt_sale_maps_owner_and_strips_pii():
     valid_categories = {"duplicate_id", "missing_id", "formula_error", "unmapped_tracking", "stale_source", "reconciliation_diff", "schema_drift"}
     assert all(q["category"] in valid_categories for q in norm["quality_checks"])
     assert all(e["level_code"] in {"C3", "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"} for e in norm["level_events"])
+
+
+def test_reconciliation_ad_product_duplicate_prefix_and_vn_sale_accents():
+    """Reconciliation fixes: duplicate campaign prefix, glued kaiwa/jlpt tokens, QuânNV accent strip, JLPT sale intake fallback."""
+    from v8_1_ad_classification import classify_ad_name
+    from v81_performance import _infer_ad_product
+
+    dup = classify_ad_name("Bản sao số 1 của TIKTOK_mess_nhannv_P119_LPN_SENSEIBAOTIN", provider="tiktok")
+    assert dup["marketer_code"] == "nhannv" and dup["page_code"] == "P119"
+    dang = classify_ad_name("FA_mess_dangnh_P40_001_001_LPN_source1", provider="meta")
+    assert dang["marketer_code"] == "dangnh" and dang["page_code"] == "P40"
+
+    assert _infer_ad_product(ad_name="FA_mess_nhannv_P28_C1299_M1334_LPN_kaiwaNHAPVAI") == "kaiwa"
+    assert _infer_ad_product(ad_name="FA_mess_datkh_P21_C183_M172_LPN_baodojlpt") == "jlpt"
+
+    # JLPT Sale: blank col B intake falls back to col E mkt_date, QuânNV -> quannv, L6 emits cumulative L2..L6 snapshot events
+    tong = [None] * 28
+    tong[1], tong[2], tong[3], tong[4] = "", "10057938", "datkh", "15/12"
+    tong[5], tong[6], tong[7] = "TIKTOK", "IB", "TIKTOK_mess_datkh_P131_LPN_N3+"
+    tong[12], tong[16], tong[22], tong[23] = "JP", "L6: Đã tư vấn lộ trình", "L6", "12/2026"
+    norm = normalize_edura_jlpt_sale({
+        "Tổng JLPT": [["hdr"], tong],
+        "JLPT.QuânNV": [["hdr"], ["", "10057938"]],
+    })
+    c = norm["contacts"][0]
+    assert c["sale_intake_at"] == "2026-12-15"
+    assert c["current_sale_code"] == "quannv"
+    snap_levels = {e["level_code"] for e in norm["level_events"] if e["event_kind"] == "observed_snapshot_change"}
+    assert {"L2", "L3", "L4", "L5", "L6"} <= snap_levels

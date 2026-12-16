@@ -191,12 +191,23 @@ def _parse_iso_date(raw: str | None, fallback: str | None = None) -> str:
 
 
 def fetch_paginated(token: str, view: str, select: str, order: str | None = None, **filters) -> list[dict]:
-    """Fetches all rows from a PostgREST view using large-page offset pagination (adapts to 1000-row capped or uncapped PostgREST)."""
+    """Fetches all rows from a PostgREST view using keyset pagination when possible, falling back to offset."""
     rows: list[dict] = []
     page_size = 25000
     offset = 0
-    max_pages = 40  # up to 1,000,000 rows uncapped / 40,000 rows if server-capped at 1000
+    max_pages = 200  # supports up to 200,000 rows even when PostgREST db-max-rows=1000
 
+    # Keyset pagination avoids O(N^2) OFFSET scans and PostgreSQL statement_timeout (57014) on 70k+ row tables
+    keyset_col: str | None = None
+    if order and "," not in order:
+        parts = order.strip().split(".")
+        col = parts[0].strip()
+        direction = parts[1].strip().lower() if len(parts) > 1 else "asc"
+        selected_cols = {c.strip() for c in select.split(",")}
+        if direction == "asc" and col in ("contact_key", "tx_key", "tracking_key") and col in selected_cols and col not in filters:
+            keyset_col = col
+
+    last_cursor: str | None = None
     for _ in range(max_pages):
         query_items = [("select", select)]
         if order:
@@ -209,8 +220,12 @@ def fetch_paginated(token: str, view: str, select: str, order: str | None = None
                     query_items.append((k, item))
             else:
                 query_items.append((k, v))
-        query_items.append(("limit", str(page_size)))
-        query_items.append(("offset", str(offset)))
+        if keyset_col and last_cursor is not None:
+            query_items.append((keyset_col, f"gt.{last_cursor}"))
+            query_items.append(("limit", str(page_size)))
+        else:
+            query_items.append(("limit", str(page_size)))
+            query_items.append(("offset", str(offset)))
         chunk = supabase_request(view + "?" + urlencode(query_items), token)
         if not isinstance(chunk, list) or not chunk:
             break
@@ -218,7 +233,13 @@ def fetch_paginated(token: str, view: str, select: str, order: str | None = None
         # If server returned fewer than page_size AND not an exact 1000-row PostgREST cap, we reached the end
         if len(chunk) < page_size and len(chunk) != 1000:
             break
-        offset += len(chunk)
+        if keyset_col:
+            next_cursor = chunk[-1].get(keyset_col)
+            if next_cursor is None or str(next_cursor) == last_cursor:
+                break
+            last_cursor = str(next_cursor)
+        else:
+            offset += len(chunk)
     return rows
 
 

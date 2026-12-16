@@ -454,9 +454,12 @@ def _canonical_ad_display_name(row: dict) -> str:
 
 
 _IGNORE_PRODUCT_TOKEN_RE = re.compile(r"ignore_(?:jlpt|kaiwa)", re.IGNORECASE)
-_JLPT_TOKEN_RE = re.compile(r"(?:^|[_\-\s/])(?:jlpt|n[1-5](?:cb|vip)?)(?:$|[_\-\s/\d])", re.IGNORECASE)
-_KAIWA_TOKEN_RE = re.compile(r"(?:^|[_\-\s/])(?:kaiwa\d*|masterkaiwa)(?:$|[_\-\s/])", re.IGNORECASE)
-_KAIWA_ACCOUNT_HINTS = ("kaiwa", "edura01", "edura06", "tri dang", "eda90", "eda91", "eda92", "eda93", "eda94")
+_JLPT_TOKEN_RE = re.compile(r"jlpt|(?:^|[_\-\s/])n[1-5](?:cb|vip)?(?:$|[_\-\s/\d+])", re.IGNORECASE)
+_KAIWA_TOKEN_RE = re.compile(r"kaiwa|masterkaiwa", re.IGNORECASE)
+_KAIWA_ACCOUNT_HINTS = (
+    "kaiwa", "edura01", "edura06", "tri dang",
+    "eda90", "eda91", "eda92", "eda93", "eda94", "eda95", "eda96", "eda98", "eda99",
+)
 
 
 def _infer_ad_product(
@@ -618,6 +621,13 @@ def _ad_indexes(data):
     for acct_key, votes in account_product_votes.items():
         if acct_key not in account_products and len(votes) == 1:
             account_products[acct_key] = next(iter(votes))
+    # Propagate unambiguous single-product account classification to any ads in that account
+    # whose creative/campaign name lacked explicit kaiwa/jlpt keywords.
+    for dims in ad_dimensions.values():
+        if dims.get("product") == "unknown":
+            inferred_acct = account_products.get(dims.get("account", ""))
+            if inferred_acct in ("kaiwa", "jlpt"):
+                dims["product"] = inferred_acct
     return (verified_maps, verified_map_dims), ad_dimensions, labels, entity_hierarchy_meta, account_products
 
 
@@ -744,6 +754,8 @@ def _prepare(data, start, end, cutoff):
                     rows[scope].append(("level_event", v_dates["l4"], dims, ("l4", key)))
                 if "l6" in v_dates:
                     rows[scope].append(("level_event", v_dates["l6"], dims, ("l6", key)))
+                if "l8" in v_dates:
+                    rows[scope].append(("level_event", v_dates["l8"], dims, ("l8", key)))
 
     for row in payments.values():
         if not _window(row, "paid_at", start, end):

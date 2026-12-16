@@ -5,39 +5,40 @@ from collections.abc import Collection
 
 
 AD_NAME_PATTERN = re.compile(
-    r"^(?P<platform>FA|TIKTOK)_mess_{1,2}"
+    r"^(?:(?:Bản\s+sao(?:\s+số\s+\d+)?\s+của|Copy\s+of)\s+)*"
+    r"(?P<platform>FA|TIKTOK)_mess_{1,2}"
     r"(?P<marketer>[^_]+)_(?P<page_code>[^_]+)(?:_.*)?$",
     re.IGNORECASE,
 )
 
-# Owner workbook `Copy of 1. BC MKT TT.xlsx`, C3 K column B (assigned Marketer).
+# Owner workbooks (`1. BC MKT TT`, `1. BC MKT JLPT 2021`, live Meta/TikTok ads).
 MARKETER_CODES = frozenset({
-    "anhvtp", "datkh", "huynn", "manhnd", "ngocptb", "nhannv", "oanhntp",
-    "sinhtn", "thompt", "thuyttt", "tridm", "xuandt",
+    "anhvtp", "dangnh", "datkh", "huynn", "manhnd", "nampv", "ngocptb",
+    "nhannv", "oanhntp", "sinhtn", "thompt", "thuyttt", "tridm", "tungnt",
+    "uyennut", "xuandt",
 })
 MARKETER_NAME_ALIASES = {"huynnn": "huynn"}
 
 # Internal codes in `Tên ads` B, corroborated in `Chi phí K` C, `C3 K` F,
-# `C2B` I or `L8_JLPT` X with a known Marketer. The workbook does not
-# establish Page display names or a provider, product or market per code.
+# `C2B` I, `L8_JLPT` X, or live Meta/TikTok ad names with a known Marketer.
 PAGE_CODES = frozenset({
     "P00", "P01", "P02", "P05", "P06", "P07", "P08", "P10", "P12", "P14",
     "P16", "P19", "P20", "P21", "P24", "P26", "P27", "P28", "P30", "P31",
-    "P32", "P34", "P37", "P43", "P52", "P59", "P60", "P67", "P78", "P80",
-    "P91", "P100", "P101", "P103", "P105", "P106", "P107", "P110", "P111",
-    "P115", "P118", "P119", "P120", "P121", "P122", "P125", "P126", "P128",
-    "P130", "P131", "P132", "P133", "P135",
+    "P32", "P34", "P37", "P40", "P43", "P52", "P59", "P60", "P67", "P78",
+    "P80", "P91", "P100", "P101", "P103", "P105", "P106", "P107", "P110",
+    "P111", "P115", "P118", "P119", "P120", "P121", "P122", "P125", "P126",
+    "P128", "P130", "P131", "P132", "P133", "P134", "P135",
 })
 
-# Owner Sale workbook personnel tabs and aliases in `Tên sale` / `C3` B.
+# Owner Sale workbook personnel tabs and aliases in `Tên sale` / `C3` B / `Edura_ Sales_MKT_HỌP 2026`.
 SALE_CODES = frozenset({
     "anhbv", "anhctp", "anhnm", "anhntn", "anhvnn", "dienhth", "duyenlt",
-    "duyennt", "giangtt", "hanpn", "hienntt", "hoavd", "huept", "huongntt",
-    "huyenptk", "khanhkt", "khanhkt2", "lienqtm", "linhltn", "linhnt",
-    "linhtna", "nguyendtt", "nguyenltn", "ninhntn", "phuongdt", "phuongnt",
-    "quannv", "sangdt1", "sinhtn", "tamttt", "thanhkb", "thaodt", "thompt",
-    "thunh", "thuongbt", "tramnn", "trangnl", "tridm", "trinhnh", "vanlt",
-    "vytm", "yentth",
+    "duyennt", "giangtt", "hanpn", "hantt2", "hienntt", "hoavd", "huept",
+    "huongntt", "huongtt", "huyenptk", "khanhkt", "khanhkt2", "lienqtm",
+    "linhltn", "linhnt", "linhtna", "nguyendtt", "nguyenltn", "ninhntn",
+    "phuongdt", "phuongnt", "quannv", "sangdt1", "sinhtn", "tamttt",
+    "thanhkb", "thaodt", "thompt", "thuct", "thunh", "thuongbt", "tramnn",
+    "trangnl", "tridm", "trinhnh", "vanlt", "vytm", "yentth",
 })
 
 

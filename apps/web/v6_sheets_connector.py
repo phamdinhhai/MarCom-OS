@@ -154,11 +154,17 @@ def _normalize_marketer(val: Any) -> str | None:
     return low
 
 
+def _strip_vn_accents(text: str) -> str:
+    import unicodedata
+    decomposed = unicodedata.normalize("NFKD", text.replace("đ", "d").replace("Đ", "D"))
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
 def _normalize_sale(val: Any) -> str | None:
     s = _clean_str(val, 120)
     if not s:
         return None
-    low = re.sub(r"\s+", " ", s.strip().lower())
+    low = re.sub(r"\s+", " ", _strip_vn_accents(s.strip().lower()))
     low = SALE_CANONICAL_ALIASES.get(low, low)
     if low in NON_PERSONNEL_TOKENS or len(low) < 2:
         return None
@@ -420,6 +426,7 @@ def normalize_edura_marketing(
         market = _normalize_market(_clean_str(_cell(r, 10), 128))
         test_raw = _clean_str(_cell(r, 12), 64)
         l4_date = _parse_date(_cell(r, 13))
+        l8_date = _parse_date(_cell(r, 16))
         level_raw = _clean_str(_cell(r, 17), 128) or _clean_str(_cell(r, 22), 32)
         level_short = _normalize_level(level_raw)
         raw_sale = _clean_str(_cell(r, 21), 120)
@@ -469,6 +476,12 @@ def normalize_edura_marketing(
                 "contact_key": ckey, "level_code": "L4",
                 "event_kind": "verified_source_date" if l4_date else "observed_snapshot_change",
                 "occurred_at": l4_date, "evidence": f"C3 K:{test_raw}",
+            })
+        if level_short == "L8" and l8_date:
+            level_events.append({
+                "contact_key": ckey, "level_code": "L8",
+                "event_kind": "verified_source_date",
+                "occurred_at": l8_date, "evidence": "C3 K:L8_date",
             })
         if tracking and tracking not in tracking_seen:
             tracking_seen[tracking] = classify_ad_name(tracking)
@@ -1223,6 +1236,10 @@ def normalize_edura_jlpt_sale(
         sale_code = owner_info[0] if owner_info else None
         if not intake_date and owner_info and owner_info[1]:
             intake_date = owner_info[1]
+        # In Edura_ Sales_MKT_HỌP 2026 (`Báo cáo. Contacts phát sinh_JLPT`), column B (`Ngày nhận cts`)
+        # is blank for most JLPT rows and Sale reports filter on column E (`Ngày phát sinh CTS`).
+        if not intake_date and mkt_date:
+            intake_date = mkt_date
 
         ref_date = mkt_date or intake_date
         if min_date_cutoff and ref_date and ref_date < min_date_cutoff:
@@ -1286,13 +1303,23 @@ def normalize_edura_jlpt_sale(
                 "evidence": "JLPT_SALE:Tong_JLPT",
             })
         if level_short in ("C3", "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"):
-            level_events.append({
-                "contact_key": ckey,
-                "level_code": level_short,
-                "event_kind": "observed_snapshot_change",
-                "occurred_at": None,
-                "evidence": f"JLPT_SALE:Tong_JLPT:{level_raw or level_short}"[:250],
-            })
+            # Mirror `Báo cáo. Contacts phát sinh_JLPT` R14..R21 cumulative snapshot funnel (L2..L6)
+            # using observed_snapshot_change (occurred_at=None) so historical milestone dates are never fabricated.
+            funnel_order = ("L2", "L3", "L4", "L5", "L6")
+            if level_short in funnel_order:
+                upto = funnel_order[: funnel_order.index(level_short) + 1]
+            elif level_short in ("L7", "L8"):
+                upto = (*funnel_order, level_short)
+            else:
+                upto = (level_short,)
+            for lvl_code in upto:
+                level_events.append({
+                    "contact_key": ckey,
+                    "level_code": lvl_code,
+                    "event_kind": "observed_snapshot_change",
+                    "occurred_at": None,
+                    "evidence": f"JLPT_SALE:Tong_JLPT:{level_raw or level_short}"[:250],
+                })
         if tracking and tracking not in tracking_seen:
             tracking_seen[tracking] = classify_ad_name(tracking)
 
