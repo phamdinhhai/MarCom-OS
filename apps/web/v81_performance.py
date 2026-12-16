@@ -44,7 +44,7 @@ RATIOS = {
 }
 ADS_METRICS = frozenset(finalize_metrics(_new_bucket())) - {"currencies", "currency"}
 METRICS = ADS_METRICS | {
-    "c1", "c2", "c2b", "c3", "c3_per_day", *LEVELS, *RATIOS, "c3_per_c2b", "c3_per_c2", "c2_per_c1",
+    "c1", "c1_account", "c2", "c2b", "c3", "c3_per_day", *LEVELS, *RATIOS, "c3_per_c2b", "c3_per_c2", "c2_per_c1",
     "paid_any", "cohort_revenue", "cohort_pl_pct", "collected_revenue", "attributed_revenue", "unattributed_revenue", "pl_pct", "business_roas",
     "l4_event", "l6_event", "l8_event", "paid_any_event", "l4_event_per_c3", "l8_event_per_c3", "l8_event_per_l4_event",
     "arpu_paid", "arpu_full", "arpu_c3", "arpu_event",
@@ -52,12 +52,12 @@ METRICS = ADS_METRICS | {
     *(f"cost_per_{key}" for key in LEVELS),
 }
 DEFAULT_COLUMNS = (
-    "collected_revenue", "spend", "pl_pct", "arpu_paid", "l8", "l6", "l4", "c3", "c2b", "c2", "c1",
+    "collected_revenue", "spend", "pl_pct", "arpu_paid", "l8", "l6", "l4", "c3", "c2b", "c2", "c1", "c1_account",
     "l8_per_c3", "l8_per_l6", "l6_per_l4", "l4_per_c3", "c3_per_c2b", "c2_per_c1", "cost_per_c2b", "cost_per_c3",
 )
 EXPORT_COLUMN_LABELS = {
     **DIMENSIONS,
-    "c1": "C1 (Reach)", "c2": "C2 (Click)", "c2b": "C2B (Tin nhắn)", "c3": "C3 (Contact Marketing)",
+    "c1": "C1 · Reach (cộng Ads)", "c1_account": "C1 · Reach (cấp TK)", "c2": "C2 (Click)", "c2b": "C2B (Tin nhắn)", "c3": "C3 (Contact Marketing)",
     "c3_per_day": "C3/ngày",
     **{key: key.upper() for key in LEVELS},
     "paid_any": "Khách đã thanh toán", "collected_revenue": "DT lũy kế (theo ngày thanh toán)",
@@ -834,6 +834,8 @@ def _money_total(parts):
 class _Bucket:
     def __init__(self):
         self.ads = _new_bucket()
+        self.ad_reach = _new_bucket()
+        self.account_reach = _new_bucket()
         self.spend_days = defaultdict(set)
         self.missing_spend_days = defaultdict(set)
         self.ads_keys = set()
@@ -849,6 +851,11 @@ class _Bucket:
         self.missing_ads = 0
         self.unattributed = defaultdict(float)
         self.event_contacts = {"l4": set(), "l6": set(), "l8": set(), "paid_any": set()}
+
+    def add_reach(self, level: str, row: dict):
+        """Accumulate dedicated ad-level reach (c1) or account-level reach (c1_account) independently."""
+        target = self.ad_reach if level == "ad" else self.account_reach
+        _accumulate(target, row)
 
     def add(self, event):
         kind, day, dims, row = event
@@ -972,12 +979,23 @@ def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms,
     messages_observed = counts["message_rows"] > 0
     marketing = scope == "marketing"
     metrics.update({key: counts[key] if contacts_observed else None for key in LEVELS})
+    c1_ad_val = (
+        finalize_metrics(bucket.ad_reach)["reach"]
+        if bucket.ad_reach["row_count"] > 0
+        else metrics["reach"]
+    )
+    c1_acct_val = (
+        finalize_metrics(bucket.account_reach)["reach"]
+        if bucket.account_reach["row_count"] > 0
+        else None
+    )
     metrics.update(
         c3=counts["contacts"] if marketing and contacts_observed else None,
         c2b=counts["c2b"] if messages_observed else None,
-        c1=metrics["reach"] if ads_supported else None,
+        c1=c1_ad_val if ads_supported else None,
+        c1_account=c1_acct_val if ads_supported else None,
         c2=metrics["clicks"] if ads_supported else None,
-        c1_is_daily_sum=bool(ads_supported and metrics["reach"] is not None and bucket.ads["row_count"] > 1),
+        c1_is_daily_sum=bool(ads_supported and c1_ad_val is not None and (bucket.ad_reach["row_count"] > 1 or bucket.ads["row_count"] > 1)),
         paid_any=counts["paid_any"] if contacts_observed else None,
         collected_revenue=_money_total(bucket.period),
         cohort_revenue=_money_total(bucket.cohort),
@@ -1228,10 +1246,24 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
         eligible = [event for event in inputs[write_scope] if matches(event[2])]
         buckets = defaultdict(_Bucket)
         aggregate_events = []
+        ad_reach_events = []
+        account_reach_events = []
+        allow_account_reach = ads_supported and fields <= {"platform", "account"}
         for event in eligible:
             if fact_allowed(event, fields, basis):
                 buckets[_identity(event[2], groups)].add(event)
                 aggregate_events.append(event)
+            # Populate both independent C1 fields regardless of primary spend basis:
+            # - c1 (C1 cộng Ads): always summed from ad-level daily rows
+            # - c1_account (C1 cấp TK): populated from account-level daily rows at Overview/Platform/Account grain
+            if ads_supported and event[0] == "ads":
+                elvl = event[3].get("entity_level")
+                if elvl == "ad":
+                    buckets[_identity(event[2], groups)].add_reach("ad", event[3])
+                    ad_reach_events.append(event)
+                elif elvl == "account" and allow_account_reach:
+                    buckets[_identity(event[2], groups)].add_reach("account", event[3])
+                    account_reach_events.append(event)
         if not groups:
             buckets[()]
         rows = []
@@ -1267,6 +1299,12 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
         for event in aggregate_events:
             if _identity(event[2], groups) in retained:
                 totals.add(event)
+        for event in ad_reach_events:
+            if _identity(event[2], groups) in retained:
+                totals.add_reach("ad", event[3])
+        for event in account_reach_events:
+            if _identity(event[2], groups) in retained:
+                totals.add_reach("account", event[3])
         take_all = bool(req.get("exportAll")) and req.get("mode") == "export"
         offset = (page - 1) * size if ordered else 0
         result = {

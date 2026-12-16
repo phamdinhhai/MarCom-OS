@@ -188,7 +188,8 @@ export function composeMarketingMetrics(mode: MarketingTimeMode, bands: Marketin
 
 export const MKT_SHORT_LABELS: Record<string, string> = {
   spend: 'Chi phí',
-  c1: 'C1',
+  c1: 'C1 (cộng Ads)',
+  c1_account: 'C1 (cấp TK)',
   cost_per_c1_cpm: 'Giá C1 (CPM)',
   c2: 'C2',
   cost_per_c2: 'Giá C2',
@@ -221,8 +222,9 @@ export const MKT_SHORT_LABELS: Record<string, string> = {
 
 const MKT_COL_TOOLTIPS: Record<string, string> = {
   spend: 'Chi phí quảng cáo từ nền tảng Meta Ads / TikTok Ads trong kỳ lọc',
-  c1: 'C1 (Reach) lấy từ Meta/TikTok theo quy ước ADR-0013',
-  cost_per_c1_cpm: 'Giá C1 (CPM) = Chi phí / C1 × 1.000 (theo công thức BC MKT TT)',
+  c1: 'C1 · Reach (cộng Ads): cộng dồn Reach từ cấp Quảng cáo theo ngày — dùng làm mẫu số chuẩn cho Giá C1 (CPM) và C2/C1.',
+  c1_account: 'C1 · Reach (cấp TK): Reach lấy ở cấp Tài khoản theo ngày (đã khử trùng người xem giữa các quảng cáo trong cùng 1 tài khoản).',
+  cost_per_c1_cpm: 'Giá C1 (CPM) = Chi phí / C1 (cộng Ads) × 1.000 (theo công thức BC MKT TT)',
   c2: 'C2 (Click) theo định nghĩa click đã duyệt từ nền tảng Ads',
   cost_per_c2: 'Giá C2 = Chi phí / C2',
   c2b: 'C2B: Số lượt tin nhắn phát sinh thực tế theo sheet C2B Marketing',
@@ -383,7 +385,6 @@ export function SaleScopeSelect({ value, change }: { value: Scope; change: (valu
 }
 
 export function BusinessSummary({ summary, metrics }: { summary?: BusinessReport['summary']; metrics: string[] }) {
-  const c1Basis = (summary?.coverage as { c1Basis?: string | null } | undefined)?.c1Basis ?? null;
   return (
     <div className="business-summary">
       {Object.entries(METRIC_CATEGORIES).map(([category, items]) => {
@@ -394,17 +395,17 @@ export function BusinessSummary({ summary, metrics }: { summary?: BusinessReport
             <h3>{category}</h3>
             <dl>
               {selected.map((key) => {
-                const tip = key === 'c1' && c1Basis
-                  ? (c1Basis === 'account'
-                    ? 'C1 (Reach) lấy ở cấp Tài khoản theo ngày — đã khử trùng người xem giữa các quảng cáo trong cùng 1 tài khoản.'
-                    : 'C1 (Reach) cộng dồn từ cấp Quảng cáo theo ngày — 1 người xem nhiều quảng cáo được đếm ở từng quảng cáo nên tổng sẽ lớn hơn C1 cấp Tài khoản.')
-                  : metricExplanation(key, summary);
+                const tip = key === 'c1'
+                  ? 'C1 · Reach (cộng Ads): cộng dồn Reach từ cấp Quảng cáo theo ngày — dùng làm mẫu số chuẩn cho Giá C1 (CPM) và C2/C1.'
+                  : key === 'c1_account'
+                    ? 'C1 · Reach (cấp TK): Reach lấy ở cấp Tài khoản theo ngày — đã khử trùng người xem giữa các quảng cáo trong cùng 1 tài khoản (chỉ áp dụng ở Tổng quan, Kênh và Tài khoản).'
+                    : metricExplanation(key, summary);
                 const plDenom = key === 'pl_pct' ? summary?.metricMeta?.plDenominator : undefined;
                 const currency = typeof summary?.currency === 'string' ? summary.currency : 'VND';
                 return (
                   <div key={key} title={tip}>
                     <dt>
-                      <span>{businessMetricLabel(key, { c1Basis })}</span>
+                      <span>{businessMetricLabel(key)}</span>
                       {tip && <span className="metric-info-dot" aria-label={tip}>ⓘ</span>}
                     </dt>
                     <dd>

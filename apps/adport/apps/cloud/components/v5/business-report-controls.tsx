@@ -472,17 +472,13 @@ export function BusinessTable({
           </th>
         )) : <th className="is-sticky-entity">Phạm vi</th>}
         {metrics.map((key, mIdx) => {
-          const blockC1Basis =
-            (block.summary?.coverage as { c1Basis?: string | null } | undefined)?.c1Basis
-            ?? (groupBy.some((g) => ['marketer', 'page', 'product', 'campaign', 'adset', 'ad', 'tracking'].includes(g)) ? 'ad' : 'account');
-          const c1ShortLabel = key === 'c1' ? (blockC1Basis === 'account' ? 'C1 (cấp TK)' : 'C1 (cộng Ads)') : undefined;
-          const c1Tip = key === 'c1'
-            ? (blockC1Basis === 'account'
-              ? 'C1 (Reach) lấy ở cấp Tài khoản theo ngày — đã khử trùng người xem giữa các quảng cáo trong cùng 1 tài khoản.'
-              : 'C1 (Reach) cộng dồn từ cấp Quảng cáo theo ngày — 1 người xem nhiều quảng cáo được đếm ở từng quảng cáo nên tổng sẽ lớn hơn C1 cấp Tài khoản.')
-            : undefined;
-          const label = key === 'c1' ? c1ShortLabel! : (columnLabels?.[key] ?? businessMetricLabel(key, { c1Basis: blockC1Basis }));
-          const tip = key === 'c1' ? c1Tip : columnTooltips?.[key];
+          const defaultTip = key === 'c1'
+            ? 'C1 · Reach (cộng Ads): cộng dồn Reach từ cấp Quảng cáo theo ngày — dùng làm mẫu số chuẩn cho Giá C1 (CPM) và C2/C1.'
+            : key === 'c1_account'
+              ? 'C1 · Reach (cấp TK): Reach lấy ở cấp Tài khoản theo ngày (đã khử trùng người xem giữa các quảng cáo trong cùng 1 tài khoản).'
+              : undefined;
+          const label = columnLabels?.[key] ?? businessMetricLabel(key);
+          const tip = columnTooltips?.[key] ?? defaultTip;
           const cls = groupStartIndices.has(mIdx) ? 'is-num is-group-start' : 'is-num';
           return (
             <th

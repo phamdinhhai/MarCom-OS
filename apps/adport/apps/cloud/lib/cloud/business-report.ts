@@ -71,7 +71,7 @@ export type BusinessReport = ReportBlock & {
 };
 
 const EXTRA_LABELS: Record<string, string> = {
-  spend: 'Chi phí', c1: 'C1 · Reach (cộng theo ngày)', reach: 'Reach', c2: 'C2 · Click',
+  spend: 'Chi phí', c1: 'C1 · Reach (cộng Ads)', c1_account: 'C1 · Reach (cấp TK)', reach: 'Reach', c2: 'C2 · Click',
   c2b: 'C2B · Tin nhắn', c3: 'C3 · Contact MKT', c3_per_day: 'C3/ngày',
   cost_per_c1_cpm: 'Giá C1 (CPM)', cost_per_c2: 'Giá C2', cost_per_c2b: 'Giá C2B', cost_per_c3: 'Giá C3',
   clicks: 'Tất cả lượt click', link_clicks: 'Lượt click liên kết',
@@ -91,7 +91,7 @@ export const MARKETING_RATIOS = ['l8_per_c3', 'l8_per_l6', 'l6_per_l4', 'l4_per_
 export const SALE_RATIOS = ['l2_per_l1', 'l4_per_l1', 'l5_per_l4', 'l6_per_l4', 'l8_per_l6', 'l8_per_l1'];
 export const METRIC_CATEGORIES = {
   'Tài chính': ['collected_revenue', 'cohort_revenue', 'attributed_revenue', 'spend', 'pl_pct', 'cohort_pl_pct', 'arpu_paid', 'arpu_full', 'arpu_event', 'arpu_c3', 'business_roas', 'unattributed_revenue'],
-  'Phễu Marketing': ['c1', 'c2', 'c2b', 'c3', 'c3_per_day'],
+  'Phễu Marketing': ['c1', 'c1_account', 'c2', 'c2b', 'c3', 'c3_per_day'],
   'Phễu Sale (theo ngày tạo C3)': LEVELS,
   'Phát sinh theo ngày lên level': ['l4_event', 'l6_event', 'l8_event', 'l4_event_per_c3', 'l8_event_per_c3', 'l8_event_per_l4_event'],
   'Hiệu quả chuyển đổi': [...new Set([...MARKETING_RATIOS, ...SALE_RATIOS, 'l2_per_c3', 'l8_per_l4'])],
@@ -101,12 +101,12 @@ export const METRIC_CATEGORIES = {
 export const REPORT_METRICS = Object.values(METRIC_CATEGORIES).flat();
 export const OVERVIEW_METRICS = [
   'collected_revenue', 'spend', 'pl_pct', 'arpu_paid',
-  'l8', 'l6', 'l4', 'c3', 'c2b', 'c2', 'c1',
+  'l8', 'l6', 'l4', 'c3', 'c2b', 'c2', 'c1', 'c1_account',
   ...MARKETING_RATIOS, 'cost_per_c2b', 'cost_per_c3',
 ];
 export const PRESETS: { name: string; scope: Scope; groupBy: Dimension[]; metrics: string[] }[] = [
   { name: 'Tổng quan quản trị', scope: 'marketing', groupBy: [], metrics: OVERVIEW_METRICS },
-  { name: 'Hiệu quả kênh', scope: 'marketing', groupBy: ['platform'], metrics: ['spend', 'c1', 'c2', 'c2b', 'c3', 'cost_per_c2b', 'cost_per_c3', 'l8', 'pl_pct'] },
+  { name: 'Hiệu quả kênh', scope: 'marketing', groupBy: ['platform'], metrics: ['spend', 'c1', 'c1_account', 'c2', 'c2b', 'c3', 'cost_per_c2b', 'cost_per_c3', 'l8', 'pl_pct'] },
   { name: 'Hiệu quả Marketing', scope: 'marketing', groupBy: ['marketer'], metrics: ['spend', 'c3', 'l4', 'l6', 'l8', 'collected_revenue', 'pl_pct'] },
   { name: 'Hiệu quả Sale', scope: 'sale_marketing', groupBy: ['sale'], metrics: [...LEVELS, ...SALE_RATIOS, 'collected_revenue', 'arpu_paid'] },
   { name: 'Hiệu quả Page', scope: 'marketing', groupBy: ['page'], metrics: ['spend', 'c2b', 'c3', 'l4', 'l8', 'pl_pct'] },
@@ -116,25 +116,11 @@ export const PRESETS: { name: string; scope: Scope; groupBy: Dimension[]; metric
   { name: 'Xu hướng', scope: 'marketing', groupBy: [], metrics: ['spend', 'collected_revenue', 'c3'] },
 ];
 
-export function businessMetricLabel(key: string, options?: { c1Basis?: 'account' | 'ad' | string | null }) {
-  if (key === 'c1') {
-    if (options?.c1Basis === 'account') return 'C1 · Reach (cấp TK)';
-    if (options?.c1Basis === 'ad') return 'C1 · Reach (cộng Ads)';
-  }
+export function businessMetricLabel(key: string) {
   if (EXTRA_LABELS[key]) return EXTRA_LABELS[key];
   if (key.startsWith('cost_per_l')) return `Giá ${key.slice(-2).toUpperCase()}`;
   if (key.includes('_per_') && /^[lc]\d/.test(key)) return key.replace('_per_', '/').toUpperCase();
   return adsMetricLabel(key, 'vi');
-}
-
-export function c1BasisTooltip(c1Basis?: 'account' | 'ad' | string | null): string | undefined {
-  if (c1Basis === 'account') {
-    return 'C1 (Reach) lấy ở cấp Tài khoản theo ngày — đã khử trùng người xem giữa các quảng cáo trong cùng 1 tài khoản.';
-  }
-  if (c1Basis === 'ad') {
-    return 'C1 (Reach) cộng dồn từ cấp Quảng cáo theo ngày — 1 người xem nhiều quảng cáo được đếm ở từng quảng cáo nên tổng sẽ lớn hơn C1 cấp Tài khoản.';
-  }
-  return undefined;
 }
 
 export function businessMetricUnit(key: string) {

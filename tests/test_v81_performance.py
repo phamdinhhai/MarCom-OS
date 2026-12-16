@@ -496,10 +496,11 @@ def test_bc_mkt_tt_excel_metric_parity_and_account_entity_labels():
     assert acct_row["dimensionLabels"]["account"] == "EDA91 (account)"
     assert acct_row["entityMeta"]["provider"] == "meta"
 
-    # Spend = 360_000, C1 (Reach across 2 days) = 300, C2 (Clicks across 2 days) = 40, C3 = 2 across 2 days
+    # Spend = 360_000, C1 (ad-sum) = 600, C1 (account) = 300, C2 (Clicks across 2 days) = 40, C3 = 2 across 2 days
     assert acct_row["spend"] == 360_000
-    assert acct_row["c1"] == 300
-    assert acct_row["cost_per_c1_cpm"] == pytest.approx(360_000 * 1000.0 / 300)
+    assert acct_row["c1"] == 600
+    assert acct_row["c1_account"] == 300
+    assert acct_row["cost_per_c1_cpm"] == pytest.approx(360_000 * 1000.0 / 600)
     assert acct_row["c2"] == 40
     assert acct_row["cost_per_c2"] == pytest.approx(360_000 / 40)
     assert acct_row["c3"] == 2
@@ -776,3 +777,30 @@ def test_reconciliation_ad_product_duplicate_prefix_and_vn_sale_accents():
 
     tracking_rep = _report(groupBy=["tracking"])
     assert any(r.get("tracking") != "unknown" and r.get("spend") and r.get("c3") for r in tracking_rep["rows"])
+
+
+def test_c1_ad_sum_and_c1_account_are_separate_fields_and_formulas_use_c1_ad_sum():
+    """Owner policy: c1 (C1 cộng Ads) and c1_account (C1 cấp TK) are 2 separate fields; CPM and C2/C1 use c1 (ad-sum)."""
+    def _custom(data):
+        # Set distinct account-level reach (3000) vs ad-level reach (5000) to verify separation & formula denominator
+        for f in data["v_ad_fact_daily"]:
+            if f["entity_level"] == "account":
+                f["reach"] = 3000
+                f["spend"] = 500_000
+                f["clicks"] = 50
+            elif f["entity_level"] == "ad":
+                f["reach"] = 5000
+                f["spend"] = 500_000
+                f["clicks"] = 50
+
+    ov = _report(customize=_custom, filters={"platform": ["meta"]}, groupBy=[])
+    s = ov["summary"]
+    assert s["c1"] != s["c1_account"]
+    assert s["c1_account"] is not None and s["c1"] > s["c1_account"]
+    assert s["cost_per_c1_cpm"] == pytest.approx(s["spend"] * 1000.0 / s["c1"])
+    assert s["c2_per_c1"] == pytest.approx(s["c2"] / s["c1"])
+
+    # Sub-account breakdown (marketer): c1 populated, c1_account is None
+    mkt = _report(customize=_custom, filters={"platform": ["meta"]}, groupBy=["marketer"])
+    assert mkt["summary"]["c1"] == s["c1"]
+    assert mkt["summary"]["c1_account"] is None
