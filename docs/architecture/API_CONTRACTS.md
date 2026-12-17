@@ -81,4 +81,6 @@ Link evidence carries the referenced source, match method and observation time. 
 
 ## Reach trong báo cáo quảng cáo V5
 
-`/reporting/v5/query` trả `reach` là tổng Reach theo ngày của các bản ghi trong phạm vi yêu cầu. Trường `reach_daily_sum` là bí danh tương thích. Tệp CSV/XLSX quy về một cột. Xem [ADR 0013](../adr/0013-reach-daily-sum.md).
+`/reporting/v5/query` trả `reach` từ các bản ghi theo quảng cáo và ngày trong phạm vi yêu cầu. `reach_daily_sum` là bí danh tương thích. Báo cáo V8.1 trả một chỉ số C1 từ cùng cấp dữ liệu. Giá C1 và C2/C1 sử dụng C1. Tệp CSV/XLSX quy về một cột. [ADR-0019](../adr/0019-dashboard-ads-priority-c1-and-pie-charts.md)
+
+Nội dung quảng cáo yêu cầu `entityLevel: "ad"` và `includeCreativeDetails: true` để đọc tài sản sáng tạo liên kết cùng quảng cáo. `attributed_revenue` là doanh thu thực thu đã gán, `business_roas` là doanh thu đó chia cho chi phí của quảng cáo trong kỳ. Thiếu dữ liệu cho phép tính hoặc chi phí bằng 0 trả `null`.

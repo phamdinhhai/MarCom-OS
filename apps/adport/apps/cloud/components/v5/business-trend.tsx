@@ -27,6 +27,7 @@ import {
 } from '@/lib/cloud/business-report';
 import type { KpiEvaluation, KpiEvaluations } from './kpi-value';
 import { BusinessMetricPicker } from './business-report-controls';
+import { BusinessShareChart } from './business-share-chart';
 
 export type TrendConfig = {
   grain: Grain;
@@ -414,7 +415,44 @@ export function BusinessTrend({
           ))}
         </div>
       )}
+      {splitDim && visible.length > 0 && ADDITIVE_METRICS.has(activeMetrics[0] ?? '') && (
+        <BreakdownPiePanel series={visible} metric={activeMetrics[0] ?? 'spend'} dimension={splitDim} />
+      )}
     </section>
+  );
+}
+
+function BreakdownPiePanel({
+  series,
+  metric,
+  dimension,
+}: {
+  series: SeriesItem[];
+  metric: string;
+  dimension: Dimension;
+}) {
+  const currency = new Set<string>();
+  const data = series.map((item) => {
+    const points = Array.from(item.points.values());
+    let total: number | null = points.length ? 0 : null;
+    for (const point of points) {
+      if (businessMetricUnit(metric) === 'VND' && typeof point.currency === 'string') currency.add(point.currency);
+      const value = point[metric];
+      if (total === null || typeof value !== 'number' || !Number.isFinite(value)) {
+        total = null;
+        break;
+      }
+      total += value;
+    }
+    return { name: item.label, value: total, color: item.color };
+  });
+  return (
+    <BusinessShareChart
+      title={`Cơ cấu ${businessMetricLabel(metric)} theo ${DIMENSIONS[dimension]} (nhóm đang hiển thị)`}
+      metric={metric}
+      slices={currency.size > 1 ? [] : data}
+      currency={Array.from(currency)[0]}
+    />
   );
 }
 

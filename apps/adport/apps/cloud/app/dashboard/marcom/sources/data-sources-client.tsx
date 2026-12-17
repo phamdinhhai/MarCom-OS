@@ -884,7 +884,7 @@ export function DataSourcesClient({
                     {coverage.trackingCodes.confirmed.toLocaleString('vi-VN')} / {coverage.trackingCodes.total.toLocaleString('vi-VN')}
                   </div>
                   <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                    Chính xác: {coverage.trackingCodes.exactMapped} · Mơ hồ: {coverage.trackingCodes.ambiguousSuggested} · Chưa map: {coverage.trackingCodes.unmapped}
+                    Chính xác: {coverage.trackingCodes.exactMapped} · Mơ hồ: {coverage.trackingCodes.ambiguousSuggested} · Khác: {coverage.trackingCodes.unmapped}
                   </div>
                 </div>
                 <div className="v5-kpi">
@@ -976,7 +976,7 @@ export function DataSourcesClient({
                       </td>
                       <td><PlatformBadge platform={row.provider} /></td>
                       <td style={{ fontSize: '0.78rem' }}>
-                        {row.ad_name ?? row.ad_id ?? row.campaign_id ?? <span style={{ color: '#94a3b8' }}>{tx('Chưa liên kết', 'Unlinked')}</span>}
+                        {row.ad_name ?? row.ad_id ?? row.campaign_id ?? <span style={{ color: '#94a3b8' }}>{tx('Khác', 'Other')}</span>}
                       </td>
                       <td>{tx('Bậc', 'Tier')} {row.match_tier} ({Math.round((row.confidence ?? 0) * 100)}%)</td>
                       <td style={{ fontSize: '0.78rem' }}>

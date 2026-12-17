@@ -19,9 +19,11 @@ import { ViDateInput } from '@/components/v5/vi-date-input';
 
 const COMPARE_METRICS = [
   ...REQUIRED_ADS_METRICS, 'impressions', 'ctr', 'cpc', 'cpm',
-  'conversions', 'cpa', 'roas', 'video_views', 'thruplay',
+  'conversions', 'cpa', 'attributed_revenue', 'business_roas', 'video_views', 'thruplay',
   'hook_rate', 'hold_rate', 'likes', 'comments', 'shares',
 ] as const;
+
+const ROAS_FORMULA = 'Doanh thu thực thu gán cho quảng cáo / Chi phí của cùng quảng cáo trong kỳ';
 
 export function CreativesClient({
   initialData,
@@ -48,7 +50,7 @@ export function CreativesClient({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadCreatives = useCallback(async () => {
+  const loadCreatives = useCallback(async (signal: AbortSignal) => {
     setLoading(true);
     setError(null);
     try {
@@ -57,9 +59,11 @@ export function CreativesClient({
         : [];
       const res = await fetch('/api/marcom/v5/query', {
         method: 'POST',
+        signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          entityLevel: 'creative',
+          entityLevel: 'ad',
+          includeCreativeDetails: true,
           platforms: platform === 'all' ? ['meta', 'tiktok'] : [platform],
           accountIds: accountId ? [accountId] : [],
           dateRange: { from: dateFrom, to: dateTo },
@@ -72,19 +76,23 @@ export function CreativesClient({
       });
       const body = (await res.json()) as V5QueryResponse & { error?: string };
       if (!res.ok) throw new Error(body.error ?? `Failed to load creatives (${res.status})`);
-      setData(body);
+      if (!signal.aborted) setData(body);
     } catch (err) {
-      setError(err instanceof Error ? err.message : tx("Không tải được mẫu quảng cáo.", "Failed to load creatives."));
+      if (!signal.aborted) setError(err instanceof Error ? err.message : tx("Không tải được mẫu quảng cáo.", "Failed to load creatives."));
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }, [platform, accountId, formatFilter, dateFrom, dateTo, search, sortField]);
 
   useEffect(() => {
+    const controller = new AbortController();
     const t = setTimeout(() => {
-      void loadCreatives();
+      void loadCreatives(controller.signal);
     }, 180);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
   }, [loadCreatives]);
 
   const rows = data?.rows ?? [];
@@ -204,7 +212,7 @@ export function CreativesClient({
             <option value="impressions">{tx("Lượt hiển thị cao nhất", "Sort: Impressions")}</option>
             <option value="ctr">{tx("CTR cao nhất", "Sort: Highest CTR")}</option>
             <option value="conversions">{tx("Chuyển đổi cao nhất", "Sort: Conversions")}</option>
-            <option value="roas">{tx("ROAS nền tảng cao nhất", "Sort: Platform ROAS")}</option>
+            <option value="business_roas">{tx("ROAS thực thu cao nhất", "Sort: Collected ROAS")}</option>
             <option value="hook_rate">{tx("Tỷ lệ xem mở đầu cao nhất", "Sort: Hook Rate")}</option>
           </select>
         </div>
@@ -251,10 +259,12 @@ export function CreativesClient({
               <tbody>
                 {COMPARE_METRICS.map((mk) => (
                   <tr key={mk}>
-                    <td><strong>{adsMetricLabel(mk, locale)}</strong></td>
+                    <td title={mk === 'business_roas' ? ROAS_FORMULA : undefined}>
+                      <strong>{mk === 'attributed_revenue' ? 'Doanh thu thực thu' : adsMetricLabel(mk, locale)}</strong>
+                    </td>
                     {comparedRows.map((r) => (
                       <td key={`${r.provider}:${r.entity_id}:${mk}`} className="is-num">
-                        {formatMetricValue(mk, r[mk] as number | null | undefined, r.currency, locale)}
+                        {formatMetricValue(mk === 'attributed_revenue' ? 'collected_revenue' : mk, r[mk] as number | null | undefined, r.currency, locale)}
                       </td>
                     ))}
                   </tr>
@@ -303,7 +313,7 @@ export function CreativesClient({
                     </p>
                   )}
                   <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                    {cr.account_name} · {cr.associated_ads_count ?? 1} {tx('quảng cáo', 'ads')}
+                    {cr.account_name} · {cr.entity_id}
                     {cr.creative_cta ? ` · CTA: ${cr.creative_cta}` : ''}
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginTop: 4, paddingTop: 8, borderTop: '1px solid #f1f5f9', fontSize: '0.76rem' }}>
@@ -330,8 +340,12 @@ export function CreativesClient({
                       <strong>{formatMetricValue('hook_rate', cr.hook_rate as number | null, cr.currency, locale)}</strong>
                     </div>
                     <div>
-                      <div style={{ color: '#64748b', fontSize: '0.68rem' }}>ROAS</div>
-                      <strong>{formatMetricValue('roas', cr.roas as number | null, cr.currency, locale)}</strong>
+                      <div style={{ color: '#64748b', fontSize: '0.68rem' }}>Doanh thu thực thu</div>
+                      <strong>{formatMetricValue('collected_revenue', cr.attributed_revenue as number | null, cr.currency, locale)}</strong>
+                    </div>
+                    <div title={ROAS_FORMULA}>
+                      <div style={{ color: '#64748b', fontSize: '0.68rem' }}>ROAS thực thu</div>
+                      <strong>{formatMetricValue('business_roas', cr.business_roas as number | null, cr.currency, locale)}</strong>
                     </div>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
@@ -359,7 +373,6 @@ export function CreativesClient({
                 <th>{tx("Mẫu quảng cáo", "Creative")}</th>
                 <th>{tx("Nền tảng", "Platform")}</th>
                 <th>{tx("Định dạng", "Format")}</th>
-                <th className="is-num">{tx("Quảng cáo", "Ads")}</th>
                 {REQUIRED_ADS_METRICS.map((key) => (
                   <th key={key} className="is-num" title={METRIC_MAP[key]?.description}>{adsMetricLabel(key, locale)}</th>
                 ))}
@@ -368,7 +381,8 @@ export function CreativesClient({
                 <th className="is-num">{tx("Chuyển đổi", "Conv.")}</th>
                 <th className="is-num">CPA</th>
                 <th className="is-num">Hook %</th>
-                <th className="is-num">ROAS</th>
+                <th className="is-num">Doanh thu thực thu</th>
+                <th className="is-num" title={ROAS_FORMULA}>ROAS thực thu</th>
               </tr>
             </thead>
             <tbody>
@@ -390,7 +404,6 @@ export function CreativesClient({
                     </td>
                     <td><PlatformBadge platform={cr.provider} /></td>
                     <td>{cr.ad_format ?? '—'}</td>
-                    <td className="is-num">{cr.associated_ads_count ?? 1}</td>
                     {REQUIRED_ADS_METRICS.map((key) => (
                       <td key={key} className="is-num">{formatMetricValue(key, cr[key] as number | null, cr.currency, locale)}</td>
                     ))}
@@ -399,7 +412,8 @@ export function CreativesClient({
                     <td className="is-num">{formatMetricValue('conversions', cr.conversions as number | null, cr.currency, locale)}</td>
                     <td className="is-num">{formatMetricValue('cpa', cr.cpa as number | null, cr.currency, locale)}</td>
                     <td className="is-num">{formatMetricValue('hook_rate', cr.hook_rate as number | null, cr.currency, locale)}</td>
-                    <td className="is-num">{formatMetricValue('roas', cr.roas as number | null, cr.currency, locale)}</td>
+                    <td className="is-num">{formatMetricValue('collected_revenue', cr.attributed_revenue as number | null, cr.currency, locale)}</td>
+                    <td className="is-num">{formatMetricValue('business_roas', cr.business_roas as number | null, cr.currency, locale)}</td>
                   </tr>
                 );
               })}

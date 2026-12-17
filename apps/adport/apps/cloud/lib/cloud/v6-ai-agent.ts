@@ -679,7 +679,7 @@ const V6_AGENT_TOOLS: ToolDefinition[] = [
   },
   {
     name: 'ui_navigate',
-    description: 'Offer a direct navigation action to a MarCom OS screen (/dashboard/marcom, /dashboard/marcom/reports/marketing, /dashboard/marcom/reports/sale, /dashboard/marcom/reports/cohort, /dashboard/marcom/reports/revenue, /dashboard/marcom/reports/saved, /dashboard/marcom/explorer, /dashboard/marcom/creatives, /dashboard/marcom/optimization, /dashboard/marcom/sources, /dashboard/marcom/sync, /dashboard/marcom/settings).',
+    description: 'Offer a direct navigation action to a MarCom OS screen (/dashboard/marcom, /dashboard/marcom/reports/marketing, /dashboard/marcom/reports/sale, /dashboard/marcom/reports/cohort, /dashboard/marcom/reports/revenue, /dashboard/marcom/explorer, /dashboard/marcom/creatives, /dashboard/marcom/optimization, /dashboard/marcom/sources, /dashboard/marcom/sync, /dashboard/marcom/settings).',
     parameters: {
       type: 'object',
       properties: {
@@ -732,7 +732,6 @@ const ALLOWED_UI_PATHS = new Set([
   '/dashboard/marcom/reports/sale',
   '/dashboard/marcom/reports/cohort',
   '/dashboard/marcom/reports/revenue',
-  '/dashboard/marcom/reports/saved',
   '/dashboard/marcom/explorer',
   '/dashboard/marcom/creatives',
   '/dashboard/marcom/bi',

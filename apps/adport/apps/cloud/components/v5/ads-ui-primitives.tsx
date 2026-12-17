@@ -52,7 +52,8 @@ const STATUS_LABELS_VI: Record<string, string> = {
   FAILED: 'Thất bại',
   BLOCKED_READ_ONLY: 'Chặn · Chỉ đọc',
   PENDING: 'Đang chờ',
-  UNKNOWN: 'Chưa rõ',
+  UNKNOWN: 'Khác',
+  UNMAPPED: 'Khác',
 };
 
 export function StatusBadge({ status }: { status?: string | null }) {

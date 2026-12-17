@@ -43,6 +43,7 @@ import {
   type TableColumnGroup,
 } from './business-report-controls';
 import { BusinessTrend, DEFAULT_TREND } from './business-trend';
+import { BusinessShareChart } from './business-share-chart';
 import { UnifiedFilterBar } from './unified-filter-bar';
 import { SelectionActionBar } from './selection-action-bar';
 
@@ -188,8 +189,7 @@ export function composeMarketingMetrics(mode: MarketingTimeMode, bands: Marketin
 
 export const MKT_SHORT_LABELS: Record<string, string> = {
   spend: 'Chi phí',
-  c1: 'C1 (cộng Ads)',
-  c1_account: 'C1 (cấp TK)',
+  c1: 'C1',
   cost_per_c1_cpm: 'Giá C1 (CPM)',
   c2: 'C2',
   cost_per_c2: 'Giá C2',
@@ -222,9 +222,8 @@ export const MKT_SHORT_LABELS: Record<string, string> = {
 
 const MKT_COL_TOOLTIPS: Record<string, string> = {
   spend: 'Chi phí quảng cáo từ nền tảng Meta Ads / TikTok Ads trong kỳ lọc',
-  c1: 'C1 · Reach (cộng Ads): cộng dồn Reach từ cấp Quảng cáo theo ngày — dùng làm mẫu số chuẩn cho Giá C1 (CPM) và C2/C1.',
-  c1_account: 'C1 · Reach (cấp TK): Reach lấy ở cấp Tài khoản theo ngày (đã khử trùng người xem giữa các quảng cáo trong cùng 1 tài khoản).',
-  cost_per_c1_cpm: 'Giá C1 (CPM) = Chi phí / C1 (cộng Ads) × 1.000 (theo công thức BC MKT TT)',
+  c1: 'C1 · Reach từ cấp quảng cáo theo ngày — dùng làm mẫu số chuẩn cho Giá C1 (CPM) và C2/C1.',
+  cost_per_c1_cpm: 'Giá C1 (CPM) = Chi phí / C1 × 1.000 (theo công thức BC MKT TT)',
   c2: 'C2 (Click) theo định nghĩa click đã duyệt từ nền tảng Ads',
   cost_per_c2: 'Giá C2 = Chi phí / C2',
   c2b: 'C2B: Số lượt tin nhắn phát sinh thực tế theo sheet C2B Marketing',
@@ -291,7 +290,7 @@ function metricExplanation(key: string, summary?: ReportRow): string | undefined
     }
     return 'Tỷ lệ giao nhau các contact có bằng chứng đồng thời cả hai mốc trong kỳ.';
   }
-  if (key === 'c1') return 'C1 (Reach) lấy Reach cộng theo ngày từ Meta/TikTok (ADR-0013), chưa loại trùng người xem giữa nhiều ngày.';
+  if (key === 'c1') return 'C1 cộng lượt tiếp cận theo quảng cáo và ngày. Một người có thể được tính nhiều lần.';
   if (key === 'arpu_paid') return 'ARPU tính trên nhóm khách hàng đã phát sinh thanh toán trong cohort.';
   if (key === 'c3_per_c2b') return 'Tỷ số giữa số C3 duy nhất và số lượt nhắn C2B trong kỳ (hai phép đếm độc lập).';
   return undefined;
@@ -320,11 +319,15 @@ export function useBusinessReport(payload: object | null, revision = 0, debounce
           Object.fromEntries(
             Object.entries(parsed.filterOptions ?? {}).map(([field, values]) => [
               field,
-              values.map((value) =>
-                typeof value === 'string'
-                  ? { value, label: parsed.filterLabels?.[field as Dimension]?.[value] ?? dimensionLabel(field as Dimension, { [field]: value }) }
-                  : value,
-              ),
+              values.map((value) => {
+                const option = typeof value === 'string'
+                  ? { value, label: parsed.filterLabels?.[field as Dimension]?.[value] ?? value }
+                  : value;
+                return {
+                  ...option,
+                  label: dimensionLabel(field as Dimension, { [field]: option.value, dimensionLabels: { [field]: option.label } }),
+                };
+              }),
             ]),
           ),
         );
@@ -396,10 +399,8 @@ export function BusinessSummary({ summary, metrics }: { summary?: BusinessReport
             <dl>
               {selected.map((key) => {
                 const tip = key === 'c1'
-                  ? 'C1 · Reach (cộng Ads): cộng dồn Reach từ cấp Quảng cáo theo ngày — dùng làm mẫu số chuẩn cho Giá C1 (CPM) và C2/C1.'
-                  : key === 'c1_account'
-                    ? 'C1 · Reach (cấp TK): Reach lấy ở cấp Tài khoản theo ngày — đã khử trùng người xem giữa các quảng cáo trong cùng 1 tài khoản (chỉ áp dụng ở Tổng quan, Kênh và Tài khoản).'
-                    : metricExplanation(key, summary);
+                  ? 'C1 · Reach từ cấp quảng cáo theo ngày — dùng làm mẫu số chuẩn cho Giá C1 (CPM) và C2/C1.'
+                  : metricExplanation(key, summary);
                 const plDenom = key === 'pl_pct' ? summary?.metricMeta?.plDenominator : undefined;
                 const currency = typeof summary?.currency === 'string' ? summary.currency : 'VND';
                 return (
@@ -758,7 +759,7 @@ export function MarketingAdsTablesSection({
               <div className="mkt-ads-entity-main">
                 {prov === 'meta' && <span className="mkt-plat-pill is-meta">Meta</span>}
                 {prov === 'tiktok' && <span className="mkt-plat-pill is-tiktok">TikTok</span>}
-                <span className="mkt-ads-entity-name">{isUnmapped ? 'Contact / DT chưa gắn ID Ads' : label}</span>
+                <span className="mkt-ads-entity-name" title={isUnmapped ? 'Contact và doanh thu chưa có liên kết quảng cáo đã xác minh' : undefined}>{label}</span>
                 {!isUnmapped && activeTabMeta.childTab && (
                   <button
                     type="button"
@@ -1077,7 +1078,7 @@ function RevenuePanel({
         <div>
           <h2>Doanh thu &amp; Đối soát phân bổ (2 trục độc lập)</h2>
           <p className="business-section-hint">
-            Chọn độc lập Góc nhìn thời gian (Ngày thanh toán vs Ngày tạo C3) và Phạm vi doanh thu (Tất cả / Đã gán Ads xác thực / Chưa liên kết) — không cộng gộp dòng tiền theo ngày thu với doanh thu cohort.
+            Chọn góc nhìn thời gian và phạm vi doanh thu để đối soát.
           </p>
         </div>
         <div className="business-inline" style={{ flexWrap: 'wrap', gap: 10 }}>
@@ -1097,7 +1098,7 @@ function RevenuePanel({
               Đã gán Ads xác thực
             </button>
             <button type="button" role="tab" aria-selected={attrScope === 'unmapped'} className={attrScope === 'unmapped' ? 'is-active' : undefined} onClick={() => setAttrScope('unmapped')}>
-              Chưa liên kết Ads
+              Khác
             </button>
           </div>
         </div>
@@ -1123,7 +1124,7 @@ function RevenuePanel({
               <dd>{formatMetricValue('spend', mappedAdsTotal, 'VND', 'vi')}</dd>
             </div>
             <div>
-              <dt>Chưa liên kết Ads (giữ riêng)</dt>
+              <dt>Khác</dt>
               <dd>{formatMetricValue('spend', unmappedPaymentTotal, 'VND', 'vi')}</dd>
             </div>
           </dl>
@@ -1132,6 +1133,8 @@ function RevenuePanel({
 
       {timeAxis === 'payment_date' && attrScope !== 'attributed_verified' && byPaymentDate.length > 0 && (
         <div style={{ marginTop: 14 }}>
+          <BusinessShareChart title="Cơ cấu thực thu theo sản phẩm" metric="collected_revenue"
+            slices={byPaymentDate.map((row) => ({ name: dimensionLabel('product', row), value: row.amount }))} />
           <h3 className="business-sub-title">Thực thu theo ngày thanh toán · Sản phẩm</h3>
           <div className="v5-table-wrap business-table">
             <table className="v5-table">
@@ -1146,7 +1149,7 @@ function RevenuePanel({
               <tbody>
                 {byPaymentDate.map((p, idx) => (
                   <tr key={String(p.product ?? idx)}>
-                    <th scope="row">{String(p.product ?? 'Chưa xác định').toUpperCase()}</th>
+                    <th scope="row">{dimensionLabel('product', p)}</th>
                     <td className="is-num">{typeof p.transactions === 'number' ? p.transactions.toLocaleString('vi-VN') : '—'}</td>
                     <td className="is-num">{typeof p.uniquePayers === 'number' ? p.uniquePayers.toLocaleString('vi-VN') : '—'}</td>
                     <td className="is-num">{formatMetricValue('spend', typeof p.amount === 'number' ? p.amount : null, 'VND', 'vi')}</td>
@@ -1169,7 +1172,7 @@ function RevenuePanel({
                   <tbody>
                     {byMarketer.slice(0, 12).map((r, i) => (
                       <tr key={String(r.marketer ?? i)}>
-                        <th scope="row">{String(r.marketer ?? 'Chưa xác định')}</th>
+                        <th scope="row">{dimensionLabel('marketer', r)}</th>
                         <td className="is-num">{typeof r.transactions === 'number' ? r.transactions.toLocaleString('vi-VN') : '—'}</td>
                         <td className="is-num">{formatMetricValue('spend', typeof r.amount === 'number' ? r.amount : null, 'VND', 'vi')}</td>
                       </tr>
@@ -1188,7 +1191,7 @@ function RevenuePanel({
                   <tbody>
                     {bySale.slice(0, 12).map((r, i) => (
                       <tr key={String(r.sale ?? i)}>
-                        <th scope="row">{String(r.sale ?? 'Chưa xác định')}</th>
+                        <th scope="row">{dimensionLabel('sale', r)}</th>
                         <td className="is-num">{typeof r.transactions === 'number' ? r.transactions.toLocaleString('vi-VN') : '—'}</td>
                         <td className="is-num">{formatMetricValue('spend', typeof r.amount === 'number' ? r.amount : null, 'VND', 'vi')}</td>
                       </tr>
@@ -1218,7 +1221,7 @@ function RevenuePanel({
               <tbody>
                 {byContactCohort.map((p, idx) => (
                   <tr key={String(p.product ?? idx)}>
-                    <th scope="row">{String(p.product ?? 'Chưa xác định').toUpperCase()}</th>
+                    <th scope="row">{dimensionLabel('product', p)}</th>
                     <td className="is-num">{typeof p.c3 === 'number' ? p.c3.toLocaleString('vi-VN') : '—'}</td>
                     <td className="is-num">{typeof p.paid_any === 'number' ? p.paid_any.toLocaleString('vi-VN') : '—'}</td>
                     <td className="is-num">{typeof p.l8 === 'number' ? p.l8.toLocaleString('vi-VN') : '—'}</td>
@@ -1233,7 +1236,7 @@ function RevenuePanel({
 
       {attrScope === 'unmapped' && (
         <div style={{ marginTop: 14, padding: '12px 14px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, color: '#92400e', fontSize: '0.84rem' }}>
-          <strong>Doanh thu chưa liên kết Ads ({formatMetricValue('spend', unmappedPaymentTotal, 'VND', 'vi')}):</strong> Phần học phí này chưa gắn mã tracking Ads xác thực nên được giữ tách biệt hoàn toàn, không tự gán ép vào chiến dịch.
+          <strong>Doanh thu khác ({formatMetricValue('spend', unmappedPaymentTotal, 'VND', 'vi')})</strong> là phần học phí chưa có liên kết quảng cáo đã xác minh.
         </div>
       )}
 

@@ -1223,7 +1223,7 @@ export function OptimizationV101Preview({
                   {(
                     [
                       ['Chi phí', (r: ReportRow) => fmtVnd(r.spend)],
-                      ['C1 (cộng Ads)', (r: ReportRow) => fmtNum(r.c1)],
+                      ['C1', (r: ReportRow) => fmtNum(r.c1)],
                       ['C2 (Click)', (r: ReportRow) => fmtNum(r.c2)],
                       ['C2B (Tin nhắn)', (r: ReportRow) => fmtNum(r.c2b)],
                       ['C3 (Contact MKT)', (r: ReportRow) => fmtNum(r.c3)],

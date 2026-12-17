@@ -3225,6 +3225,27 @@ button.business-chip.is-active { background: #fff7ed; border-color: #f97316; col
 .business-detail .v5-toolbar-group { margin-left: 0 !important; }
 .business-detail .v5-table-wrap { max-height: 34rem; }
 .business-chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 0.85rem; margin-top: 0.65rem; }
+.business-share-chart { margin-block: 0.65rem; }
+.business-share-body { display: grid; grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr); align-items: center; }
+.business-share-plot { min-width: 0; }
+.business-share-body ul, .overview-ad-list ul { list-style: none; margin: 0; padding: 0; }
+.business-share-body li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.4rem; align-items: baseline; padding-block: 0.25rem; font-size: 0.78rem; }
+.business-share-body li i { width: 0.55rem; height: 0.55rem; border-radius: 50%; }
+.business-share-body li span, .overview-ad-list-title a { overflow-wrap: anywhere; }
+.overview-ad-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr)); gap: 0.75rem; }
+.overview-ad-list { min-width: 0; padding: 0.75rem; border: 1px solid #bbf7d0; border-radius: 0.6rem; }
+.overview-ad-list[data-tone="bad"] { border-color: #fecaca; }
+.overview-ad-list h3 { margin: 0 0 0.25rem; font-size: 0.9rem; color: #166534; }
+.overview-ad-list[data-tone="bad"] h3 { color: #b91c1c; }
+.overview-ad-list p { margin: 0.25rem 0; font-size: 0.78rem; color: #475569; }
+.overview-ad-list li { border-top: 1px solid #e2e8f0; padding-block: 0.65rem; }
+.overview-ad-list-title { display: flex; justify-content: space-between; align-items: start; gap: 0.45rem; font-size: 0.82rem; font-weight: 600; }
+.overview-ad-list dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); gap: 0.35rem; margin: 0.45rem 0 0; font-size: 0.78rem; }
+.overview-ad-list dt { color: #475569; font-size: 0.72rem; }
+.overview-ad-list dd { margin: 0; font-weight: 600; }
+@media (max-width: 480px) {
+  .business-share-body { grid-template-columns: minmax(0, 1fr); }
+}
 .business-chart {
   min-width: 0;
   margin: 0;

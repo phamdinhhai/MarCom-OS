@@ -28,6 +28,7 @@ SAMPLE_ENTITIES = [
     {"provider": "meta", "account_id": "m1", "entity_level": "adset", "entity_id": "mas1", "name": "Broad VN 25-40", "status": "ACTIVE", "parent_campaign_id": "mc1", "parent_campaign_name": "Meta Lead Gen", "currency": "VND"},
     {"provider": "meta", "account_id": "m1", "entity_level": "ad", "entity_id": "mad1", "name": "Video Hook A", "status": "ACTIVE", "parent_campaign_id": "mc1", "parent_campaign_name": "Meta Lead Gen", "parent_adset_id": "mas1", "parent_adset_name": "Broad VN 25-40", "creative_id": "cr1", "ad_format": "VIDEO", "currency": "VND"},
     {"provider": "meta", "account_id": "m1", "entity_level": "ad", "entity_id": "mad2", "name": "Video Hook A Copy", "status": "ACTIVE", "parent_campaign_id": "mc1", "parent_campaign_name": "Meta Lead Gen", "parent_adset_id": "mas1", "parent_adset_name": "Broad VN 25-40", "creative_id": "cr1", "ad_format": "VIDEO", "currency": "VND"},
+    {"provider": "tiktok", "account_id": "t1", "entity_level": "ad", "entity_id": "tad1", "parent_campaign_id": "tc1", "currency": "VND"},
     {"provider": "meta", "account_id": "m1", "entity_level": "creative", "entity_id": "cr1", "name": "Master Video Creative 1", "status": "ACTIVE", "ad_format": "VIDEO", "creative_title": "Learn Fast", "creative_cta": "SIGN_UP", "currency": "VND"},
 ]
 
@@ -35,14 +36,16 @@ SAMPLE_FACTS = [
     # Account-level daily (two days for Meta -> tests non-additive Reach/Frequency!)
     {"provider": "meta", "account_id": "m1", "entity_level": "account", "entity_id": "m1", "report_date": "2026-12-05", "currency": "VND", "spend": 100000, "impressions": 10000, "reach": 8000, "frequency": 1.25, "clicks": 200, "conversions": 10, "conversion_value": 500000, "extra_metrics": {"video_views_3s": 3000}},
     {"provider": "meta", "account_id": "m1", "entity_level": "account", "entity_id": "m1", "report_date": "2026-12-06", "currency": "VND", "spend": 200000, "impressions": 30000, "reach": 20000, "frequency": 1.5, "clicks": 600, "conversions": 20, "conversion_value": 700000, "extra_metrics": {"video_views_3s": 9000}},
-    # Single day for TikTok -> single-grain reach preserved
+    # Single day for TikTok with distinct account and ad reach
     {"provider": "tiktok", "account_id": "t1", "entity_level": "account", "entity_id": "t1", "report_date": "2026-12-06", "currency": "VND", "spend": 500000, "impressions": 50000, "reach": 40000, "frequency": 1.25, "clicks": 1000, "conversions": 50, "conversion_value": None, "extra_metrics": {"video_views_2s": 15000}},
     # Campaign-level daily
     {"provider": "meta", "account_id": "m1", "entity_level": "campaign", "entity_id": "mc1", "report_date": "2026-12-06", "currency": "VND", "spend": 200000, "impressions": 30000, "reach": 20000, "clicks": 600, "conversions": 20, "conversion_value": 700000, "extra_metrics": {}},
     {"provider": "tiktok", "account_id": "t1", "entity_level": "campaign", "entity_id": "tc1", "report_date": "2026-12-06", "currency": "VND", "spend": 500000, "impressions": 50000, "reach": 40000, "clicks": 1000, "conversions": 50, "conversion_value": None, "extra_metrics": {}},
-    # Ad-level daily (two ads sharing creative cr1 -> tests creative rollup!)
-    {"provider": "meta", "account_id": "m1", "entity_level": "ad", "entity_id": "mad1", "report_date": "2026-12-06", "currency": "VND", "spend": 120000, "impressions": 20000, "clicks": 400, "conversions": 12, "conversion_value": 480000, "thruplay": 2000, "extra_metrics": {"video_views_3s": 6000}},
-    {"provider": "meta", "account_id": "m1", "entity_level": "ad", "entity_id": "mad2", "report_date": "2026-12-06", "currency": "VND", "spend": 80000, "impressions": 10000, "clicks": 200, "conversions": 8, "conversion_value": 220000, "thruplay": 1000, "extra_metrics": {"video_views_3s": 3000}},
+    # Ad reach differs from account reach. Meta's two ads share the same creative.
+    {"provider": "meta", "account_id": "m1", "entity_level": "ad", "entity_id": "mad1", "report_date": "2026-12-05", "currency": "VND", "reach": 9000},
+    {"provider": "tiktok", "account_id": "t1", "entity_level": "ad", "entity_id": "tad1", "report_date": "2026-12-06", "currency": "VND", "reach": 45000},
+    {"provider": "meta", "account_id": "m1", "entity_level": "ad", "entity_id": "mad1", "report_date": "2026-12-06", "currency": "VND", "spend": 120000, "impressions": 20000, "reach": 14000, "clicks": 400, "conversions": 12, "conversion_value": 480000, "thruplay": 2000, "extra_metrics": {"video_views_3s": 6000}},
+    {"provider": "meta", "account_id": "m1", "entity_level": "ad", "entity_id": "mad2", "report_date": "2026-12-06", "currency": "VND", "spend": 80000, "impressions": 10000, "reach": 8000, "clicks": 200, "conversions": 8, "conversion_value": 220000, "thruplay": 1000, "extra_metrics": {"video_views_3s": 3000}},
 ]
 
 
@@ -96,21 +99,21 @@ class V5ReportingTests(unittest.TestCase):
         )
         by_id = {r["entity_id"]: r for r in res["rows"]}
 
-        # Meta Reach sums both days. Frequency is only available at the daily grain.
+        # C1 sums ad-level reach across both days. Frequency is only available at the daily grain.
         meta = by_id["m1"]
         self.assertEqual(meta["spend"], 300000.0)
         self.assertEqual(meta["impressions"], 40000.0)
         self.assertEqual(meta["clicks"], 800.0)
-        self.assertEqual(meta["reach"], 28000.0)
+        self.assertEqual(meta["reach"], 31000.0)
         self.assertEqual(meta["reach_daily_sum"], meta["reach"])
         self.assertIsNone(meta["frequency"])
         self.assertAlmostEqual(meta["ctr"], 800.0 / 40000.0)
         self.assertAlmostEqual(meta["roas"], 1200000.0 / 300000.0)
         self.assertAlmostEqual(meta["hook_rate"], 12000.0 / 40000.0)
 
-        # TikTok had 1 single-grain row -> exact reach preserved, missing conversion_value stays None
+        # TikTok uses ad reach. Missing conversion_value stays None.
         tiktok = by_id["t1"]
-        self.assertEqual(tiktok["reach"], 40000.0)
+        self.assertEqual(tiktok["reach"], 45000.0)
         self.assertIsNone(tiktok["conversion_value"])
         self.assertIsNone(tiktok["roas"])
 
@@ -118,10 +121,10 @@ class V5ReportingTests(unittest.TestCase):
         self.assertEqual(res["totals"]["spend"], 800000.0)
         self.assertEqual(res["totals"]["impressions"], 90000.0)
         self.assertAlmostEqual(res["totals"]["ctr"], 1800.0 / 90000.0)
-        self.assertEqual(res["totals"]["reach"], 68000.0)
-        self.assertEqual(res["currencyBreakdown"]["VND"]["reach"], 68000.0)
-        self.assertEqual(res["comparisonTotals"]["reach"], 60000.0)
-        self.assertEqual(res["deltas"]["reach"]["delta"], 8000.0)
+        self.assertEqual(res["totals"]["reach"], 76000.0)
+        self.assertEqual(res["currencyBreakdown"]["VND"]["reach"], 76000.0)
+        self.assertEqual(res["comparisonTotals"]["reach"], 67000.0)
+        self.assertEqual(res["deltas"]["reach"]["delta"], 9000.0)
         self.assertNotIn("_reach_incomplete", meta)
         self.assertIsNone(res["totals"]["frequency"])
 
@@ -139,7 +142,7 @@ class V5ReportingTests(unittest.TestCase):
         )
         rows = {row["entity_id"]: row for row in report["rows"]}
         self.assertIsNone(rows["empty"]["reach"])
-        self.assertEqual(report["totals"]["reach"], 68000.0)
+        self.assertEqual(report["totals"]["reach"], 76000.0)
 
     def test_creative_aggregation_and_video_ratios(self):
         res = query_v5_ads(
@@ -157,7 +160,7 @@ class V5ReportingTests(unittest.TestCase):
         self.assertEqual(cr["entity_id"], "cr1")
         self.assertEqual(cr["associated_ads_count"], 2)
         self.assertEqual(cr["spend"], 200000.0)
-        self.assertIsNone(cr["reach"])
+        self.assertEqual(cr["reach"], 22000.0)
         self.assertAlmostEqual(cr["hook_rate"], 9000.0 / 30000.0)
         self.assertAlmostEqual(cr["hold_rate"], 3000.0 / 9000.0)
 
@@ -189,7 +192,7 @@ class V5ReportingTests(unittest.TestCase):
         self.assertIn("TOTAL (1 rows)", csv_text)
         reach_csv = export_v5_csv(res, columns=["name", "reach_daily_sum", "reach"]).decode("utf-8-sig")
         self.assertEqual(reach_csv.splitlines()[0].count("Reach"), 1)
-        self.assertIn(",40000", reach_csv)
+        self.assertIn(",45000", reach_csv)
 
         xlsx_bytes = export_v5_xlsx(res, columns=["provider", "name", "spend", "clicks"], report_title="Test V5 Export")
         with zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r") as zf:

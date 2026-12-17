@@ -115,7 +115,7 @@
       "colSpan": 9
     }
   ],
-  "totalCatalogFieldCount": 66,
+  "totalCatalogFieldCount": 65,
   "catalogFields": [
     {
       "key": "collected_revenue",
@@ -219,7 +219,7 @@
     {
       "key": "unattributed_revenue",
       "category": "Tài chính",
-      "fullLabel": "Học phí chưa liên kết với Ads",
+      "fullLabel": "Học phí khác",
       "shortLabel": null,
       "unit": "VND",
       "band": "event",
@@ -228,20 +228,11 @@
     {
       "key": "c1",
       "category": "Phễu Marketing",
-      "fullLabel": "C1 · Reach (cộng Ads)",
-      "shortLabel": "C1 (cộng Ads)",
+      "fullLabel": "C1 · Reach",
+      "shortLabel": "C1",
       "unit": "Số lượng",
       "band": "base",
       "defaultVisible": true
-    },
-    {
-      "key": "c1_account",
-      "category": "Phễu Marketing",
-      "fullLabel": "C1 · Reach (cấp TK)",
-      "shortLabel": "C1 (cấp TK)",
-      "unit": "Số lượng",
-      "band": "base",
-      "defaultVisible": false
     },
     {
       "key": "c2",

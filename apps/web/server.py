@@ -1885,7 +1885,7 @@ def query_ads_workspace(token, tenant, payload):
                 for field in ("c2b", "c3", "l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "paid_any",
                               "cost_per_c2b", "cost_per_c3", "cost_per_l4", "cost_per_l8",
                               "l2_per_c3", "l4_per_c3", "l5_per_l4", "l8_per_c3", "l8_per_l4",
-                              "collected_revenue", "arpu_paid", "business_roas", "pl_pct", "kpi"):
+                              "collected_revenue", "attributed_revenue", "arpu_paid", "business_roas", "pl_pct", "kpi"):
                     row[field] = values.get(field)
             if hide_costs:
                 row.update(dict.fromkeys(delivery_costs))

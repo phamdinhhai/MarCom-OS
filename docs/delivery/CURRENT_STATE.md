@@ -1,5 +1,13 @@
 # Current state — handoff snapshot
 
+## 2026-12-17 · Owner UI update · REVIEW
+
+- Đã thêm danh sách Ads xấu/Ads tốt trên Tổng quan bằng các bộ lọc KPI `any_bad` và `all_good`, kèm chi phí, C3, Giá C3, Giá C2B, doanh thu thực thu, PL và ROAS.
+- Đã thêm biểu đồ tròn tỷ trọng cho biểu đồ phân tích và các bảng kênh, đổi giá trị chưa ánh xạ về `Khác`, gỡ C1 cấp tài khoản khỏi schema hiển thị và công thức.
+- Trang Nội dung quảng cáo hiện truy vấn cấp quảng cáo và tính ROAS thực thu = doanh thu gán cho quảng cáo / chi phí cùng quảng cáo. “Báo cáo của tôi” không còn trên điều hướng, URL cũ chuyển về Hiệu quả Marketing.
+- Kiểm thử cục bộ: Python `96/96`, Vitest tập trung `33/33`, typecheck và Next build `64/64`. Chromium với dữ liệu kiểm thử xác nhận Tổng quan trên 1.440 và 390 px, hai biểu đồ tròn, liên kết xem Ads, ROAS dạng lưới/bảng và sắp xếp theo ROAS.
+- Next action: Owner UAT trên runtime có dữ liệu xác thực, kiểm tra tỷ trọng và các Ads ưu tiên.
+
 ## 2026-12-17 · MarCom OS V10.0 Gate C Production Rollout & Native UI Standardization (`a6a4b19`) · REVIEW
 
 - Đã triển khai **Gate C** lên trang sản xuất **`https://marcom.losa247.vn/dashboard/marcom/optimization`** (chuyển `/v10-preview` sang redirect về `/optimization`) và chuẩn hóa 100% giao diện theo hệ thống thiết kế chung của MarCom OS:

@@ -19,5 +19,6 @@ Baseline decisions are **proposed**, not proof of implemented infrastructure. Ac
 | [0015](0015-v81-business-reporting-and-kpi-evidence.md) | V8.1: Bằng chứng và phạm vi báo cáo Marketing–Sale | Đề xuất; đang kiểm chứng |
 | [0016](0016-v82-unified-ux-recharts-and-snapshot-cache.md) | V8.2: Unified Filter UX, Recharts Dual-Axis Trends, Side-Drawer Ads Detail & 120s Snapshot Cache | Owner đã duyệt hướng thiết kế; chờ UAT |
 | [0017](0017-v83-information-architecture-workflows-and-filter-semantics.md) | V8.3: Product IA (6 Destinations), Business Workflows, Relational Facets, KPI Filter Semantics & Metric Disclosure | Accepted for V8.3; đang triển khai |
+| [0019](0019-dashboard-ads-priority-c1-and-pie-charts.md) | C1 cấp quảng cáo, danh sách Ads ưu tiên, biểu đồ tròn và ROAS doanh thu/chi phí | Implemented; chờ Owner UAT |
 
 Use [ADR template](../templates/ADR_TEMPLATE.md) for new decisions.

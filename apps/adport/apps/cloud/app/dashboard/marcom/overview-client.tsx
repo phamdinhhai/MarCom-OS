@@ -29,15 +29,17 @@ import {
   type Dimension,
   type FilterValues,
   type KpiFilterSpec,
+  type ReportBlock,
   type Scope,
   type Selection,
 } from '@/lib/cloud/business-report';
-import { AnalyzeByPicker, BusinessMetricPicker, BusinessTable, conditionPayload } from '@/components/v5/business-report-controls';
+import { AnalyzeByPicker, BusinessMetricPicker, BusinessTable, BusinessValue, conditionPayload } from '@/components/v5/business-report-controls';
 import { BusinessTrend, DEFAULT_TREND, canCompareReportRanges, reportDay } from '@/components/v5/business-trend';
 import { BusinessCoverage, BusinessSummary, EmbeddedAds, SaleScopeSelect, overviewSections, useBusinessReport } from '@/components/v5/business-workspace';
 import { UnifiedFilterBar } from '@/components/v5/unified-filter-bar';
 import { SelectionActionBar } from '@/components/v5/selection-action-bar';
 import { AdQuickPreview, type QuickPreviewAd } from '@/components/v5/ad-quick-preview';
+import { BusinessShareChart } from '@/components/v5/business-share-chart';
 
 const MARKETER_METRICS = [...OVERVIEW_METRICS, 'cost_per_l4', 'cost_per_l8'];
 const OVERVIEW_QUICK_FIELDS: Dimension[] = ['platform', 'product'];
@@ -49,6 +51,55 @@ const OVERVIEW_CUSTOM_MODES: { id: string; label: string; groupBy: Dimension[]; 
   { id: 'source', label: 'Nguồn contact', groupBy: ['source'], metrics: ['c3', 'l4', 'l6', 'l8', 'collected_revenue', 'arpu_paid'] },
 ];
 const OVERVIEW_CUSTOM_ALLOWED: Dimension[] = ['product', 'market', 'page', 'platform', 'marketer', 'source'];
+const PRIORITY_AD_LIMIT = 5;
+
+function PriorityAdList({ kind, report, loading, error, context }: {
+  kind: 'bad' | 'good';
+  report?: ReportBlock;
+  loading: boolean;
+  error?: string;
+  context: BusinessContext;
+}) {
+  const bad = kind === 'bad';
+  const rows = report?.rows ?? [];
+  return (
+    <div className="overview-ad-list" data-tone={kind}>
+      <h3>{bad ? 'Ads xấu' : 'Ads tốt'} {report && !loading && !error ? `(${report.pagination?.totalRows ?? rows.length})` : ''}</h3>
+      <p>{bad ? 'Có ít nhất một KPI vượt ngưỡng.' : 'Tất cả KPI áp dụng đều đạt.'}</p>
+      {loading ? <p role="status">Đang tải quảng cáo…</p> : error ? <p role="alert">{error}</p> : rows.length > 0 ? (
+        <ul>
+          {rows.map((ad) => {
+            const adId = String(ad.ad);
+            const provider = ad.entityMeta?.provider;
+            const name = dimensionLabel('ad', ad);
+            return (
+              <li key={adId}>
+                <div className="overview-ad-list-title">
+                  <Link href={buildReportHref('marketing', {
+                    from: context.dateRange.from,
+                    to: context.dateRange.to,
+                    level: 'ad',
+                    filters: { ...context.filters, ad: [adId] },
+                  })}>{name}</Link>
+                  {(provider === 'meta' || provider === 'tiktok') && <PlatformBadge platform={provider} />}
+                </div>
+                {ad.entityMeta?.campaignLabel && <p>{ad.entityMeta.campaignLabel}</p>}
+                <dl>
+                  {([
+                    ['spend', 'Chi phí'], ['c3', 'C3'], ['cost_per_c3', 'Giá C3'], ['cost_per_c2b', 'Giá C2B'],
+                    ['attributed_revenue', 'Doanh thu thực thu'], ['pl_pct', 'PL'], ['business_roas', 'ROAS'],
+                  ] as const).map(([metric, label]) => (
+                    <div key={metric}><dt>{label}</dt><dd><BusinessValue row={ad} metric={metric} /></dd></div>
+                  ))}
+                </dl>
+              </li>
+            );
+          })}
+        </ul>
+      ) : <p>Chưa có quảng cáo thuộc nhóm này trong kỳ đang chọn.</p>}
+    </div>
+  );
+}
 
 export function OverviewClient({
   initialAccountData,
@@ -169,6 +220,17 @@ export function OverviewClient({
       : null,
     businessRevision,
   );
+  const priorityRequest = validRange ? {
+    ...businessContext,
+    mode: 'bi',
+    view: 'performance',
+    groupBy: ['ad'],
+    includeFilterOptions: false,
+    sort: { field: 'spend', direction: 'desc' },
+    pagination: { page: 1, pageSize: PRIORITY_AD_LIMIT },
+  } : null;
+  const badAds = useBusinessReport(priorityRequest && { ...priorityRequest, kpiFilter: { mode: 'any_bad' } }, businessRevision, 120);
+  const goodAds = useBusinessReport(priorityRequest && { ...priorityRequest, kpiFilter: { mode: 'all_good' } }, businessRevision, 120);
 
   const prior = business.data?.comparison as (NonNullable<typeof business.data>['comparison'] & { coverage?: Record<string, unknown> }) | undefined;
   const comparison =
@@ -333,82 +395,21 @@ export function OverviewClient({
         <BusinessSummary summary={business.data?.summary} metrics={metrics} />
       </section>
 
-      {/* V9.0 Actionable Priority Strip (Ads Issues vs Data Coverage Issues) */}
-      {(() => {
-        const channelRows = business.data?.sections?.channels?.rows ?? [];
-        const marketerRows = business.data?.sections?.marketers?.rows ?? [];
-        const rowKpi = (r: Record<string, unknown>) =>
-          (r.kpi as Record<string, { status?: string }> | undefined) ?? {};
-        const badRows = [...channelRows, ...marketerRows].filter(
-          (r) =>
-            rowKpi(r).cost_per_c3?.status === 'BAD' ||
-            rowKpi(r).pl_pct?.status === 'BAD',
-        );
-        const coverageGaps = Object.values(
-          (business.data?.coverage as { platformCoverageGaps?: Record<string, { provider?: string; blockedAccountsCount?: number }> } | undefined)
-            ?.platformCoverageGaps ?? {},
-        );
-        const incompleteRows = channelRows.filter(
-          (r) => rowKpi(r).cost_per_c3?.status === 'INSUFFICIENT_DATA' || rowKpi(r).pl_pct?.status === 'INSUFFICIENT_DATA',
-        );
-        if (badRows.length === 0 && coverageGaps.length === 0 && incompleteRows.length === 0) return null;
-        return (
-          <section className="business-panel" aria-label="Ưu tiên xử lý hôm nay">
-            <div className="business-section-head">
-              <h2>Ưu tiên xử lý hôm nay</h2>
-              <Link href="/dashboard/marcom/optimization" style={{ fontSize: '0.78rem', fontWeight: 600, color: '#1d4ed8' }}>
-                Mở Trung tâm tối ưu →
-              </Link>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 12 }}>
-              <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <div>
-                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: badRows.length > 0 ? '#b91c1c' : '#15803d' }}>
-                    {badRows.length > 0 ? `Vấn đề quảng cáo (${badRows.length} mục vượt ngưỡng)` : 'Vấn đề quảng cáo: Ổn định'}
-                  </div>
-                  <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 2 }}>
-                    {badRows.length > 0
-                      ? `Phát hiện nhóm có Giá C3 hoặc PL vượt ngưỡng KPI trong kỳ ${dateFrom} – ${dateTo}.`
-                      : 'Chưa phát hiện kênh/nhân sự vượt ngưỡng KPI trong phạm vi dữ liệu đầy đủ.'}
-                  </div>
-                </div>
-                <Link
-                  href={buildReportHref('marketing', {
-                    from: dateFrom,
-                    to: dateTo,
-                    filters,
-                    kpiFilter: badRows.length > 0 ? { mode: 'any_bad' } : null,
-                  })}
-                  className="btn btn-sm btn-primary"
-                  style={{ textDecoration: 'none' }}
-                >
-                  Điều tra ngay →
-                </Link>
-              </div>
-
-              <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <div>
-                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: coverageGaps.length > 0 || incompleteRows.length > 0 ? '#92400e' : '#15803d' }}>
-                    {coverageGaps.length > 0 || incompleteRows.length > 0
-                      ? 'Cảnh báo dữ liệu (Chưa đủ dữ liệu — đã khóa KPI)'
-                      : 'Độ phủ dữ liệu nguồn: Đầy đủ'}
-                  </div>
-                  <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 2 }}>
-                    {coverageGaps.length > 0
-                      ? `Nền tảng có tài khoản bị chặn MCP (${coverageGaps.map((g) => `${g.provider ?? 'Ads'}: ${g.blockedAccountsCount ?? 0} TK`).join(', ')}). Đã khóa đánh giá Đạt/Vượt KPI.`
-                      : incompleteRows.length > 0
-                        ? `Có ${incompleteRows.length} nhóm kênh ở trạng thái Chưa đủ dữ liệu trong kỳ đang chọn.`
-                        : 'Meta Ads, TikTok Ads và Google Sheets đã đồng bộ đầy đủ trong kỳ.'}
-                  </div>
-                </div>
-                <Link href="/dashboard/marcom/sources" className="btn btn-sm btn-ghost" style={{ textDecoration: 'none' }}>
-                  Kiểm tra nguồn dữ liệu →
-                </Link>
-              </div>
-            </div>
-          </section>
-        );
-      })()}
+      <section className="business-panel" aria-label="?u ti?n x? l? h?m nay">
+        <div className="business-section-head">
+          <div>
+            <h2>?u ti?n x? l? h?m nay</h2>
+            <p className="business-section-hint">T?i ?a {PRIORITY_AD_LIMIT} qu?ng c?o m?i nh?m, theo chi ph? trong k? ?ang ch?n.</p>
+          </div>
+          <Link href="/dashboard/marcom/optimization" className="btn btn-sm btn-ghost">
+            M? Trung t?m t?i ?u ?
+          </Link>
+        </div>
+        <div className="overview-ad-lists">
+          <PriorityAdList kind="bad" report={badAds.data} loading={badAds.loading} error={badAds.error} context={businessContext} />
+          <PriorityAdList kind="good" report={goodAds.data} loading={goodAds.loading} error={goodAds.error} context={businessContext} />
+        </div>
+      </section>
 
       {/* 2, 3, 4. Fixed 1-Dimension Executive Summary Tables: Channel, Marketing Personnel & Sale Personnel */}
       {sectionRequests.filter((s) => s.key !== 'custom').map((section) => {
@@ -505,6 +506,18 @@ export function OverviewClient({
                 }
               }}
             />
+
+            {section.key === 'channels' && block && (
+              <div className="business-chart-grid">
+                <BusinessShareChart title="Cơ cấu chi phí theo kênh quảng cáo" metric="spend"
+                  currency={typeof block.summary.currency === 'string' ? block.summary.currency : undefined}
+                  slices={block.summary.currency === 'MIXED' ? [] : block.rows
+                    .filter((row) => row.platform === 'meta' || row.platform === 'tiktok')
+                    .map((row) => ({ name: dimensionLabel('platform', row), value: row.spend }))} />
+                <BusinessShareChart title="Cơ cấu C3 theo kênh" metric="c3"
+                  slices={block.rows.map((row) => ({ name: dimensionLabel('platform', row), value: row.c3 }))} />
+              </div>
+            )}
 
             {/* Inline scoped Ads detail only when explicitly requested via "Xem Ads chi tiết" */}
             {inlineAdsOpen && detail?.section === section.key && detail.rows.length > 0 && (

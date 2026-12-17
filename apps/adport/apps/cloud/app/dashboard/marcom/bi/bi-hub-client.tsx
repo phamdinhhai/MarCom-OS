@@ -217,7 +217,7 @@ export function BiHubClient({
             <option value="all">Thị trường: Tất cả</option>
             <option value="jp">Nhật Bản (JP)</option>
             <option value="vn">Việt Nam (VN)</option>
-            <option value="unknown">Chưa xác định</option>
+                <option value="unknown">Khác</option>
           </select>
           <select aria-label={tx("Nhân viên tiếp thị", "BI Marketer")} value={marketer} onChange={(e) => { setMarketer(e.target.value); updateGlobalState({ marketer: e.target.value }); }} style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}>
             <option value="all">{tx('Tiếp thị: Tất cả', 'Marketer: All')} ({filterOpts.marketers.length})</option>
@@ -291,7 +291,7 @@ export function BiHubClient({
               <option value="all">Thời gian ở Nhật: Tất cả</option>
               <option value="under_3m_or_preparing">Dưới 3 tháng / Chuẩn bị qua</option>
               <option value="known_other">Trên 3 tháng (Đã xác định)</option>
-              <option value="unknown">Chưa xác định</option>
+                <option value="unknown">Khác</option>
             </select>
           </div>
         )}

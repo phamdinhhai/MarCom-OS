@@ -69,14 +69,6 @@ const SINGLE_USER_NAV_GROUPS: NavGroup[] = [
         icon: icon.billing,
         paths: ['/dashboard/marcom/reports/revenue'],
       },
-      {
-        label: 'Báo cáo của tôi',
-        i18nKey: 'nav.reportSaved',
-        href: '/dashboard/marcom/reports/saved',
-        icon: icon.reports,
-        exact: true,
-        paths: ['/dashboard/marcom/reports/saved', '/dashboard/marcom/reports'],
-      },
     ],
   },
   {

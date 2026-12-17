@@ -498,10 +498,8 @@ export function BusinessTable({
         )) : <th className="is-sticky-entity">Phạm vi</th>}
         {metrics.map((key, mIdx) => {
           const defaultTip = key === 'c1'
-            ? 'C1 · Reach (cộng Ads): cộng dồn Reach từ cấp Quảng cáo theo ngày — dùng làm mẫu số chuẩn cho Giá C1 (CPM) và C2/C1.'
-            : key === 'c1_account'
-              ? 'C1 · Reach (cấp TK): Reach lấy ở cấp Tài khoản theo ngày (đã khử trùng người xem giữa các quảng cáo trong cùng 1 tài khoản).'
-              : undefined;
+            ? 'C1 · Reach từ cấp quảng cáo theo ngày — dùng làm mẫu số chuẩn cho Giá C1 (CPM) và C2/C1.'
+            : undefined;
           const label = columnLabels?.[key] ?? businessMetricLabel(key);
           const tip = columnTooltips?.[key] ?? defaultTip;
           const cls = groupStartIndices.has(mIdx) ? 'is-num is-group-start' : 'is-num';

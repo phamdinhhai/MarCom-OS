@@ -25,10 +25,10 @@ DIMENSIONS = {
     "tracking": "Mã quảng cáo",
 }
 DIMENSION_VALUES = {
-    "platform": {"meta": "Meta Ads", "tiktok": "TikTok Ads", "ga_legacy": "Google Ads (lịch sử)", "hotline": "Hotline", "referral": "Giới thiệu", "unknown": "Chưa xác định"},
-    "product": {"kaiwa": "Kaiwa", "jlpt": "JLPT", "unknown": "Chưa xác định"},
-    "market": {"jp": "Nhật Bản", "vn": "Việt Nam", "unknown": "Chưa xác định"},
-    "source": {"mkt": "Marketing", "hotline": "Hotline", "network": "Network", "referral": "Giới thiệu", "other": "Nguồn khác", "unknown": "Chưa xác định"},
+    "platform": {"meta": "Meta Ads", "tiktok": "TikTok Ads", "ga_legacy": "Google Ads (lịch sử)", "hotline": "Hotline", "referral": "Giới thiệu", "unknown": "Khác"},
+    "product": {"kaiwa": "Kaiwa", "jlpt": "JLPT", "unknown": "Khác"},
+    "market": {"jp": "Nhật Bản", "vn": "Việt Nam", "unknown": "Khác"},
+    "source": {"mkt": "Marketing", "hotline": "Hotline", "network": "Network", "referral": "Giới thiệu", "other": "Nguồn khác", "unknown": "Khác"},
 }
 AD_DIMENSIONS = {"platform", "marketer", "page", "product", "account", "campaign", "adset", "ad", "tracking"}
 AD_HIERARCHY = {"account", "campaign", "adset", "ad"}
@@ -44,7 +44,7 @@ RATIOS = {
 }
 ADS_METRICS = frozenset(finalize_metrics(_new_bucket())) - {"currencies", "currency"}
 METRICS = ADS_METRICS | {
-    "c1", "c1_account", "c2", "c2b", "c3", "c3_per_day", *LEVELS, *RATIOS, "c3_per_c2b", "c3_per_c2", "c2_per_c1",
+    "c1", "c2", "c2b", "c3", "c3_per_day", *LEVELS, *RATIOS, "c3_per_c2b", "c3_per_c2", "c2_per_c1",
     "paid_any", "cohort_revenue", "cohort_pl_pct", "collected_revenue", "attributed_revenue", "unattributed_revenue", "pl_pct", "business_roas",
     "l4_event", "l6_event", "l8_event", "paid_any_event", "l4_event_per_c3", "l8_event_per_c3", "l8_event_per_l4_event",
     "arpu_paid", "arpu_full", "arpu_c3", "arpu_event",
@@ -52,17 +52,17 @@ METRICS = ADS_METRICS | {
     *(f"cost_per_{key}" for key in LEVELS),
 }
 DEFAULT_COLUMNS = (
-    "collected_revenue", "spend", "pl_pct", "arpu_paid", "l8", "l6", "l4", "c3", "c2b", "c2", "c1", "c1_account",
+    "collected_revenue", "spend", "pl_pct", "arpu_paid", "l8", "l6", "l4", "c3", "c2b", "c2", "c1",
     "l8_per_c3", "l8_per_l6", "l6_per_l4", "l4_per_c3", "c3_per_c2b", "c2_per_c1", "cost_per_c2b", "cost_per_c3",
 )
 EXPORT_COLUMN_LABELS = {
     **DIMENSIONS,
-    "c1": "C1 · Reach (cộng Ads)", "c1_account": "C1 · Reach (cấp TK)", "c2": "C2 (Click)", "c2b": "C2B (Tin nhắn)", "c3": "C3 (Contact Marketing)",
+    "c1": "C1 · Reach", "c2": "C2 (Click)", "c2b": "C2B (Tin nhắn)", "c3": "C3 (Contact Marketing)",
     "c3_per_day": "C3/ngày",
     **{key: key.upper() for key in LEVELS},
     "paid_any": "Khách đã thanh toán", "collected_revenue": "DT lũy kế (theo ngày thanh toán)",
     "attributed_revenue": "Doanh thu gán kênh Marketing Ads",
-    "unattributed_revenue": "Doanh thu chưa ánh xạ Ads",
+    "unattributed_revenue": "Doanh thu khác",
     "cohort_revenue": "DT theo cts (ngày tạo C3)", "cohort_pl_pct": "PL (theo ngày tạo C3)",
     "l4_event": "L4 (ngày lên level)", "l6_event": "L6 (ngày lên level)", "l8_event": "L8 (ngày lên level)",
     "paid_any_event": "Khách đóng tiền (theo ngày thanh toán)",
@@ -417,8 +417,8 @@ def _canonical(field, value):
 
 
 def _display(field, value, labels):
-    if value == "unknown":
-        return "Chưa xác định"
+    if value in ("unknown", "unmapped"):
+        return "Khác"
     return labels.get((field, value), DIMENSION_VALUES.get(field, {}).get(value, value))
 
 
@@ -835,7 +835,6 @@ class _Bucket:
     def __init__(self):
         self.ads = _new_bucket()
         self.ad_reach = _new_bucket()
-        self.account_reach = _new_bucket()
         self.spend_days = defaultdict(set)
         self.missing_spend_days = defaultdict(set)
         self.ads_keys = set()
@@ -852,11 +851,6 @@ class _Bucket:
         self.unattributed = defaultdict(float)
         self.event_contacts = {"l4": set(), "l6": set(), "l8": set(), "paid_any": set()}
 
-    def add_reach(self, level: str, row: dict):
-        """Accumulate dedicated ad-level reach (c1) or account-level reach (c1_account) independently."""
-        target = self.ad_reach if level == "ad" else self.account_reach
-        _accumulate(target, row)
-
     def add(self, event):
         kind, day, dims, row = event
         key = dims.get("ad")
@@ -867,6 +861,8 @@ class _Bucket:
             spend = _number(row.get("spend"))
             valid_spend = spend is not None and spend >= 0
             _accumulate(self.ads, {**row, "spend": spend if valid_spend else None})
+            if row["entity_level"] == "ad":
+                _accumulate(self.ad_reach, row)
             self.ads_keys.add((provider, row["account_id"], row["entity_id"]))
             (self.spend_days if valid_spend else self.missing_spend_days)[provider].add(day)
         elif kind == "message":
@@ -934,7 +930,7 @@ def _payment_value(row):
     return amount, currency
 
 
-def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms, *, ads_supported, platform_days=None, ads_basis="account"):
+def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms, *, ads_supported, platform_days=None):
     # Reach follows Owner-confirmed ADR-0013 (exact single-row reach on 1 grain, daily-summed C1 across multiple rows,
     # None if any active row is missing reach). C2 follows Owner-confirmed ADR-0013 (all platform clicks).
     metrics = finalize_metrics(bucket.ads)
@@ -982,20 +978,16 @@ def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms,
     c1_ad_val = (
         finalize_metrics(bucket.ad_reach)["reach"]
         if bucket.ad_reach["row_count"] > 0
-        else metrics["reach"]
-    )
-    c1_acct_val = (
-        finalize_metrics(bucket.account_reach)["reach"]
-        if bucket.account_reach["row_count"] > 0
         else None
     )
     metrics.update(
         c3=counts["contacts"] if marketing and contacts_observed else None,
         c2b=counts["c2b"] if messages_observed else None,
         c1=c1_ad_val if ads_supported else None,
-        c1_account=c1_acct_val if ads_supported else None,
+        reach=c1_ad_val if ads_supported else None,
+        reach_daily_sum=c1_ad_val if ads_supported else None,
         c2=metrics["clicks"] if ads_supported else None,
-        c1_is_daily_sum=bool(ads_supported and c1_ad_val is not None and (bucket.ad_reach["row_count"] > 1 or bucket.ads["row_count"] > 1)),
+        c1_is_daily_sum=bool(ads_supported and c1_ad_val is not None and bucket.ad_reach["row_count"] > 1),
         paid_any=counts["paid_any"] if contacts_observed else None,
         collected_revenue=_money_total(bucket.period),
         cohort_revenue=_money_total(bucket.cohort),
@@ -1082,7 +1074,7 @@ def _metrics(bucket, scope, dims, dates, policies, coverage, expected_platforms,
         "contactsObserved": contacts_observed,
         "messagesObserved": messages_observed,
         "c1IsDailySum": metrics["c1_is_daily_sum"],
-        "c1Basis": ads_basis if ads_supported else None,
+        "c1Basis": "ad" if ads_supported else None,
     }
     return metrics
 
@@ -1225,10 +1217,10 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
                 expected &= {value.split("|", 1)[0] for value in filters[field]}
         return expected
 
-    def presentation(bucket, write_scope, dims, sub_dates, *, ads_supported=True, ads_basis="account"):
+    def presentation(bucket, write_scope, dims, sub_dates, *, ads_supported=True):
         return _metrics(
             bucket, write_scope, dims, sub_dates, policies, coverage, platform_scope(dims),
-            ads_supported=ads_supported, platform_days=platform_days, ads_basis=ads_basis,
+            ads_supported=ads_supported, platform_days=platform_days,
         )
 
     def fact_allowed(event, fields, basis):
@@ -1247,30 +1239,20 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
         buckets = defaultdict(_Bucket)
         aggregate_events = []
         ad_reach_events = []
-        account_reach_events = []
-        allow_account_reach = ads_supported and fields <= {"platform", "account"}
         for event in eligible:
             if fact_allowed(event, fields, basis):
                 buckets[_identity(event[2], groups)].add(event)
                 aggregate_events.append(event)
-            # Populate both independent C1 fields regardless of primary spend basis:
-            # - c1 (C1 cộng Ads): always summed from ad-level daily rows
-            # - c1_account (C1 cấp TK): populated from account-level daily rows at Overview/Platform/Account grain
-            if ads_supported and event[0] == "ads":
-                elvl = event[3].get("entity_level")
-                if elvl == "ad":
-                    buckets[_identity(event[2], groups)].add_reach("ad", event[3])
-                    ad_reach_events.append(event)
-                elif elvl == "account" and allow_account_reach:
-                    buckets[_identity(event[2], groups)].add_reach("account", event[3])
-                    account_reach_events.append(event)
+            elif ads_supported and event[0] == "ads" and event[3]["entity_level"] == "ad":
+                _accumulate(buckets[_identity(event[2], groups)].ad_reach, event[3])
+                ad_reach_events.append(event)
         if not groups:
             buckets[()]
         rows = []
         retained = set()
         for key, bucket in sorted(buckets.items()):
             dims = dict(zip(groups, key))
-            values = presentation(bucket, write_scope, dims, sub_dates, ads_supported=ads_supported, ads_basis=basis)
+            values = presentation(bucket, write_scope, dims, sub_dates, ads_supported=ads_supported)
             if (comparison_membership is None or key in comparison_membership) and metric_filter(values) and _matches_kpi_filter(values, kpi_filter_spec):
                 retained.add(key)
                 row_meta = None
@@ -1301,14 +1283,11 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
                 totals.add(event)
         for event in ad_reach_events:
             if _identity(event[2], groups) in retained:
-                totals.add_reach("ad", event[3])
-        for event in account_reach_events:
-            if _identity(event[2], groups) in retained:
-                totals.add_reach("account", event[3])
+                _accumulate(totals.ad_reach, event[3])
         take_all = bool(req.get("exportAll")) and req.get("mode") == "export"
         offset = (page - 1) * size if ordered else 0
         result = {
-            "summary": presentation(totals, write_scope, {}, sub_dates, ads_supported=ads_supported, ads_basis=basis),
+            "summary": presentation(totals, write_scope, {}, sub_dates, ads_supported=ads_supported),
             "rows": rows if take_all else rows[offset:offset + size],
             "pagination": {
                 "page": page if ordered else 1, "pageSize": size, "total": len(rows), "totalRows": len(rows),
@@ -1354,14 +1333,21 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
             chart = defaultdict(_Bucket)
             series = {}
             for event in eligible:
-                if _identity(event[2], groups) not in retained or not fact_allowed(event, chart_fields, chart_basis):
+                if _identity(event[2], groups) not in retained:
+                    continue
+                allowed = fact_allowed(event, chart_fields, chart_basis)
+                reach_only = not allowed and chart_fields <= AD_DIMENSIONS and event[0] == "ads" and event[3]["entity_level"] == "ad"
+                if not allowed and not reach_only:
                     continue
                 point = _grain(event[1], grain)
                 key = _identity(event[2], trend_groups)
                 series_id = json.dumps(key, ensure_ascii=False, separators=(",", ":"))
                 series.setdefault(series_id, " · ".join(_display(f, v, labels) for f, v in zip(trend_groups, key)) or "Tổng")
                 if not trend_picks or series_id in trend_picks:
-                    chart[(point, key)].add(event)
+                    if reach_only:
+                        _accumulate(chart[(point, key)].ad_reach, event[3])
+                    else:
+                        chart[(point, key)].add(event)
             chart_rows = []
             if len(chart) > 12000:
                 raise ValueError("Chọn ít chuỗi hơn hoặc rút ngắn khoảng ngày để xem biểu đồ.")
@@ -1369,7 +1355,7 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
                 dims = dict(zip(trend_groups, key))
                 series_id = json.dumps(key, ensure_ascii=False, separators=(",", ":"))
                 point_dates, partial = _bounds(point, grain, start, end)
-                values = presentation(bucket, write_scope, dims, point_dates, ads_supported=chart_fields <= AD_DIMENSIONS)
+                values = presentation(bucket, write_scope, dims, point_dates, ads_supported=write_scope == "marketing" and chart_fields <= AD_DIMENSIONS)
                 if trend_metrics:
                     values = {key: value for key, value in values.items() if key in trend_metrics or key in ("kpi", "currency", "coverage")}
                 chart_rows.append({
@@ -1435,7 +1421,7 @@ def query_v81_performance(token, tenant, req, fetcher=None, *, comparison_member
             "arpuDenominator": "cohort_paid_any",
             "plBasis": "provider_spend_over_marketing_ads_channel_cash_receipts",
             "definitions": {
-                "c1": "C1 (Reach) lấy Reach ngày từ Meta/TikTok theo quy ước ADR-0013 (cộng theo ngày khi xem nhiều ngày, chưa loại trùng người xem).",
+                "c1": "C1 cộng lượt tiếp cận theo quảng cáo và ngày theo ADR-0019. Có thể trùng người xem giữa quảng cáo hoặc ngày.",
                 "c2": "C2 (Click) lấy tổng lượt nhấp theo nền tảng theo quy ước ADR-0013; lượt click liên kết vẫn chọn xem độc lập.",
                 "pl_pct": "PL = Chi tiêu quảng cáo / Doanh thu thực thu gán kênh Marketing Ads (tách riêng với Tổng học phí toàn kỳ gồm cả nguồn ngoài Marketing hoặc chưa gán kênh).",
                 "l4": "Số contact có bằng chứng T2.1–T3 hoặc lịch test. Ánh xạ trạng thái vẫn cần xác nhận.",

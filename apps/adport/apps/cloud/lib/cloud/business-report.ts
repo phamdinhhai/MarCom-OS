@@ -71,7 +71,7 @@ export type BusinessReport = ReportBlock & {
 };
 
 const EXTRA_LABELS: Record<string, string> = {
-  spend: 'Chi phí', c1: 'C1 · Reach (cộng Ads)', c1_account: 'C1 · Reach (cấp TK)', reach: 'Reach', c2: 'C2 · Click',
+  spend: 'Chi phí', c1: 'C1 · Reach', reach: 'Reach', c2: 'C2 · Click',
   c2b: 'C2B · Tin nhắn', c3: 'C3 · Contact MKT', c3_per_day: 'C3/ngày',
   cost_per_c1_cpm: 'Giá C1 (CPM)', cost_per_c2: 'Giá C2', cost_per_c2b: 'Giá C2B', cost_per_c3: 'Giá C3',
   clicks: 'Tất cả lượt click', link_clicks: 'Lượt click liên kết',
@@ -80,7 +80,7 @@ const EXTRA_LABELS: Record<string, string> = {
   cohort_revenue: 'DT theo cts (ngày tạo C3)', cohort_pl_pct: 'PL (ngày tạo C3)',
   l4_event: 'L4 (ngày lên level)', l6_event: 'L6 (ngày lên level)', l8_event: 'L8 (ngày lên level)',
   l4_event_per_c3: 'L4/C3 (lên level)', l8_event_per_c3: 'L8/C3 (lên level)', l8_event_per_l4_event: 'L8/L4 (lên level)',
-  unattributed_revenue: 'Học phí chưa liên kết với Ads',
+  unattributed_revenue: 'Học phí khác',
   arpu_full: 'ARPU theo cts (khách đóng đủ)', arpu_c3: 'Doanh thu cohort / C3',
   c2_per_c1: 'C2/C1', c3_per_c2: 'C3/C2', c3_per_c2b: 'C3/C2B', l6_per_l4: 'L6/L4', l8_per_l6: 'L8/L6',
   l2_per_l1: 'L2/L1', l4_per_l1: 'L4/L1', l8_per_l1: 'L8/L1',
@@ -91,7 +91,7 @@ export const MARKETING_RATIOS = ['l8_per_c3', 'l8_per_l6', 'l6_per_l4', 'l4_per_
 export const SALE_RATIOS = ['l2_per_l1', 'l4_per_l1', 'l5_per_l4', 'l6_per_l4', 'l8_per_l6', 'l8_per_l1'];
 export const METRIC_CATEGORIES = {
   'Tài chính': ['collected_revenue', 'cohort_revenue', 'attributed_revenue', 'spend', 'pl_pct', 'cohort_pl_pct', 'arpu_paid', 'arpu_full', 'arpu_event', 'arpu_c3', 'business_roas', 'unattributed_revenue'],
-  'Phễu Marketing': ['c1', 'c1_account', 'c2', 'c2b', 'c3', 'c3_per_day'],
+  'Phễu Marketing': ['c1', 'c2', 'c2b', 'c3', 'c3_per_day'],
   'Phễu Sale (theo ngày tạo C3)': LEVELS,
   'Phát sinh theo ngày lên level': ['l4_event', 'l6_event', 'l8_event', 'l4_event_per_c3', 'l8_event_per_c3', 'l8_event_per_l4_event'],
   'Hiệu quả chuyển đổi': [...new Set([...MARKETING_RATIOS, ...SALE_RATIOS, 'l2_per_c3', 'l8_per_l4'])],
@@ -101,12 +101,12 @@ export const METRIC_CATEGORIES = {
 export const REPORT_METRICS = Object.values(METRIC_CATEGORIES).flat();
 export const OVERVIEW_METRICS = [
   'collected_revenue', 'spend', 'pl_pct', 'arpu_paid',
-  'l8', 'l6', 'l4', 'c3', 'c2b', 'c2', 'c1', 'c1_account',
+  'l8', 'l6', 'l4', 'c3', 'c2b', 'c2', 'c1',
   ...MARKETING_RATIOS, 'cost_per_c2b', 'cost_per_c3',
 ];
 export const PRESETS: { name: string; scope: Scope; groupBy: Dimension[]; metrics: string[] }[] = [
   { name: 'Tổng quan quản trị', scope: 'marketing', groupBy: [], metrics: OVERVIEW_METRICS },
-  { name: 'Hiệu quả kênh', scope: 'marketing', groupBy: ['platform'], metrics: ['spend', 'c1', 'c1_account', 'c2', 'c2b', 'c3', 'cost_per_c2b', 'cost_per_c3', 'l8', 'pl_pct'] },
+  { name: 'Hiệu quả kênh', scope: 'marketing', groupBy: ['platform'], metrics: ['spend', 'c1', 'c2', 'c2b', 'c3', 'cost_per_c2b', 'cost_per_c3', 'l8', 'pl_pct'] },
   { name: 'Hiệu quả Marketing', scope: 'marketing', groupBy: ['marketer'], metrics: ['spend', 'c3', 'l4', 'l6', 'l8', 'collected_revenue', 'pl_pct'] },
   { name: 'Hiệu quả Sale', scope: 'sale_marketing', groupBy: ['sale'], metrics: [...LEVELS, ...SALE_RATIOS, 'collected_revenue', 'arpu_paid'] },
   { name: 'Hiệu quả Page', scope: 'marketing', groupBy: ['page'], metrics: ['spend', 'c2b', 'c3', 'l4', 'l8', 'pl_pct'] },
@@ -153,7 +153,7 @@ export function dimensionLabel(field: Dimension, row: ReportRow) {
   const raw = row[field];
   if (field === 'platform' && raw === 'meta') return 'Meta Ads';
   if (field === 'platform' && raw === 'tiktok') return 'TikTok Ads';
-  if (raw === 'unknown' || raw === 'unmapped' || raw == null) return 'Chưa ánh xạ';
+  if (raw === 'unknown' || raw === 'unmapped' || raw == null) return 'Khác';
   return row.dimensionLabels?.[field] ?? String(raw);
 }
 
@@ -177,6 +177,12 @@ export function isBusinessDateRange(range: BusinessContext['dateRange']) {
 function orderedKeys<T extends z.ZodType<string>>(schema: T, limit: number) {
   return z.array(schema).max(limit).refine((values) => new Set(values).size === values.length);
 }
+
+const reportMetricKeys = z.preprocess((input) => {
+  if (!Array.isArray(input) || !input.includes('c1_account')) return input;
+  if (input.includes('c1')) return input.filter((key) => key !== 'c1_account');
+  return input.map((key) => key === 'c1_account' ? 'c1' : key);
+}, orderedKeys(metricSchema, REPORT_METRICS.length));
 
 const conditionValue = z.union([z.string(), z.number(), z.array(z.string()).max(100), z.array(z.number()).max(100)]);
 const emptyOperators = ['is_empty', 'is_not_empty'];
@@ -217,7 +223,7 @@ function conditionGroup(leaf: z.ZodType<Condition>, depth = 0): z.ZodType<Condit
 const chartConfig = z.object({
   grain: z.enum(['day', 'week', 'month']),
   groupBy: orderedKeys(dimensionSchema, 3),
-  metrics: orderedKeys(metricSchema, REPORT_METRICS.length),
+  metrics: reportMetricKeys,
   view: z.enum(['line', 'bar', 'combo']),
   normalized: z.boolean().optional(),
   // Series IDs come from the chart and may refer to a group outside the current date range.
@@ -255,9 +261,12 @@ const reportConfigSchema = z.object({
     compareRange: dateRangeSchema.nullable().optional(),
   }),
   // Grouped dimension order and metric order together define column order.
-  metrics: orderedKeys(metricSchema, REPORT_METRICS.length),
+  metrics: reportMetricKeys,
   trend: chartConfig,
-  sort: z.object({ field: z.string(), direction: z.enum(['asc', 'desc']) }),
+  sort: z.object({
+    field: z.string().transform((field) => field === 'c1_account' ? 'c1' : field),
+    direction: z.enum(['asc', 'desc']),
+  }),
   pagination: z.object({ page: z.int().min(1), pageSize: z.int().min(1).max(200) }).default({ page: 1, pageSize: 25 }),
 }).superRefine(({ context, sort }, validation) => {
   const { dateRange, compareRange, asOfDate } = context;
@@ -276,7 +285,7 @@ export function parseBusinessReportConfig(input: unknown) {
   return reportConfigSchema.safeParse(input);
 }
 
-export type CanonicalReportRoute = 'overview' | 'marketing' | 'sale' | 'cohort' | 'revenue' | 'saved' | 'explorer';
+export type CanonicalReportRoute = 'overview' | 'marketing' | 'sale' | 'cohort' | 'revenue' | 'explorer';
 
 const CANONICAL_PATHS: Record<CanonicalReportRoute, string> = {
   overview: '/dashboard/marcom',
@@ -284,7 +293,6 @@ const CANONICAL_PATHS: Record<CanonicalReportRoute, string> = {
   sale: '/dashboard/marcom/reports/sale',
   cohort: '/dashboard/marcom/reports/cohort',
   revenue: '/dashboard/marcom/reports/revenue',
-  saved: '/dashboard/marcom/reports/saved',
   explorer: '/dashboard/marcom/explorer',
 };
 

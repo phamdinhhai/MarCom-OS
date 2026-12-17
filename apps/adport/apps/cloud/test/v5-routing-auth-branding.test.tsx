@@ -126,8 +126,8 @@ import OverviewPage from '@/app/dashboard/page';
 import MarcomAnalyticsPage, { metadata as marcomOverviewMetadata } from '@/app/dashboard/marcom/page';
 import AdsExplorerPage, { metadata as explorerMetadata } from '@/app/dashboard/marcom/explorer/page';
 import ExplorerLoading from '@/app/dashboard/marcom/explorer/loading';
-import ReportsPage, { metadata as reportsMetadata } from '@/app/dashboard/marcom/reports/page';
-import ReportsLoading from '@/app/dashboard/marcom/reports/loading';
+import ReportsPage from '@/app/dashboard/marcom/reports/page';
+import SavedReportsPage from '@/app/dashboard/marcom/reports/saved/page';
 import CreativesPage, { metadata as creativesMetadata } from '@/app/dashboard/marcom/creatives/page';
 import CreativesLoading from '@/app/dashboard/marcom/creatives/loading';
 import DataSyncPage, { metadata as syncMetadata } from '@/app/dashboard/marcom/sync/page';
@@ -221,11 +221,15 @@ describe('V5 routing, auth, metadata, loading, and branding parity', () => {
     });
 
     await expect(AdsExplorerPage({ searchParams: Promise.resolve({}) })).rejects.toThrow('NEXT_REDIRECT:');
-    await expect(ReportsPage()).rejects.toThrow('NEXT_REDIRECT:');
     await expect(CreativesPage()).rejects.toThrow('NEXT_REDIRECT:');
     await expect(DataSyncPage()).rejects.toThrow('NEXT_REDIRECT:');
     await expect(MarcomSettingsPage()).rejects.toThrow('NEXT_REDIRECT:');
-    expect(mocks.requireDashboardTenant).toHaveBeenCalledTimes(5);
+    expect(mocks.requireDashboardTenant).toHaveBeenCalledTimes(4);
+  });
+
+  it('redirects both retired report pages to Marketing', () => {
+    expect(ReportsPage).toThrow('NEXT_REDIRECT:/dashboard/marcom/reports/marketing');
+    expect(SavedReportsPage).toThrow('NEXT_REDIRECT:/dashboard/marcom/reports/marketing');
   });
 
   it('exports MarCom OS metadata and explicit loading states for all V5 routes', () => {
@@ -233,13 +237,11 @@ describe('V5 routing, auth, metadata, loading, and branding parity', () => {
     expect(JSON.stringify(rootMetadata)).not.toContain('Adport');
     expect(marcomOverviewMetadata.title).toBe('Overview');
     expect(explorerMetadata.title).toBe('Quảng cáo');
-    expect(reportsMetadata.title).toBe('Báo cáo đã lưu');
     expect(creativesMetadata.title).toBe('Nội dung quảng cáo');
     expect(syncMetadata.title).toBe('Đồng bộ dữ liệu');
     expect(settingsMetadata.title).toBe('Cài đặt');
 
     expect(renderToStaticMarkup(<ExplorerLoading />)).toContain('Đang tải dữ liệu...');
-    expect(renderToStaticMarkup(<ReportsLoading />)).toContain('Đang tải dữ liệu...');
     expect(renderToStaticMarkup(<CreativesLoading />)).toContain('Đang tải dữ liệu...');
     expect(renderToStaticMarkup(<SyncLoading />)).toContain('Đang tải dữ liệu...');
     expect(renderToStaticMarkup(<SettingsLoading />)).toContain('Đang tải dữ liệu...');

@@ -1,5 +1,11 @@
 # Resume checkpoint — update each session
 
+## Checkpoint 2026-12-17 · UI-2026-12-17 · REVIEW
+
+- Tổng quan có hai danh sách Ads theo KPI và biểu đồ tròn. Giao diện và báo cáo dùng nhãn Khác, C1 theo quảng cáo và ROAS thực thu theo từng Ads. URL Báo cáo của tôi chuyển về Hiệu quả Marketing.
+- Python 96/96, Vitest tập trung 33/33, typecheck, Next build và Chromium với API kiểm thử đều qua.
+- Tiếp theo đối chiếu kết quả trên phiên có xác thực và nghiệm thu theo [ADR-0019](../adr/0019-dashboard-ads-priority-c1-and-pie-charts.md).
+
 ## Checkpoint 2026-12-17 · V10.0 Gate C Production & Native UI Standardization Deployed (`a6a4b19`)
 
 - Đã đưa V10.0 lên sản xuất tại `https://marcom.losa247.vn/dashboard/marcom/optimization` và chuẩn hóa 100% theo `UnifiedFilterBar`, bảng `BusinessTable` 2 tầng 29 cột chuẩn `BC MKT TT` (mặc định `Mã quảng cáo` để fill đầy đủ chỉ số + cột `Tối ưu` ghim phải), bỏ nhãn `Chỉ phân tích (Read-only)` ở header và bỏ 17 icon thừa lệch style.

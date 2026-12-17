@@ -72,8 +72,7 @@ describe('V10.1 P0 Protected Ads Schema Lock (S01)', () => {
     expect(current.defaultColumnGroups.reduce((s, g) => s + g.colSpan, 0)).toBe(29);
     expect(current.grains).toEqual(baseline.grains);
     expect(current.catalogFields).toEqual(baseline.catalogFields);
-    // Explicitly verify separate C1 (cộng Ads) and C1 (cấp TK) are preserved
-    expect(MKT_SHORT_LABELS.c1).toBe('C1 (cộng Ads)');
-    expect(MKT_SHORT_LABELS.c1_account).toBe('C1 (cấp TK)');
+    expect(MKT_SHORT_LABELS.c1).toBe('C1');
+    expect(MKT_SHORT_LABELS.c1_account).toBeUndefined();
   });
 });

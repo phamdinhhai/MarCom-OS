@@ -121,7 +121,7 @@ def _attach_entity_business_report(token, tenant, ads_report, entity_level="camp
             attach_kpis(row, date_range=dates)
             row["attributionGrain"] = "provider_delivery_only"
             continue
-        for field in ("c1", "c1_account", "c2", "c2b", "c3", "l2_per_c3", "l4", "l6", "l8", "paid_any",
+        for field in ("c1", "c2", "c2b", "c3", "l2_per_c3", "l4", "l6", "l8", "paid_any",
                       "cohort_revenue", "collected_revenue", "business_roas", "cost_per_c2b", "cost_per_c3", "pl_pct", "kpi", "coverage"):
             if field in values:
                 row[field] = values.get(field)

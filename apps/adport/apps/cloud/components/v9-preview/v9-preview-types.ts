@@ -302,7 +302,7 @@ export const V9_DIM_LABELS: Record<V9GroupDim, string> = {
 
 export const EDURA_GLOSSARY: Array<{ code: string; name: string; source: string; definition: string }> = [
   { code: 'Chi tiêu', name: 'Chi phí quảng cáo', source: 'Meta Ads / TikTok Ads', definition: 'Chi phí quảng cáo gốc kéo trực tiếp từ nền tảng. Không cộng thêm từ sheet Chi phí K.' },
-  { code: 'C1', name: 'Reach (Tiếp cận)', source: 'Meta Ads / TikTok Ads', definition: 'Số người tiếp cận duy nhất ở cấp độ tương thích; không cộng dồn tuyến tính qua các tầng không tương thích.' },
+  { code: 'C1', name: 'Reach (Tiếp cận)', source: 'Meta Ads / TikTok Ads', definition: 'Lượt tiếp cận cộng theo quảng cáo và ngày. Một người có thể được tính nhiều lần.' },
   { code: 'C2', name: 'Lượt nhấp (Click)', source: 'Meta Ads / TikTok Ads', definition: 'Lượt nhấp theo định nghĩa nghiệp vụ đã xác nhận từ nền tảng quảng cáo.' },
   { code: 'C2B', name: 'Nhắn tin', source: 'Google Sheets MKT', definition: 'Lượt khách hàng nhắn tin thực tế ghi nhận theo quy trình Marketing nội bộ.' },
   { code: 'C3', name: 'Contact Marketing', source: 'Google Sheets MKT', definition: 'Contact hợp lệ sau khi lọc trùng theo khóa chuẩn hóa.' },
@@ -621,7 +621,7 @@ export const V9_RECONCILED_PREVIEW_SNAPSHOT = {
       entityId: 'edura_tracking_unmapped',
       entityName: 'Đối soát Tracking — Meta Kaiwa',
       platform: 'meta' as const,
-      observedMetric: 'Chưa liên kết: 146,00 tr đ (12,8% tổng thực thu)',
+      observedMetric: 'Khác: 146,00 tr đ (12,8% tổng thực thu)',
       targetMetric: 'Tỷ lệ liên kết xác thực ≥ 85%',
       coverageNote: 'Doanh thu chưa liên kết được giữ tách biệt trong mục Doanh thu, không tự gán ép vào quảng cáo.',
       suspectedCause: '118 contact Facebook inbox thiếu mã tracking trong sheet C3 K.',

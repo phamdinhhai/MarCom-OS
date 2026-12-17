@@ -842,7 +842,7 @@ export function V10PreviewClient({
                       </label>
                     </th>
                     <th>Chi phí</th>
-                    <th>C1 (cộng Ads)</th>
+                    <th>C1</th>
                     <th>C2</th>
                     <th>C2B</th>
                     <th>C3</th>
@@ -1067,7 +1067,7 @@ export function V10PreviewClient({
                     <div style={{ padding: 10, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
                       <strong>Độ phủ &amp; cỡ mẫu kỳ chọn:</strong>
                       <ul style={{ margin: '6px 0 0', paddingLeft: 18, color: '#334155' }}>
-                        <li>C1 (cộng Ads): {fmtNum(activeRow.c1)} · C2: {fmtNum(activeRow.c2)} · C2B: {fmtNum(activeRow.c2b)}</li>
+                        <li>C1: {fmtNum(activeRow.c1)} · C2: {fmtNum(activeRow.c2)} · C2B: {fmtNum(activeRow.c2b)}</li>
                         <li>Doanh thu thực thu: {fmtVnd(activeRow.collected_revenue)}</li>
                         <li>Business ROAS: {activeRow.business_roas != null ? `${activeRow.business_roas.toFixed(2)}x` : '—'}</li>
                       </ul>

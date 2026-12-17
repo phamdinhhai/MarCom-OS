@@ -59,7 +59,7 @@ export const VI_DICT: Record<string, string> = {
   'common.allMarkets': 'Tất cả thị trường (Nhật + Việt)',
   'common.allMarketers': 'Tất cả nhân viên tiếp thị',
   'common.allSales': 'Tất cả tư vấn viên',
-  'common.unknown': 'Chưa xác định',
+  'common.unknown': 'Khác',
 
   // Date presets
   'date.today': 'Hôm nay',

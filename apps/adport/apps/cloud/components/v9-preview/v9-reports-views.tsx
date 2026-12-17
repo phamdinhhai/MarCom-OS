@@ -1809,7 +1809,7 @@ export function RevenueView(props: ReportsCommonProps) {
                 [
                   ['all_collected', 'Tất cả thực thu'],
                   ['attributed_verified', 'Đã gán Ads xác thực'],
-                  ['unmapped', 'Chưa liên kết'],
+                  ['unmapped', 'Khác'],
                   ['ambiguous', 'Mơ hồ cần duyệt'],
                 ] as Array<[V9RevenueScope, string]>
               ).map(([scopeKey, label]) => (
@@ -1838,7 +1838,7 @@ export function RevenueView(props: ReportsCommonProps) {
             <span className="v9-num">
               Tổng <strong>{formatVnd(recon.total, true)}</strong> = Đã gán Ads{' '}
               <strong>{formatVnd(recon.verified, true)}</strong> + Mơ hồ{' '}
-              <strong>{formatVnd(recon.ambiguous, true)}</strong> + Chưa liên kết{' '}
+                      <strong>{formatVnd(recon.ambiguous, true)}</strong> + Khác{' '}
               <strong>{formatVnd(recon.unmapped, true)}</strong>
             </span>
           </div>
@@ -1883,7 +1883,7 @@ export function RevenueView(props: ReportsCommonProps) {
                     ) : r.attributionScope === 'ambiguous' ? (
                       <span className="v9-pill v9-pill-warn">Mơ hồ cần duyệt</span>
                     ) : (
-                      <span className="v9-pill">Chưa liên kết Ads</span>
+                      <span className="v9-pill">Khác</span>
                     )}
                   </td>
                   <td className="num">{formatInt(isPaymentDate ? r.paymentTxCount : r.cohortC3Count)}</td>

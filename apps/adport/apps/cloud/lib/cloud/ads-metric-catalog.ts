@@ -94,7 +94,7 @@ export const METRIC_CATALOG: MetricDefinition[] = [
     aggregation: 'sum',
     platforms: ['meta', 'tiktok'],
     entityLevels: ['account', 'campaign', 'adset', 'ad', 'creative'],
-    description: 'Tổng Reach từng ngày ở cấp đang xem. Một người có thể được tính nhiều lần qua các ngày hoặc các mẫu quảng cáo.',
+    description: 'Tổng lượt tiếp cận theo quảng cáo và ngày. Một người có thể được tính nhiều lần.',
     higherIsBetter: true,
   },
   {

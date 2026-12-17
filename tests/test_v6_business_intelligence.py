@@ -325,7 +325,7 @@ class V6BusinessIntelligenceTests(unittest.TestCase):
         self.assertEqual(bud["planningBudget"], 100000000.0)
         self.assertEqual(bud["testingReserveBudget"], 15000000.0)
         self.assertEqual(bud["reductionCandidates"], [])
-        self.assertEqual(bud["platformAllocations"][0]["reach"], 67000.0)
+        self.assertIsNone(bud["platformAllocations"][0]["reach"])
         self.assertIsNone(bud["platformAllocations"][0]["c3"])
         self.assertEqual(bud["platformAllocations"][0]["clicks"], 350.0)
 

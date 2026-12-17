@@ -157,8 +157,6 @@ export function GlobalAnalysisProvider({ children }: { children: React.ReactNode
       '/dashboard/marcom/reports/sale': 'sale',
       '/dashboard/marcom/reports/cohort': 'cohort',
       '/dashboard/marcom/reports/revenue': 'revenue',
-      '/dashboard/marcom/reports/saved': 'saved_reports',
-      '/dashboard/marcom/reports': 'saved_reports',
       '/dashboard/marcom/bi': 'marketing',
       '/dashboard/marcom/explorer': 'ads_explorer',
       '/dashboard/marcom/creatives': 'creatives',

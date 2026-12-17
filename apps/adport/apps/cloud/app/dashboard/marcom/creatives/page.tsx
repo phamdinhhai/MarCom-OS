@@ -17,7 +17,8 @@ export default async function CreativesPage() {
 
   const initialData = config
     ? await queryV5Ads(config, {
-        entityLevel: 'creative',
+        entityLevel: 'ad',
+        includeCreativeDetails: true,
         platforms: ['meta', 'tiktok'],
         dateRange: range,
         groupBy: 'entity',

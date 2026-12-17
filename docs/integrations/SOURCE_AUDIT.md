@@ -2,6 +2,8 @@
 
 SRC-01 pinned candidates and ran the Adport CLI smoke test on 2026-12-03. See the [source audit record](../evidence/SRC-01.md) for commits, licenses, commands and fallback decisions. Provider live reads still await authorized connections and bounded tests.
 
+UI-2026-12-17 mở rộng fork Adport Cloud đã pin `be2b4d0e37a814b817b02eb2f49314f86f6dc2e8` (Apache-2.0) và dùng `PieChart` từ Recharts `3.11.3` (MIT, phiên bản khóa trong `apps/adport/pnpm-lock.yaml`). Giữ các API đọc nội bộ đang dùng. [ADR-0019](../adr/0019-dashboard-ads-priority-c1-and-pie-charts.md)
+
 P0-002 added direct package provenance and fixture contract evidence in [P0-002](../evidence/P0-002.md). Adport Meta and Shopee SDK are implementation candidates only. Their live capabilities remain unverified.
 
 | Candidate | Prior observation | Next proof | State |

@@ -1780,7 +1780,7 @@ export function OptimizationWorkspaceV10({
                 <div className="ufb-drawer-sec">
                   <h4>Phễu Marketing &amp; Sale chi tiết</h4>
                   <ul style={{ margin: 0, paddingLeft: 18, fontSize: '0.84rem', lineHeight: 1.7 }}>
-                    <li>C1 (cộng Ads): <strong>{fmtNum(activeRow.c1)}</strong> · C2: <strong>{fmtNum(activeRow.c2)}</strong> · C2B: <strong>{fmtNum(activeRow.c2b)}</strong></li>
+                    <li>C1: <strong>{fmtNum(activeRow.c1)}</strong> · C2: <strong>{fmtNum(activeRow.c2)}</strong> · C2B: <strong>{fmtNum(activeRow.c2b)}</strong></li>
                     <li>C3: <strong>{fmtNum(activeRow.c3)}</strong> · L4: <strong>{fmtNum(activeRow.l4)}</strong> · L6: <strong>{fmtNum(activeRow.l6)}</strong> · L8: <strong>{fmtNum(activeRow.l8)}</strong></li>
                     <li>DT theo cts: <strong>{fmtVnd(activeRow.cohort_revenue)}</strong> · DT lũy kế: <strong>{fmtVnd(activeRow.collected_revenue)}</strong></li>
                   </ul>
@@ -1850,7 +1850,7 @@ export function OptimizationWorkspaceV10({
                   {(
                     [
                       ['Chi phí', (r: ReportRow) => fmtVnd(r.spend)],
-                      ['C1 (cộng Ads)', (r: ReportRow) => fmtNum(r.c1)],
+                      ['C1', (r: ReportRow) => fmtNum(r.c1)],
                       ['C2 (Click)', (r: ReportRow) => fmtNum(r.c2)],
                       ['C2B (Tin nhắn)', (r: ReportRow) => fmtNum(r.c2b)],
                       ['C3 (Contact MKT)', (r: ReportRow) => fmtNum(r.c3)],

@@ -163,8 +163,9 @@ describe('MarCom OS V9.0 Gate C Production Rollout Verification', () => {
     const sampleRow = {
       marketer: 'xuandt',
       ad: 'tiktok|7522817457938612231|ad1',
+      tracking: 'ad-code',
       campaign: 'tiktok|7522817457938612231|camp1',
-      dimensionLabels: { marketer: 'xuandt', ad: 'TIKTOK_mess_xuandt_P130_LPN_HUYENANH', campaign: 'Camp Kaiwa JP' },
+      dimensionLabels: { marketer: 'xuandt', tracking: 'TIKTOK_mess_xuandt_P130_LPN_HUYENANH', ad: 'TIKTOK_mess_xuandt_P130_LPN_HUYENANH', campaign: 'Camp Kaiwa JP' },
       spend: 6_258_400, c1: 180_962, cost_per_c1_cpm: 34_584, c2: 577, cost_per_c2: 10_846,
       c2b: 80, cost_per_c2b: 78_230, c3: 47, c3_per_day: 6.71, cost_per_c3: 133_157,
       l4: 6, l6: 4, l8: 1, c2_per_c1: 0.0032, c3_per_c2b: 0.5875, l4_per_c3: 0.1277, l8_per_c3: 0.0213,
@@ -194,12 +195,13 @@ describe('MarCom OS V9.0 Gate C Production Rollout Verification', () => {
     expect(within(adsSection).queryByText(/Toàn bộ phạm vi bộ lọc/i)).toBeNull();
     expect(within(adsSection).queryByText(/Xem thư viện Creative/i)).toBeNull();
 
-    // Verify all 4 Ads hierarchy tabs exist inside Marketing and default tab = Quảng cáo
+    // Check the provider hierarchy alongside the default tracking tab.
     const adsTablist = within(adsSection).getByRole('tablist', { name: 'Cấp bảng quảng cáo' });
     expect(within(adsTablist).getByRole('tab', { name: 'Tài khoản' })).toBeTruthy();
     expect(within(adsTablist).getByRole('tab', { name: 'Chiến dịch' })).toBeTruthy();
     expect(within(adsTablist).getByRole('tab', { name: 'Nhóm quảng cáo' })).toBeTruthy();
-    expect(within(adsTablist).getByRole('tab', { name: 'Quảng cáo' }).getAttribute('aria-selected')).toBe('true');
+    expect(within(adsTablist).getByRole('tab', { name: 'Quảng cáo (ID)' })).toBeTruthy();
+    expect(within(adsTablist).getByRole('tab', { name: 'Mã quảng cáo' }).getAttribute('aria-selected')).toBe('true');
 
     // Wait for both tables to populate (default lower tab = Quảng cáo) and verify fixed page-size options {5, 15, 25, 50, 100}
     await screen.findByText('TIKTOK_mess_xuandt_P130_LPN_HUYENANH');

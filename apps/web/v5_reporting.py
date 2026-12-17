@@ -518,7 +518,7 @@ def _sort_rows(rows: list[dict], sort_field: str, direction: str) -> list[dict]:
         s = str(val).lower()
         return (0, 0.0, s)
 
-    if sort_field in ALL_ADDITIVE_FIELDS + RATIO_FIELDS + DELIVERY_FIELDS or sort_field in ("associated_ads_count", "daily_budget", "lifetime_budget", "video_duration_sec"):
+    if sort_field in ALL_ADDITIVE_FIELDS + RATIO_FIELDS + DELIVERY_FIELDS or sort_field in ("associated_ads_count", "daily_budget", "lifetime_budget", "video_duration_sec", "business_roas"):
         return sorted(rows, key=key_fn)
 
     non_null = [r for r in rows if r.get(sort_field) not in (None, "")]
@@ -587,9 +587,12 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None, *, ad_members
     if account_ids:
         base_filters["account_id"] = f"in.({','.join(account_ids)})"
 
-    # Fetch entity metadata for accounts + target entity level (plus ads & creatives when creative level)
+    # Include child ads for hierarchy rollups and creative assets when requested.
     entity_levels_needed = {"account", entity_level}
-    if entity_level == "creative" or ad_membership is not None:
+    include_creative_details = entity_level == "ad" and req.get("includeCreativeDetails") is True
+    if include_creative_details:
+        entity_levels_needed.add("creative")
+    if entity_level != "account" or ad_membership is not None:
         entity_levels_needed.add("ad")
     ent_filters = dict(base_filters)
     ent_filters["entity_level"] = f"in.({','.join(sorted(entity_levels_needed))})"
@@ -646,13 +649,13 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None, *, ad_members
 
     fact_level = "ad" if entity_level == "creative" or ad_membership is not None else entity_level
 
-    def load_facts(d_from: str, d_to: str) -> list[dict]:
+    def load_facts(d_from: str, d_to: str, *, reach_only=False) -> list[dict]:
         if ad_membership is not None and not ad_membership:
             return []
         if group_by in PROVIDER_BREAKDOWNS:
             b_filters = dict(base_filters)
             b_filters["breakdown_type"] = f"eq.{group_by}"
-            b_filters["entity_level"] = f"eq.{fact_level}"
+            b_filters["entity_level"] = "eq.ad" if reach_only else f"eq.{fact_level}"
             b_filters["report_date"] = [f"gte.{d_from}", f"lte.{d_to}"]
             return fetch(
                 token,
@@ -663,15 +666,18 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None, *, ad_members
                 **b_filters,
             )
         f_filters = dict(base_filters)
-        f_filters["entity_level"] = f"eq.{fact_level}"
+        f_filters["entity_level"] = "eq.ad" if reach_only else f"eq.{fact_level}"
         f_filters["report_date"] = [f"gte.{d_from}", f"lte.{d_to}"]
+        fields = "provider,account_id,entity_level,entity_id,report_date,source_timezone,currency,"
+        fields += "impressions,reach" if reach_only else (
+            "attribution_window,spend,impressions,reach,frequency,clicks,link_clicks,outbound_clicks,"
+            "landing_page_views,conversions,conversion_value,leads,purchases,video_views,thruplay,"
+            "engagements,messages_started,extra_metrics"
+        )
         return fetch(
             token,
             "v_ad_fact_daily",
-            "provider,account_id,entity_level,entity_id,report_date,source_timezone,currency,"
-            "attribution_window,spend,impressions,reach,frequency,clicks,link_clicks,outbound_clicks,"
-            "landing_page_views,conversions,conversion_value,leads,purchases,video_views,thruplay,"
-            "engagements,messages_started,extra_metrics",
+            fields,
             "report_date.asc",
             **f_filters,
         )
@@ -679,7 +685,7 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None, *, ad_members
     current_facts = load_facts(date_from, date_to)
     compare_facts = load_facts(cmp_from, cmp_to) if (cmp_from and cmp_to) else []
 
-    def build_rows_and_series(fact_rows: list[dict], include_zero_entities: bool):
+    def build_rows_and_series(fact_rows: list[dict], include_zero_entities: bool, *, roll_up_ads=False):
         buckets: dict[tuple, dict] = {}
         meta_by_bucket: dict[tuple, dict] = {}
         daily_buckets: dict[str, dict] = {}
@@ -719,6 +725,7 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None, *, ad_members
                     "associated_ad_ids": [a.get("entity_id") for a in linked_ads[:20]],
                 }
             er = entities_by_key.get((prov, acc, eid), {})
+            creative = creatives_by_key.get((prov, acc, er.get("creative_id")), {}) if include_creative_details else {}
             return {
                 "provider": prov,
                 "account_id": acc,
@@ -740,13 +747,13 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None, *, ad_members
                 "lifetime_budget": _to_float(er.get("lifetime_budget")),
                 "optimization_goal": er.get("optimization_goal"),
                 "bid_strategy": er.get("bid_strategy"),
-                "ad_format": er.get("ad_format"),
-                "creative_title": er.get("creative_title"),
-                "creative_body": er.get("creative_body"),
-                "creative_cta": er.get("creative_cta"),
-                "thumbnail_url": er.get("thumbnail_url"),
-                "landing_page_url": er.get("landing_page_url"),
-                "video_duration_sec": _to_float(er.get("video_duration_sec")),
+                "ad_format": er.get("ad_format") or creative.get("ad_format"),
+                "creative_title": er.get("creative_title") or creative.get("creative_title"),
+                "creative_body": er.get("creative_body") or creative.get("creative_body"),
+                "creative_cta": er.get("creative_cta") or creative.get("creative_cta"),
+                "thumbnail_url": er.get("thumbnail_url") or creative.get("thumbnail_url"),
+                "landing_page_url": er.get("landing_page_url") or creative.get("landing_page_url"),
+                "video_duration_sec": _to_float(er.get("video_duration_sec") or creative.get("video_duration_sec")),
                 "currency": er.get("currency") or acc_meta.get("currency") or "VND",
                 "source_timezone": er.get("source_timezone") or acc_meta.get("source_timezone") or "Asia/Ho_Chi_Minh",
                 "metadata": er.get("metadata") or {},
@@ -756,8 +763,8 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None, *, ad_members
             prov = fr["provider"]
             acc = fr["account_id"]
             eid = fr["entity_id"]
-            if ad_membership is not None:
-                if f"{prov}|{acc}|{eid}" not in ad_membership:
+            if ad_membership is not None or roll_up_ads:
+                if ad_membership is not None and f"{prov}|{acc}|{eid}" not in ad_membership:
                     continue
                 ad_meta = ads_by_key.get((prov, acc, eid), {})
                 if not entity_matches_parent(ad_meta or {"provider": prov, "account_id": acc, "entity_id": eid}):
@@ -862,12 +869,26 @@ def query_v5_ads(token: str, tenant: str, req: dict, fetcher=None, *, ad_members
 
         return out_rows, series, currency_buckets
 
-    rows, time_series, _ = build_rows_and_series(current_facts, include_zero_entities=True)
-    cmp_rows, cmp_series, _ = (
-        build_rows_and_series(compare_facts, include_zero_entities=False)
-        if compare_facts
-        else ([], [], {})
-    )
+    def build_period(facts, start, end, include_zero_entities):
+        rows, series, _ = build_rows_and_series(facts, include_zero_entities)
+        if fact_level == "ad":
+            return rows, series
+        ad_facts = [fact for fact in load_facts(start, end, reach_only=True) if fact.get("entity_level") == "ad"]
+        ad_rows, ad_series, _ = build_rows_and_series(ad_facts, False, roll_up_ads=True)
+        ad_by_key = {row["_bucket_key"]: row for row in ad_rows}
+        ad_by_date = {row["date"]: row for row in ad_series}
+        for row in rows:
+            ad_row = ad_by_key.get(row["_bucket_key"], {})
+            row.update(reach=ad_row.get("reach"), reach_daily_sum=ad_row.get("reach_daily_sum"),
+                       _reach_incomplete=ad_row.get("_reach_incomplete", False)
+                       or (not ad_row and (row.get("impressions") or 0) > 0))
+        for row in series:
+            ad_row = ad_by_date.get(row["date"], {})
+            row.update(reach=ad_row.get("reach"), reach_daily_sum=ad_row.get("reach_daily_sum"))
+        return rows, series
+
+    rows, time_series = build_period(current_facts, date_from, date_to, True)
+    cmp_rows, cmp_series = build_period(compare_facts, cmp_from, cmp_to, False) if cmp_from and cmp_to else ([], [])
     cmp_by_key = {r["_bucket_key"]: r for r in cmp_rows}
 
     # Apply search & multi-condition filters
