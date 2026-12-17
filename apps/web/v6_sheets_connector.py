@@ -858,8 +858,6 @@ def normalize_edura_sale(
         bump_max(paid_at)
         ckey = f"id:{raw_id}"
         c_meta = contacts.get(ckey) or {}
-        if ckey in contacts:
-            contacts[ckey]["current_level"] = "L8"
         marketer = _normalize_marketer(_cell(r, 3)) or c_meta.get("marketer_code")
         market = _normalize_market(_clean_str(_cell(r, 4), 64))
         sale_code = _normalize_sale(c_meta.get("current_sale_code")) or sale_by_id.get(raw_id)
@@ -1114,7 +1112,10 @@ def normalize_edura_jlpt_marketing(
         }
         ckey = f"id:{raw_id}"
         if ckey in contacts:
-            contacts[ckey]["current_level"] = "L8"
+            if p_status == "full":
+                contacts[ckey]["current_level"] = "L8"
+            elif p_status == "partial" and contacts[ckey].get("current_level") != "L8":
+                contacts[ckey]["current_level"] = "L7"
         level_events.append({
             "contact_key": ckey,
             "level_code": "L8",
