@@ -5,7 +5,7 @@ import {
   getGoogleSheetsConfigSummary,
   updateSheetSourceSyncStatus,
 } from '@/lib/cloud/google-sheets-vault';
-import { listAllStoredMcpConnections } from '@/lib/cloud/mcp-connection-store';
+import { listAllStoredMcpConnections, type LiveReportPreset } from '@/lib/cloud/mcp-connection-store';
 import { syncLiveMcpConnection } from '@/lib/cloud/mcp-live-runner';
 import { noStoreJson } from '@/lib/http';
 import { resolveV5BackgroundEngineConfig, resolveV5EngineConfig } from '@/lib/marcom-v5';
@@ -38,19 +38,45 @@ export async function POST(request: Request) {
 
   let force = false;
   let cycle = 0;
+  let requestedFrom: string | undefined;
+  let requestedTo: string | undefined;
+  let requestedPreset: LiveReportPreset = '30d';
+  let platformFilter: string[] | null = null;
+  let skipSheets = false;
+  let skipRules = false;
   try {
     const raw = await request.text();
     if (raw.trim()) {
-      const parsed = JSON.parse(raw) as { force?: boolean; cycle?: number };
+      const parsed = JSON.parse(raw) as {
+        force?: boolean;
+        cycle?: number;
+        from?: string;
+        to?: string;
+        preset?: LiveReportPreset;
+        platforms?: string[];
+        skipSheets?: boolean;
+        skipRules?: boolean;
+      };
       force = parsed.force === true;
       cycle = typeof parsed.cycle === 'number' ? parsed.cycle : 0;
+      if (typeof parsed.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.from)) requestedFrom = parsed.from;
+      if (typeof parsed.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.to)) requestedTo = parsed.to;
+      if (parsed.preset) requestedPreset = parsed.preset;
+      else if (requestedFrom && requestedTo) requestedPreset = 'custom';
+      if (Array.isArray(parsed.platforms) && parsed.platforms.length > 0) {
+        platformFilter = parsed.platforms.map((p) => String(p));
+      }
+      skipSheets = parsed.skipSheets === true;
+      skipRules = parsed.skipRules === true;
     }
   } catch {
     // Allow empty POST body
   }
 
   const connections = await listAllStoredMcpConnections();
-  const activeConnections = connections.filter(conn => conn.status === 'connected');
+  const activeConnections = connections.filter(
+    (conn) => conn.status === 'connected' && (!platformFilter || platformFilter.includes(conn.platform)),
+  );
 
   let syncedCount = 0;
   let skippedCount = 0;
@@ -71,10 +97,12 @@ export async function POST(request: Request) {
       const res = await syncLiveMcpConnection({
         organizationId: conn.organizationId,
         connectionId: conn.id,
-        trigger: 'scheduled_auto',
+        trigger: requestedFrom && requestedTo ? 'manual' : 'scheduled_auto',
         onlyIfDue: !force,
         advertiserId: 'all',
-        preset: '30d',
+        preset: requestedPreset,
+        ...(requestedFrom ? { from: requestedFrom } : {}),
+        ...(requestedTo ? { to: requestedTo } : {}),
       });
       if (res.skipped) {
         skippedCount += 1;
@@ -126,7 +154,7 @@ export async function POST(request: Request) {
   let sheetsFailed = 0;
 
   const bgConfig = resolveV5BackgroundEngineConfig();
-  for (const src of sheetsVault?.sources ?? []) {
+  for (const src of skipSheets ? [] : (sheetsVault?.sources ?? [])) {
     if (!src.enabled || !sheetsVault?.hasServiceAccount) {
       sheetsSkipped += 1;
       sheetResults.push({

@@ -74,9 +74,12 @@
   padding: 0 10px !important;
 }
 
-.opt-table-toolbar-right select {
+.opt-table-toolbar-right select,
+.opt-local-bar select,
+.opt-field select {
   height: 32px !important;
   min-height: 32px !important;
+  padding-right: 30px !important;
 }
 
 /* Tab-local compact filter bar for Việc cần xử lý / Kế hoạch / Quy tắc / Lịch sử */
@@ -203,6 +206,17 @@
   font-size: 0.8rem;
 }
 
+.opt-selection-bar .btn {
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+}
+
+.opt-selection-bar .btn:hover {
+  background: rgba(255, 255, 255, 0.24) !important;
+  color: #ffffff !important;
+}
+
 /* Master-detail layout for Việc cần xử lý */
 .opt-master-detail {
   display: grid;
@@ -239,6 +253,8 @@
 
 .opt-issue-btn {
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
   text-align: left;
   padding: 11px 14px;
   border: 0;
@@ -249,6 +265,12 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.opt-issue-btn strong,
+.opt-issue-btn span {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .opt-issue-btn:hover {
@@ -296,11 +318,11 @@
 .opt-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.5);
+  background: rgba(15, 23, 42, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 130;
+  z-index: 1200;
   padding: 16px;
 }
 
@@ -345,6 +367,11 @@
 }
 
 @media (max-width: 880px) {
+  .v5-tabs {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 4px 8px;
+  }
   .opt-kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

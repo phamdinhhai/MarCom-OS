@@ -484,7 +484,7 @@ def build_v7_budget_scenarios(
         },
         fetcher=fetch,
     )
-    _attach_campaign_business_report(token, tenant, ads_res, fetcher=fetcher)
+    _attach_entity_business_report(token, tenant, ads_res, entity_level="campaign", fetcher=fetcher)
     saved_plans = fetch(
         token,
         "v_budget_plans",

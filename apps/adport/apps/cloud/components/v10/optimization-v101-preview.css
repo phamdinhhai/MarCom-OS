@@ -1,0 +1,522 @@
+/* MarCom OS V10.1 — Dense SaaS Optimization Workspace (Isolated Gate B Preview)
+ * Single-layer neutral surfaces, restrained orange accent (#ea580c), split inspector,
+ * zero card-within-card bloat, >=7 visible rows in first viewport at 1440x900 / 1280x800.
+ */
+
+.v101-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  color: #0f172a;
+}
+
+.v101-preview-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.v101-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.v101-header h1 {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.v101-header p {
+  margin: 2px 0 0;
+  font-size: 0.82rem;
+  color: #64748b;
+}
+
+.v101-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 4-destination local nav (Quảng cáo / Kế hoạch / Tự động hóa / Nhật ký) */
+.v101-local-nav {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  border-bottom: 1px solid #e2e8f0;
+  padding-bottom: 0;
+  flex-wrap: wrap;
+}
+
+.v101-nav-tab {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 7px 2px 9px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #475569;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.v101-nav-tab:hover {
+  color: #0f172a;
+}
+
+.v101-nav-tab.is-active {
+  color: #ea580c;
+  border-bottom-color: #ea580c;
+}
+
+.v101-nav-count {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.v101-nav-tab.is-active .v101-nav-count {
+  background: #ffedd5;
+  color: #c2410c;
+}
+
+/* Saved Quick Views strip (Tất cả / Cần xử lý / Cơ hội / Theo dõi / Thiếu dữ liệu) */
+.v101-quickviews {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.v101-qv-pill {
+  appearance: none;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #334155;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.v101-qv-pill:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+.v101-qv-pill.is-active {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.v101-qv-num {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.v101-qv-pill.is-active .v101-qv-num {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+/* Compact 1-row inline summary strip (separate PL vs data coverage) */
+.v101-summary-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 0.82rem;
+  color: #475569;
+  padding: 2px 0;
+}
+
+.v101-summary-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.v101-summary-item strong {
+  color: #0f172a;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.v101-coverage-warn {
+  color: #b45309;
+  font-weight: 700;
+}
+
+.v101-coverage-ok {
+  color: #15803d;
+  font-weight: 700;
+}
+
+/* Split layout: Table workspace + Right Split Inspector (non-blocking on desktop) */
+.v101-split-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.v101-split-layout.has-inspector {
+  grid-template-columns: minmax(0, 1fr) 370px;
+}
+
+.v101-table-surface {
+  background: #ffffff;
+  border: 1px solid #d6dbe3;
+  border-radius: 10px;
+  padding: 10px 12px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v101-table-headbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.v101-table-headbar h2 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 750;
+  color: #0f172a;
+}
+
+.v101-table-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.v101-table-controls select {
+  height: 32px;
+  padding: 0 28px 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  font-size: 0.8rem;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.v101-table-controls input[type="search"] {
+  height: 32px;
+  width: 190px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  font-size: 0.8rem;
+}
+
+/* Action-oriented Tối ưu cell (Status dot + Vietnamese action CTA) */
+.v101-opt-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 158px;
+  max-width: 210px;
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.v101-opt-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.v101-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: 0 0 7px;
+}
+
+.v101-dot.is-bad { background: #dc2626; }
+.v101-dot.is-good { background: #16a34a; }
+.v101-dot.is-warn { background: #d97706; }
+.v101-dot.is-neutral { background: #64748b; }
+
+.v101-opt-status.is-bad { color: #b91c1c; }
+.v101-opt-status.is-good { color: #15803d; }
+.v101-opt-status.is-warn { color: #b45309; }
+.v101-opt-status.is-neutral { color: #475569; }
+
+.v101-opt-cta {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #0f172a;
+  cursor: pointer;
+  text-align: left;
+}
+
+.v101-opt-cta:hover {
+  color: #ea580c;
+  text-decoration: underline;
+}
+
+/* Right Split Inspector (non-blocking) */
+.v101-inspector {
+  background: #ffffff;
+  border: 1px solid #d6dbe3;
+  border-radius: 10px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: sticky;
+  top: 12px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+}
+
+.v101-inspector-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.v101-inspector-title {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 750;
+  color: #0f172a;
+}
+
+.v101-inspector-entity {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #1e293b;
+  word-break: break-word;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.v101-finding-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  font-size: 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.v101-finding-box.is-bad { background: #fef2f2; border-color: #fecaca; }
+.v101-finding-box.is-good { background: #f0fdf4; border-color: #bbf7d0; }
+.v101-finding-box.is-warn { background: #fffbeb; border-color: #fde68a; }
+
+.v101-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.v101-kv-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #ffffff;
+}
+
+.v101-kv-card span {
+  display: block;
+  font-size: 0.72rem;
+  color: #64748b;
+}
+
+.v101-kv-card strong {
+  display: block;
+  font-size: 1rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+
+.v101-kv-card small {
+  display: block;
+  font-size: 0.71rem;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.v101-action-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 10px;
+}
+
+.v101-action-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.v101-action-form select,
+.v101-action-form input {
+  height: 34px;
+  padding: 0 28px 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  font-size: 0.82rem;
+  background: #ffffff;
+}
+
+/* Inline preview step inside inspector (no nested modal behind drawer!) */
+.v101-inline-preview {
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #f8fafc;
+  padding: 10px 12px;
+  font-size: 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* High-contrast selection bar */
+.v101-selection-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 0.8rem;
+}
+
+.v101-selection-bar .v101-sel-btn {
+  appearance: none;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.v101-selection-bar .v101-sel-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+/* Execution settings drawer & Compare modal (portaled at z-index 1200) */
+.v101-overlay-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.48);
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.v101-overlay-backdrop.is-right {
+  justify-content: flex-end;
+  padding: 0;
+}
+
+.v101-drawer-panel {
+  width: min(560px, 100vw);
+  height: 100vh;
+  background: #ffffff;
+  border-left: 1px solid #cbd5e1;
+  padding: 18px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.v101-modal-card {
+  width: min(960px, 96vw);
+  max-height: 88vh;
+  overflow-y: auto;
+  background: #ffffff;
+  border-radius: 12px;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.24);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (max-width: 1120px) {
+  .v101-split-layout.has-inspector {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .v101-inspector {
+    position: fixed;
+    inset: 0;
+    z-index: 1150;
+    max-height: 100vh;
+    border-radius: 0;
+    border: 0;
+  }
+}

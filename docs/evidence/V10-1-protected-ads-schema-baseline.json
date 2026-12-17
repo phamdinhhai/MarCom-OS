@@ -1,0 +1,715 @@
+{
+  "schemaVersion": "v10.1-p0-lock",
+  "protectedTable": "Hiệu suất Quảng cáo",
+  "soleEditableColumn": "Tối ưu",
+  "grains": [
+    {
+      "key": "tracking",
+      "label": "Mã quảng cáo",
+      "isProviderHierarchyParent": false
+    },
+    {
+      "key": "account",
+      "label": "Tài khoản",
+      "isProviderHierarchyParent": true
+    },
+    {
+      "key": "campaign",
+      "label": "Chiến dịch",
+      "isProviderHierarchyParent": true
+    },
+    {
+      "key": "adset",
+      "label": "Nhóm quảng cáo",
+      "isProviderHierarchyParent": true
+    },
+    {
+      "key": "ad",
+      "label": "Quảng cáo (ID)",
+      "isProviderHierarchyParent": true
+    }
+  ],
+  "defaultVisibleCount": 29,
+  "defaultVisibleOrder": [
+    "spend",
+    "c1",
+    "cost_per_c1_cpm",
+    "c2",
+    "cost_per_c2",
+    "c2b",
+    "cost_per_c2b",
+    "c3",
+    "c3_per_day",
+    "cost_per_c3",
+    "l4",
+    "l6",
+    "l8",
+    "c2_per_c1",
+    "c3_per_c2b",
+    "l4_per_c3",
+    "l8_per_c3",
+    "cohort_revenue",
+    "cohort_pl_pct",
+    "arpu_full",
+    "l4_event",
+    "l6_event",
+    "l8_event",
+    "l4_event_per_c3",
+    "l8_event_per_c3",
+    "l8_event_per_l4_event",
+    "collected_revenue",
+    "pl_pct",
+    "arpu_event"
+  ],
+  "defaultBands": {
+    "base": [
+      "spend",
+      "c1",
+      "cost_per_c1_cpm",
+      "c2",
+      "cost_per_c2",
+      "c2b",
+      "cost_per_c2b",
+      "c3",
+      "c3_per_day",
+      "cost_per_c3"
+    ],
+    "cohort": [
+      "l4",
+      "l6",
+      "l8",
+      "c2_per_c1",
+      "c3_per_c2b",
+      "l4_per_c3",
+      "l8_per_c3",
+      "cohort_revenue",
+      "cohort_pl_pct",
+      "arpu_full"
+    ],
+    "event": [
+      "l4_event",
+      "l6_event",
+      "l8_event",
+      "l4_event_per_c3",
+      "l8_event_per_c3",
+      "l8_event_per_l4_event",
+      "collected_revenue",
+      "pl_pct",
+      "arpu_event"
+    ]
+  },
+  "defaultColumnGroups": [
+    {
+      "label": "Chi phí & Phễu C1–C3",
+      "tone": "neutral",
+      "colSpan": 10
+    },
+    {
+      "label": "Bộ chỉ số theo ngày tạo C3 (Ngày SX cts)",
+      "tone": "cohort",
+      "colSpan": 10
+    },
+    {
+      "label": "Bộ chỉ số theo ngày đạt Level (Ngày lên level)",
+      "tone": "event",
+      "colSpan": 9
+    }
+  ],
+  "totalCatalogFieldCount": 66,
+  "catalogFields": [
+    {
+      "key": "collected_revenue",
+      "category": "Tài chính",
+      "fullLabel": "DT lũy kế (ngày thanh toán)",
+      "shortLabel": "DT lũy kế",
+      "unit": "VND",
+      "band": "event",
+      "defaultVisible": true
+    },
+    {
+      "key": "cohort_revenue",
+      "category": "Tài chính",
+      "fullLabel": "DT theo cts (ngày tạo C3)",
+      "shortLabel": "DT theo cts",
+      "unit": "VND",
+      "band": "cohort",
+      "defaultVisible": true
+    },
+    {
+      "key": "attributed_revenue",
+      "category": "Tài chính",
+      "fullLabel": "Doanh thu gán kênh Ads",
+      "shortLabel": null,
+      "unit": "VND",
+      "band": "event",
+      "defaultVisible": false
+    },
+    {
+      "key": "spend",
+      "category": "Tài chính",
+      "fullLabel": "Chi phí",
+      "shortLabel": "Chi phí",
+      "unit": "VND",
+      "band": "base",
+      "defaultVisible": true
+    },
+    {
+      "key": "pl_pct",
+      "category": "Tài chính",
+      "fullLabel": "PL",
+      "shortLabel": "PL",
+      "unit": "%",
+      "band": "event",
+      "defaultVisible": true
+    },
+    {
+      "key": "cohort_pl_pct",
+      "category": "Tài chính",
+      "fullLabel": "PL (ngày tạo C3)",
+      "shortLabel": "PL",
+      "unit": "%",
+      "band": "cohort",
+      "defaultVisible": true
+    },
+    {
+      "key": "arpu_paid",
+      "category": "Tài chính",
+      "fullLabel": "ARPU · Khách đã trả tiền",
+      "shortLabel": null,
+      "unit": "VND / khách đã trả tiền",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "arpu_full",
+      "category": "Tài chính",
+      "fullLabel": "ARPU theo cts (khách đóng đủ)",
+      "shortLabel": "ARPU (cts)",
+      "unit": "VND / khách đóng đủ",
+      "band": "cohort",
+      "defaultVisible": true
+    },
+    {
+      "key": "arpu_event",
+      "category": "Tài chính",
+      "fullLabel": "ARPU lũy kế (ngày lên level)",
+      "shortLabel": "ARPU lũy kế",
+      "unit": "VND / L8 trong kỳ",
+      "band": "event",
+      "defaultVisible": true
+    },
+    {
+      "key": "arpu_c3",
+      "category": "Tài chính",
+      "fullLabel": "Doanh thu cohort / C3",
+      "shortLabel": null,
+      "unit": "VND / C3",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "business_roas",
+      "category": "Tài chính",
+      "fullLabel": "ROAS thực thu",
+      "shortLabel": null,
+      "unit": "Lần",
+      "band": "event",
+      "defaultVisible": false
+    },
+    {
+      "key": "unattributed_revenue",
+      "category": "Tài chính",
+      "fullLabel": "Học phí chưa liên kết với Ads",
+      "shortLabel": null,
+      "unit": "VND",
+      "band": "event",
+      "defaultVisible": false
+    },
+    {
+      "key": "c1",
+      "category": "Phễu Marketing",
+      "fullLabel": "C1 · Reach (cộng Ads)",
+      "shortLabel": "C1 (cộng Ads)",
+      "unit": "Số lượng",
+      "band": "base",
+      "defaultVisible": true
+    },
+    {
+      "key": "c1_account",
+      "category": "Phễu Marketing",
+      "fullLabel": "C1 · Reach (cấp TK)",
+      "shortLabel": "C1 (cấp TK)",
+      "unit": "Số lượng",
+      "band": "base",
+      "defaultVisible": false
+    },
+    {
+      "key": "c2",
+      "category": "Phễu Marketing",
+      "fullLabel": "C2 · Click",
+      "shortLabel": "C2",
+      "unit": "Số lượng",
+      "band": "base",
+      "defaultVisible": true
+    },
+    {
+      "key": "c2b",
+      "category": "Phễu Marketing",
+      "fullLabel": "C2B · Tin nhắn",
+      "shortLabel": "C2B",
+      "unit": "Số lượng",
+      "band": "base",
+      "defaultVisible": true
+    },
+    {
+      "key": "c3",
+      "category": "Phễu Marketing",
+      "fullLabel": "C3 · Contact MKT",
+      "shortLabel": "C3",
+      "unit": "Số lượng",
+      "band": "base",
+      "defaultVisible": true
+    },
+    {
+      "key": "c3_per_day",
+      "category": "Phễu Marketing",
+      "fullLabel": "C3/ngày",
+      "shortLabel": "C3/ngày",
+      "unit": "Contact / ngày",
+      "band": "base",
+      "defaultVisible": true
+    },
+    {
+      "key": "l1",
+      "category": "Phễu Sale (theo ngày tạo C3)",
+      "fullLabel": "L1",
+      "shortLabel": null,
+      "unit": "Số lượng",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "l2",
+      "category": "Phễu Sale (theo ngày tạo C3)",
+      "fullLabel": "L2",
+      "shortLabel": null,
+      "unit": "Số lượng",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "l3",
+      "category": "Phễu Sale (theo ngày tạo C3)",
+      "fullLabel": "L3",
+      "shortLabel": null,
+      "unit": "Số lượng",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "l4",
+      "category": "Phễu Sale (theo ngày tạo C3)",
+      "fullLabel": "L4 (Đặt lịch kiểm tra)",
+      "shortLabel": "L4",
+      "unit": "Số lượng",
+      "band": "cohort",
+      "defaultVisible": true
+    },
+    {
+      "key": "l5",
+      "category": "Phễu Sale (theo ngày tạo C3)",
+      "fullLabel": "L5 (Đã kiểm tra)",
+      "shortLabel": null,
+      "unit": "Số lượng",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "l6",
+      "category": "Phễu Sale (theo ngày tạo C3)",
+      "fullLabel": "L6 (Đã tư vấn)",
+      "shortLabel": "L6",
+      "unit": "Số lượng",
+      "band": "cohort",
+      "defaultVisible": true
+    },
+    {
+      "key": "l7",
+      "category": "Phễu Sale (theo ngày tạo C3)",
+      "fullLabel": "L7 (Đóng một phần)",
+      "shortLabel": null,
+      "unit": "Số lượng",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "l8",
+      "category": "Phễu Sale (theo ngày tạo C3)",
+      "fullLabel": "L8 (Đóng đủ)",
+      "shortLabel": "L8",
+      "unit": "Số lượng",
+      "band": "cohort",
+      "defaultVisible": true
+    },
+    {
+      "key": "l4_event",
+      "category": "Phát sinh theo ngày lên level",
+      "fullLabel": "L4 (ngày lên level)",
+      "shortLabel": "L4",
+      "unit": "Số lượng",
+      "band": "event",
+      "defaultVisible": true
+    },
+    {
+      "key": "l6_event",
+      "category": "Phát sinh theo ngày lên level",
+      "fullLabel": "L6 (ngày lên level)",
+      "shortLabel": "L6",
+      "unit": "Số lượng",
+      "band": "event",
+      "defaultVisible": true
+    },
+    {
+      "key": "l8_event",
+      "category": "Phát sinh theo ngày lên level",
+      "fullLabel": "L8 (ngày lên level)",
+      "shortLabel": "L8",
+      "unit": "Số lượng",
+      "band": "event",
+      "defaultVisible": true
+    },
+    {
+      "key": "l4_event_per_c3",
+      "category": "Phát sinh theo ngày lên level",
+      "fullLabel": "L4/C3 (lên level)",
+      "shortLabel": "L4/C3",
+      "unit": "%",
+      "band": "event",
+      "defaultVisible": true
+    },
+    {
+      "key": "l8_event_per_c3",
+      "category": "Phát sinh theo ngày lên level",
+      "fullLabel": "L8/C3 (lên level)",
+      "shortLabel": "L8/C3",
+      "unit": "%",
+      "band": "event",
+      "defaultVisible": true
+    },
+    {
+      "key": "l8_event_per_l4_event",
+      "category": "Phát sinh theo ngày lên level",
+      "fullLabel": "L8/L4 (lên level)",
+      "shortLabel": "L8/L4",
+      "unit": "%",
+      "band": "event",
+      "defaultVisible": true
+    },
+    {
+      "key": "l8_per_c3",
+      "category": "Hiệu quả chuyển đổi",
+      "fullLabel": "L8/C3",
+      "shortLabel": "L8/C3",
+      "unit": "%",
+      "band": "cohort",
+      "defaultVisible": true
+    },
+    {
+      "key": "l8_per_l6",
+      "category": "Hiệu quả chuyển đổi",
+      "fullLabel": "L8/L6",
+      "shortLabel": null,
+      "unit": "%",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "l6_per_l4",
+      "category": "Hiệu quả chuyển đổi",
+      "fullLabel": "L6/L4",
+      "shortLabel": null,
+      "unit": "%",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "l4_per_c3",
+      "category": "Hiệu quả chuyển đổi",
+      "fullLabel": "L4/C3",
+      "shortLabel": "L4/C3",
+      "unit": "%",
+      "band": "cohort",
+      "defaultVisible": true
+    },
+    {
+      "key": "c3_per_c2b",
+      "category": "Hiệu quả chuyển đổi",
+      "fullLabel": "C3/C2B",
+      "shortLabel": "C3/C2B",
+      "unit": "%",
+      "band": "cohort",
+      "defaultVisible": true
+    },
+    {
+      "key": "c3_per_c2",
+      "category": "Hiệu quả chuyển đổi",
+      "fullLabel": "C3/C2",
+      "shortLabel": "C3/C2",
+      "unit": "%",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "c2_per_c1",
+      "category": "Hiệu quả chuyển đổi",
+      "fullLabel": "C2/C1",
+      "shortLabel": "C2/C1",
+      "unit": "%",
+      "band": "cohort",
+      "defaultVisible": true
+    },
+    {
+      "key": "l2_per_l1",
+      "category": "Hiệu quả chuyển đổi",
+      "fullLabel": "L2/L1",
+      "shortLabel": null,
+      "unit": "%",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "l4_per_l1",
+      "category": "Hiệu quả chuyển đổi",
+      "fullLabel": "L4/L1",
+      "shortLabel": null,
+      "unit": "%",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "l5_per_l4",
+      "category": "Hiệu quả chuyển đổi",
+      "fullLabel": "L5/L4",
+      "shortLabel": null,
+      "unit": "%",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "l8_per_l1",
+      "category": "Hiệu quả chuyển đổi",
+      "fullLabel": "L8/L1",
+      "shortLabel": null,
+      "unit": "%",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "l2_per_c3",
+      "category": "Hiệu quả chuyển đổi",
+      "fullLabel": "L2/C3",
+      "shortLabel": null,
+      "unit": "%",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "l8_per_l4",
+      "category": "Hiệu quả chuyển đổi",
+      "fullLabel": "L8/L4",
+      "shortLabel": null,
+      "unit": "%",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "cost_per_c1_cpm",
+      "category": "Chi phí theo giai đoạn",
+      "fullLabel": "Giá C1 (CPM)",
+      "shortLabel": "Giá C1 (CPM)",
+      "unit": "VND / đơn vị",
+      "band": "base",
+      "defaultVisible": true
+    },
+    {
+      "key": "cost_per_c2",
+      "category": "Chi phí theo giai đoạn",
+      "fullLabel": "Giá C2",
+      "shortLabel": "Giá C2",
+      "unit": "VND / đơn vị",
+      "band": "base",
+      "defaultVisible": true
+    },
+    {
+      "key": "cost_per_c2b",
+      "category": "Chi phí theo giai đoạn",
+      "fullLabel": "Giá C2B",
+      "shortLabel": "Giá C2B",
+      "unit": "VND / đơn vị",
+      "band": "base",
+      "defaultVisible": true
+    },
+    {
+      "key": "cost_per_c3",
+      "category": "Chi phí theo giai đoạn",
+      "fullLabel": "Giá C3",
+      "shortLabel": "Giá C3",
+      "unit": "VND / đơn vị",
+      "band": "base",
+      "defaultVisible": true
+    },
+    {
+      "key": "cost_per_l1",
+      "category": "Chi phí theo giai đoạn",
+      "fullLabel": "Giá L1",
+      "shortLabel": null,
+      "unit": "VND / đơn vị",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "cost_per_l2",
+      "category": "Chi phí theo giai đoạn",
+      "fullLabel": "Giá L2",
+      "shortLabel": null,
+      "unit": "VND / đơn vị",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "cost_per_l3",
+      "category": "Chi phí theo giai đoạn",
+      "fullLabel": "Giá L3",
+      "shortLabel": null,
+      "unit": "VND / đơn vị",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "cost_per_l4",
+      "category": "Chi phí theo giai đoạn",
+      "fullLabel": "Giá L4",
+      "shortLabel": null,
+      "unit": "VND / đơn vị",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "cost_per_l5",
+      "category": "Chi phí theo giai đoạn",
+      "fullLabel": "Giá L5",
+      "shortLabel": null,
+      "unit": "VND / đơn vị",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "cost_per_l6",
+      "category": "Chi phí theo giai đoạn",
+      "fullLabel": "Giá L6",
+      "shortLabel": null,
+      "unit": "VND / đơn vị",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "cost_per_l7",
+      "category": "Chi phí theo giai đoạn",
+      "fullLabel": "Giá L7",
+      "shortLabel": null,
+      "unit": "VND / đơn vị",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "cost_per_l8",
+      "category": "Chi phí theo giai đoạn",
+      "fullLabel": "Giá L8",
+      "shortLabel": null,
+      "unit": "VND / đơn vị",
+      "band": "cohort",
+      "defaultVisible": false
+    },
+    {
+      "key": "impressions",
+      "category": "Dữ liệu nền tảng",
+      "fullLabel": "Lượt hiển thị",
+      "shortLabel": null,
+      "unit": "Số lượng",
+      "band": "base",
+      "defaultVisible": false
+    },
+    {
+      "key": "clicks",
+      "category": "Dữ liệu nền tảng",
+      "fullLabel": "Tất cả lượt click",
+      "shortLabel": null,
+      "unit": "Số lượng",
+      "band": "base",
+      "defaultVisible": false
+    },
+    {
+      "key": "link_clicks",
+      "category": "Dữ liệu nền tảng",
+      "fullLabel": "Lượt click liên kết",
+      "shortLabel": null,
+      "unit": "Số lượng",
+      "band": "base",
+      "defaultVisible": false
+    },
+    {
+      "key": "ctr",
+      "category": "Dữ liệu nền tảng",
+      "fullLabel": "CTR",
+      "shortLabel": null,
+      "unit": "%",
+      "band": "base",
+      "defaultVisible": false
+    },
+    {
+      "key": "cpc",
+      "category": "Dữ liệu nền tảng",
+      "fullLabel": "CPC",
+      "shortLabel": null,
+      "unit": "VND / đơn vị",
+      "band": "base",
+      "defaultVisible": false
+    },
+    {
+      "key": "cpm",
+      "category": "Dữ liệu nền tảng",
+      "fullLabel": "CPM",
+      "shortLabel": null,
+      "unit": "VND / đơn vị",
+      "band": "base",
+      "defaultVisible": false
+    },
+    {
+      "key": "conversions",
+      "category": "Dữ liệu nền tảng",
+      "fullLabel": "Chuyển đổi nền tảng",
+      "shortLabel": null,
+      "unit": "Số lượng",
+      "band": "base",
+      "defaultVisible": false
+    },
+    {
+      "key": "conversion_value",
+      "category": "Dữ liệu nền tảng",
+      "fullLabel": "Giá trị chuyển đổi",
+      "shortLabel": null,
+      "unit": "VND",
+      "band": "base",
+      "defaultVisible": false
+    },
+    {
+      "key": "roas",
+      "category": "Dữ liệu nền tảng",
+      "fullLabel": "ROAS nền tảng",
+      "shortLabel": null,
+      "unit": "Lần",
+      "band": "base",
+      "defaultVisible": false
+    }
+  ]
+}

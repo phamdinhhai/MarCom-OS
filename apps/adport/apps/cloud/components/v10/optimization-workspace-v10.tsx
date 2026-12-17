@@ -245,6 +245,8 @@ export function OptimizationWorkspaceV10({
   const [diagnosisQueue, setDiagnosisQueue] = useState<DiagnosisItem[]>([]);
   const [dataReadiness, setDataReadiness] = useState<{ label?: string } | null>(null);
   const [budgetPlan, setBudgetPlan] = useState<Record<string, unknown> | null>(null);
+  const [budgetPlanError, setBudgetPlanError] = useState<string | null>(null);
+  const [budgetPlanRetryNonce, setBudgetPlanRetryNonce] = useState(0);
   const [savedRules, setSavedRules] = useState<PersistedRule[]>(initialRules);
   const [evalRows, setEvalRows] = useState<PostActionEvalRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -424,19 +426,41 @@ export function OptimizationWorkspaceV10({
     setPage(1);
   }, [hierarchy, search, optStatusFilter, hideUnmapped, pageSize, dateRange, filters]);
 
+  // Escape key closes topmost overlay cleanly (preview modal -> compare modal -> inspector drawer)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (previewModal) {
+        setPreviewModal(null);
+      } else if (compareOpen) {
+        setCompareOpen(false);
+      } else if (activeRow) {
+        setActiveRow(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewModal, compareOpen, activeRow]);
+
   // Lazy-load secondary tabs on demand
   useEffect(() => {
     if (activeSubview === 'plans' && !budgetPlan) {
+      setBudgetPlanError(null);
       fetch('/api/marcom/v6/optimization', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'budget_plan', dateRange }),
       })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((j) => {
-          if (j) setBudgetPlan(j as Record<string, unknown>);
+        .then(async (r) => {
+          const payload = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+          if (!r.ok) {
+            throw new Error(String(payload.error ?? `Không thể tải gợi ý ngân sách (HTTP ${r.status}).`));
+          }
+          setBudgetPlan(payload);
         })
-        .catch(() => {});
+        .catch((err) => {
+          setBudgetPlanError(err instanceof Error ? err.message : 'Không thể tải dữ liệu kế hoạch ngân sách.');
+        });
     }
     if (activeSubview === 'rules' || activeSubview === 'history') {
       fetch('/api/marcom/v6/optimization', {
@@ -452,7 +476,7 @@ export function OptimizationWorkspaceV10({
         })
         .catch(() => {});
     }
-  }, [activeSubview, budgetPlan, dateRange]);
+  }, [activeSubview, budgetPlan, dateRange, budgetPlanRetryNonce]);
 
   const refreshV10Boundary = useCallback(async (forceRefresh = false) => {
     const res = await fetch('/api/marcom/v10/actions', {
@@ -1219,6 +1243,22 @@ export function OptimizationWorkspaceV10({
          ═══════════════════════════════════════════════════════════════════════════ */}
       {activeSubview === 'plans' && (
         <>
+          {budgetPlanError && (
+            <div role="alert" style={{ padding: '10px 14px', borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, fontSize: '0.84rem' }}>
+              <span>Lỗi tải gợi ý phân bổ ngân sách: {budgetPlanError}</span>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => {
+                  setBudgetPlan(null);
+                  setBudgetPlanError(null);
+                  setBudgetPlanRetryNonce((n) => n + 1);
+                }}
+              >
+                Thử tải lại
+              </button>
+            </div>
+          )}
           <div className="opt-local-bar">
             <div className="opt-local-bar-group">
               <strong style={{ fontSize: '0.84rem' }}>Kỳ tham chiếu:</strong>
@@ -1786,10 +1826,10 @@ export function OptimizationWorkspaceV10({
         document.body,
       )}
 
-      {/* SIDE-BY-SIDE COMPARE MODAL */}
-      {compareOpen && selectedRows.length >= 2 && (
+      {/* SIDE-BY-SIDE COMPARE MODAL (Portaled above drawer, metric-rows x entities-columns) */}
+      {compareOpen && selectedRows.length >= 2 && typeof document !== 'undefined' && createPortal(
         <div className="opt-modal-backdrop" role="dialog" aria-modal="true" aria-label="So sánh đối tượng quảng cáo" onClick={() => setCompareOpen(false)}>
-          <div className="opt-modal" style={{ maxWidth: 820 }} onClick={(e) => e.stopPropagation()}>
+          <div className="opt-modal" style={{ maxWidth: 960 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: '1rem' }}>So sánh song song ({selectedRows.length} mục)</h3>
               <button type="button" className="btn btn-sm btn-ghost" aria-label="Đóng so sánh" onClick={() => setCompareOpen(false)}>×</button>
@@ -1798,38 +1838,46 @@ export function OptimizationWorkspaceV10({
               <table className="v5-table">
                 <thead>
                   <tr>
-                    <th>Đối tượng</th>
-                    <th className="is-num">Chi phí</th>
-                    <th className="is-num">C3</th>
-                    <th className="is-num">Giá C3</th>
-                    <th className="is-num">L4</th>
-                    <th className="is-num">L8</th>
-                    <th className="is-num">DT thực thu</th>
-                    <th className="is-num">PL</th>
+                    <th style={{ minWidth: 160 }}>Chỉ số</th>
+                    {selectedRows.slice(0, 6).map((r, i) => (
+                      <th key={String(r[hierarchy] ?? i)} className="is-num" style={{ minWidth: 150, whiteSpace: 'normal', wordBreak: 'break-word' }}>
+                        {dimensionLabel(hierarchy, r)}
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {selectedRows.slice(0, 8).map((r, i) => (
-                    <tr key={String(r[hierarchy] ?? i)}>
-                      <th scope="row">{dimensionLabel(hierarchy, r)}</th>
-                      <td className="is-num">{fmtVnd(r.spend)}</td>
-                      <td className="is-num">{fmtNum(r.c3)}</td>
-                      <td className="is-num">{fmtVnd(r.cost_per_c3)}</td>
-                      <td className="is-num">{fmtNum(r.l4)}</td>
-                      <td className="is-num">{fmtNum(r.l8)}</td>
-                      <td className="is-num">{fmtVnd(r.collected_revenue)}</td>
-                      <td className="is-num">{fmtPct(r.pl_pct)}</td>
+                  {(
+                    [
+                      ['Chi phí', (r: ReportRow) => fmtVnd(r.spend)],
+                      ['C1 (cộng Ads)', (r: ReportRow) => fmtNum(r.c1)],
+                      ['C2 (Click)', (r: ReportRow) => fmtNum(r.c2)],
+                      ['C2B (Tin nhắn)', (r: ReportRow) => fmtNum(r.c2b)],
+                      ['C3 (Contact MKT)', (r: ReportRow) => fmtNum(r.c3)],
+                      ['Giá C3', (r: ReportRow) => fmtVnd(r.cost_per_c3)],
+                      ['L4 (ngày tạo C3)', (r: ReportRow) => fmtNum(r.l4)],
+                      ['L8 (ngày tạo C3)', (r: ReportRow) => fmtNum(r.l8)],
+                      ['DT lũy kế', (r: ReportRow) => fmtVnd(r.collected_revenue)],
+                      ['PL lũy kế', (r: ReportRow) => fmtPct(r.pl_pct)],
+                    ] as Array<[string, (r: ReportRow) => string]>
+                  ).map(([label, fmt]) => (
+                    <tr key={label}>
+                      <th scope="row">{label}</th>
+                      {selectedRows.slice(0, 6).map((r, i) => (
+                        <td key={String(r[hierarchy] ?? i)} className="is-num">{fmt(r)}</td>
+                      ))}
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
-      {/* LIVE ACTION PREVIEW MODAL */}
-      {previewModal && (
+      {/* LIVE ACTION PREVIEW MODAL (Portaled above drawer so it is never occluded) */}
+      {previewModal && typeof document !== 'undefined' && createPortal(
         <div className="opt-modal-backdrop" role="dialog" aria-modal="true" aria-label="Xem trước thao tác quảng cáo" onClick={() => setPreviewModal(null)}>
           <div className="opt-modal" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1916,7 +1964,8 @@ export function OptimizationWorkspaceV10({
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

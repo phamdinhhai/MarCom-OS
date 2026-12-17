@@ -199,8 +199,8 @@ export function resolveReportWindow(input: {
     return { preset: 'lifetime', from: 'Lifetime', to: isoToday, queryLifetime: true };
   }
 
-  if (preset === '7d' || preset === '30d' || preset === '90d') {
-    const days = preset === '7d' ? 7 : preset === '30d' ? 30 : 90;
+  if (preset === '7d' || preset === '30d' || preset === '90d' || preset === '180d' || preset === '365d') {
+    const days = preset === '7d' ? 7 : preset === '30d' ? 30 : preset === '90d' ? 90 : preset === '180d' ? 180 : 365;
     const start = new Date(today.getTime() - (days - 1) * 24 * 60 * 60 * 1000);
     return { preset, from: start.toISOString().slice(0, 10), to: isoToday, queryLifetime: false };
   }

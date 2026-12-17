@@ -37,7 +37,7 @@ export interface StoredMcpLiveTotals {
   accountsQueried: number;
 }
 
-export type LiveReportPreset = '7d' | '30d' | '90d' | 'lifetime' | 'custom';
+export type LiveReportPreset = '7d' | '30d' | '90d' | '180d' | '365d' | 'lifetime' | 'custom';
 
 export interface StoredMcpLiveSnapshot {
   fetchedAt: string;

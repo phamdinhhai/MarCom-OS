@@ -18,7 +18,7 @@ export function DataSyncClient({
 }) {
   const { text: tx } = useLocale();
   const [coverage, setCoverage] = useState<V5CoverageResponse | null>(initialCoverage);
-  const [preset, setPreset] = useState<'7d' | '30d' | '90d' | 'custom'>('30d');
+  const [preset, setPreset] = useState<'7d' | '30d' | '90d' | '180d' | '365d' | 'custom'>('30d');
   const [customFrom, setCustomFrom] = useState(() => new Date(Date.now() - 29 * 86_400_000).toISOString().slice(0, 10));
   const [customTo, setCustomTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [cadence, setCadence] = useState<number>(initialConnections[0]?.syncState?.intervalMinutes ?? 60);
@@ -126,12 +126,14 @@ export function DataSyncClient({
           <select
             aria-label={tx("Khoảng ngày bổ sung", "Backfill window")}
             value={preset}
-            onChange={(e) => setPreset(e.target.value as '7d' | '30d' | '90d' | 'custom')}
+            onChange={(e) => setPreset(e.target.value as '7d' | '30d' | '90d' | '180d' | '365d' | 'custom')}
             style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.82rem', background: '#fff' }}
           >
             <option value="7d">7 ngày gần nhất (tăng dần)</option>
             <option value="30d">30 ngày gần nhất (tiêu chuẩn)</option>
             <option value="90d">{tx("Bổ sung 90 ngày gần nhất", "90 ngày gần nhất (backfill)")}</option>
+            <option value="180d">{tx("Bổ sung 6 tháng gần nhất (180 ngày)", "6 tháng gần nhất (backfill)")}</option>
+            <option value="365d">{tx("Bổ sung 12 tháng gần nhất (365 ngày)", "12 tháng gần nhất (backfill)")}</option>
             <option value="custom">{tx("Chọn khoảng ngày cần bổ sung", "Tùy chọn khoảng backfill")}</option>
           </select>
           {preset === 'custom' && (
