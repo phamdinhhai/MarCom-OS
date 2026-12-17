@@ -37,14 +37,14 @@
   color: #64748b;
 }
 
-/* Balanced toolbar for Trung tâm tối ưu table — never overflows card edge */
+/* Balanced single-row toolbar for Trung tâm tối ưu table — never splits awkwardly on desktop */
 .opt-table-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  padding-bottom: 12px;
+  flex-wrap: nowrap;
+  gap: 8px 10px;
+  padding-bottom: 10px;
   margin-bottom: 10px;
   border-bottom: 1px solid #e6e9ef;
 }
@@ -52,26 +52,45 @@
 .opt-table-toolbar-left {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
+  flex-wrap: nowrap;
+  gap: 8px;
   min-width: 0;
+  flex: 1 1 auto;
+}
+
+.opt-table-toolbar-left h2 {
+  white-space: nowrap;
+  font-size: 0.94rem !important;
+}
+
+.opt-table-toolbar-left .v5-segmented {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+
+.opt-table-toolbar-left .v5-segmented button {
+  padding: 4px 8px !important;
+  font-size: 0.76rem !important;
+  white-space: nowrap;
 }
 
 .opt-table-toolbar-right {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 10px;
-  margin-left: auto;
+  flex-wrap: nowrap;
+  gap: 6px;
+  flex: 0 0 auto;
 }
 
 .opt-table-toolbar-right input[type="search"] {
-  width: 180px !important;
-  min-width: 140px !important;
-  max-width: 200px !important;
-  flex: 0 1 180px !important;
+  width: 145px !important;
+  min-width: 120px !important;
+  max-width: 165px !important;
+  flex: 0 1 145px !important;
   height: 32px !important;
-  padding: 0 10px !important;
+  padding: 0 9px !important;
+  font-size: 0.79rem !important;
 }
 
 .opt-table-toolbar-right select,
@@ -79,7 +98,19 @@
 .opt-field select {
   height: 32px !important;
   min-height: 32px !important;
-  padding-right: 30px !important;
+  padding-right: 28px !important;
+  font-size: 0.79rem !important;
+}
+
+@media (max-width: 1240px) {
+  .opt-table-toolbar {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .opt-table-toolbar-right {
+    margin-left: 0;
+    flex-wrap: wrap;
+  }
 }
 
 /* Tab-local compact filter bar for Việc cần xử lý / Kế hoạch / Quy tắc / Lịch sử */

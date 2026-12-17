@@ -426,14 +426,16 @@ def normalize_edura_marketing(
         market = _normalize_market(_clean_str(_cell(r, 10), 128))
         test_raw = _clean_str(_cell(r, 12), 64)
         l4_date = _parse_date(_cell(r, 13))
+        l8_flag_val = _parse_amount(_cell(r, 14))
+        l8_from_c3k = bool(l8_flag_val is not None and l8_flag_val >= 1)
         l8_date = _parse_date(_cell(r, 16))
         level_raw = _clean_str(_cell(r, 17), 128) or _clean_str(_cell(r, 22), 32)
-        level_short = _normalize_level(level_raw)
+        level_short = "L8" if l8_from_c3k else _normalize_level(level_raw)
         raw_sale = _clean_str(_cell(r, 21), 120)
         sale_name = _normalize_sale(raw_sale)
         if raw_sale and not sale_name:
             invalid_sale_tokens += 1
-        l4_ok = bool(test_raw and test_raw.upper().startswith("T"))
+        l4_ok = bool((test_raw and test_raw.upper().startswith("T")) or l4_date)
         l5_ok = bool(test_raw and test_raw.upper().startswith("T3"))
 
         ckey = f"id:{raw_id}"
@@ -477,7 +479,7 @@ def normalize_edura_marketing(
                 "event_kind": "verified_source_date" if l4_date else "observed_snapshot_change",
                 "occurred_at": l4_date, "evidence": f"C3 K:{test_raw}",
             })
-        if level_short == "L8" and l8_date:
+        if (level_short == "L8" or l8_from_c3k) and l8_date:
             level_events.append({
                 "contact_key": ckey, "level_code": "L8",
                 "event_kind": "verified_source_date",
@@ -579,7 +581,8 @@ def normalize_edura_marketing(
         else:
             p_status = "unknown"
         sale = _normalize_sale(_cell(r, 2))
-        marketer = _normalize_marketer(_cell(r, 20)) or _normalize_marketer(_cell(r, 16))
+        # BC tổng (JLPT) filters L8 & DT lũy kế by column Q (index 16), falling back to U (20) only if Q is blank
+        marketer = _normalize_marketer(_cell(r, 16)) or _normalize_marketer(_cell(r, 20))
         market = _normalize_market(_clean_str(_cell(r, 19), 64))
         tracking = _clean_str(_cell(r, 23), 500)
         channel = _normalize_channel(_clean_str(_cell(r, 24), 64), tracking)
@@ -855,6 +858,8 @@ def normalize_edura_sale(
         bump_max(paid_at)
         ckey = f"id:{raw_id}"
         c_meta = contacts.get(ckey) or {}
+        if ckey in contacts:
+            contacts[ckey]["current_level"] = "L8"
         marketer = _normalize_marketer(_cell(r, 3)) or c_meta.get("marketer_code")
         market = _normalize_market(_clean_str(_cell(r, 4), 64))
         sale_code = _normalize_sale(c_meta.get("current_sale_code")) or sale_by_id.get(raw_id)
@@ -974,8 +979,11 @@ def normalize_edura_jlpt_marketing(
         market = _normalize_market(_clean_str(_cell(r, 13), 128))
         l6_raw = _clean_str(_cell(r, 17), 64)
         l6_date = _parse_date(_cell(r, 18))
+        c3j_l8_flag = _parse_amount(_cell(r, 19))
+        l8_from_c3j = bool(c3j_l8_flag is not None and c3j_l8_flag >= 1)
+        c3j_l8_date = _parse_date(_cell(r, 21))
         level_raw = _clean_str(_cell(r, 22), 128) or l6_raw
-        level_short = _normalize_level(level_raw)
+        level_short = "L8" if l8_from_c3j else _normalize_level(level_raw)
 
         ckey = f"id:{raw_id}"
         row_hash = hashlib.sha256(f"{ckey}|jlpt|{mkt_date}|{marketer}|{tracking}|{level_short}".encode()).hexdigest()[:32]
@@ -1014,6 +1022,12 @@ def normalize_edura_jlpt_marketing(
                 "contact_key": ckey, "level_code": "L6",
                 "event_kind": "verified_source_date" if l6_date else "observed_snapshot_change",
                 "occurred_at": l6_date, "evidence": f"JLPT_MKT:C3 J:{l6_raw or level_short or 'L6'}",
+            })
+        if l8_from_c3j and c3j_l8_date:
+            level_events.append({
+                "contact_key": ckey, "level_code": "L8",
+                "event_kind": "verified_source_date",
+                "occurred_at": c3j_l8_date, "evidence": "JLPT_MKT:C3 J:L8_date",
             })
         if tracking and tracking not in tracking_seen:
             tracking_seen[tracking] = classify_ad_name(tracking)
@@ -1072,7 +1086,8 @@ def normalize_edura_jlpt_marketing(
         else:
             p_status = "unknown"
         sale = _normalize_sale(_cell(r, 2))
-        marketer = _normalize_marketer(_cell(r, 20)) or _normalize_marketer(_cell(r, 16))
+        # BC tổng (JLPT) filters L8 & DT lũy kế by column Q (index 16), falling back to U (20) only if Q is blank
+        marketer = _normalize_marketer(_cell(r, 16)) or _normalize_marketer(_cell(r, 20))
         market = _normalize_market(_clean_str(_cell(r, 19), 64))
         tracking = _clean_str(_cell(r, 23), 500)
         channel = _normalize_channel(_clean_str(_cell(r, 24), 64), tracking)
@@ -1099,19 +1114,15 @@ def normalize_edura_jlpt_marketing(
         }
         ckey = f"id:{raw_id}"
         if ckey in contacts:
-            if p_status == "full":
-                contacts[ckey]["current_level"] = "L8"
-            elif p_status == "partial" and contacts[ckey].get("current_level") != "L8":
-                contacts[ckey]["current_level"] = "L7"
-        if p_status == "full":
-            level_events.append({
-                "contact_key": ckey,
-                "level_code": "L8",
-                "event_kind": "verified_source_date",
-                "occurred_at": paid_at,
-                "evidence": f"JLPT_MKT:L8:{status_raw or 'full'}",
-            })
-        elif p_status == "partial":
+            contacts[ckey]["current_level"] = "L8"
+        level_events.append({
+            "contact_key": ckey,
+            "level_code": "L8",
+            "event_kind": "verified_source_date",
+            "occurred_at": paid_at,
+            "evidence": f"JLPT_MKT:L8:{status_raw or p_status}",
+        })
+        if p_status == "partial":
             level_events.append({
                 "contact_key": ckey,
                 "level_code": "L7",
