@@ -1,5 +1,19 @@
 # Current state — handoff snapshot
 
+## 2026-12-17 · MarCom OS V10.0 Gate C Production Rollout & Native UI Standardization (`a6a4b19`) · REVIEW
+
+- Đã triển khai **Gate C** lên trang sản xuất **`https://marcom.losa247.vn/dashboard/marcom/optimization`** (chuyển `/v10-preview` sang redirect về `/optimization`) và chuẩn hóa 100% giao diện theo hệ thống thiết kế chung của MarCom OS:
+  1. **Đồng bộ giao diện & quy tắc Icon (`components/v10/optimization-workspace-v10.tsx`, `components/v5/business-report-controls.tsx`):**
+     - Bỏ nhãn kỹ thuật `Chỉ phân tích (Read-only)` khỏi đầu trang (vẫn giữ cơ chế khóa `read_only` mặc định ở backend & trong tab `Lịch sử & kết quả` với nhãn `Đề xuất & Xem trước`).
+     - Gỡ toàn bộ 17 `react-icons` trang trí thừa trên tab, bộ lọc và nút bảng để đồng bộ 100% với `Hiệu quả Marketing`, `Hiệu quả Sale` và `Tổng quan`.
+     - Dùng chung `UnifiedFilterBar` (`30 ngày qua · Kênh · Nhân sự Marketing · Page · Sản phẩm · + Thêm bộ lọc`) và bảng **`BusinessTable` 2 tầng 29 cột chuẩn `BC MKT TT`** mặc định ở tầng **`Mã quảng cáo` (`tracking`)** để fill đầy đủ C1, C2, C2B, C3, Giá C3, L4, L6, L8, DT, PL, kèm cột **`Tối ưu`** ghim phải (`Chi tiết` + `Xem trước`) và `Cột hiển thị`.
+     - Sửa lỗi crash tab `Việc cần xử lý (24)` do lệch tên trường `platform` / `entityRef` / `possibleCauses` từ Data Engine.
+  2. **Kiểm thử & Deploy VPS (`a6a4b19`):**
+     - Python `pytest` (`test_v10_optimization.py` + `test_v81_performance.py` + `test_v81_kpi.py`): **36/36 PASS**.
+     - Cloud Vitest (`v10-action-executor.test.ts` 7/7 + `v10-ai-accuracy-gold.test.ts` 29/29 + `v10-gate-c-production.test.tsx` 1/1): **37/37 PASS**.
+     - `tsc --noEmit`: **0 lỗi** · VPS `next build`: **PASS** (`4.6m` compile + `32.2s` tsc) · `marcom-engine` & `marcom-cloud` **`active`** (`LOCAL_CLOUD_HTTP=200`).
+- **Trạng thái an toàn:** Chế độ vận hành vẫn là `read_only` (không gửi lệnh ghi trực tiếp lên Meta/TikTok). Chờ Owner kiểm tra trực tiếp trên `https://marcom.losa247.vn/dashboard/marcom/optimization` để nghiệm thu UAT Gate C (`V10-08`).
+
 ## 2026-12-17 · MarCom OS V10.0 Track C (Execution Boundary, AI Accuracy, Post-Action Eval) & Isolated Gate B Preview (`1b99713`) · REVIEW
 
 - Đã hoàn tất **Track A (Audit + Live Capability Matrix)**, **Track C (Backend Execution Boundary, AI Accuracy & Post-Action Evaluation)** và triển khai bản xem trước cô lập **Gate B** tại **`https://marcom.losa247.vn/dashboard/marcom/v10-preview`** (giữ nguyên 100% trang sản xuất `/dashboard/marcom/optimization` và giữ mặc định `mode: read_only`, không thực thi bất kỳ lệnh ghi live nào):

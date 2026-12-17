@@ -1,5 +1,11 @@
 # Resume checkpoint — update each session
 
+## Checkpoint 2026-12-17 · V10.0 Gate C Production & Native UI Standardization Deployed (`a6a4b19`)
+
+- Đã đưa V10.0 lên sản xuất tại `https://marcom.losa247.vn/dashboard/marcom/optimization` và chuẩn hóa 100% theo `UnifiedFilterBar`, bảng `BusinessTable` 2 tầng 29 cột chuẩn `BC MKT TT` (mặc định `Mã quảng cáo` để fill đầy đủ chỉ số + cột `Tối ưu` ghim phải), bỏ nhãn `Chỉ phân tích (Read-only)` ở header và bỏ 17 icon thừa lệch style.
+- Kiểm thử: Python **36/36 PASS**, Cloud Vitest V10 **37/37 PASS**, `tsc --noEmit` **0 lỗi**, VPS build **PASS**, `marcom-engine` & `marcom-cloud` `active` (`LOCAL_CLOUD_HTTP=200`).
+- Việc tiếp theo: Chờ Owner kiểm tra trực tiếp `https://marcom.losa247.vn/dashboard/marcom/optimization` để xác nhận nghiệm thu UAT Gate C (`V10-08`) và quyết định có mở thử nghiệm ghi có kiểm soát trên 1 mục tiêu Meta hay giữ `read_only`.
+
 ## Checkpoint 2026-12-17 · MarCom OS V10.0 Track C & Isolated Gate B Preview Deployed (`1b99713`)
 
 - **Đã hoàn tất & đẩy lên VPS (`123.31.39.227` · `https://marcom.losa247.vn`):**
