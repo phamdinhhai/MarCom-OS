@@ -116,22 +116,28 @@ export function UnifiedFilterBar({
   const [drawerField, setDrawerField] = useState<Dimension>(allowedFields[0] ?? 'platform');
   const [drawerSearch, setDrawerSearch] = useState('');
   const barRef = useRef<HTMLDivElement>(null);
+  const latestFiltersRef = useRef<FilterValues>(filters);
+  latestFiltersRef.current = filters;
+  // Freeze the open popover's option order while the user ticks multiple checkboxes so items never jump or vanish mid-click.
+  const frozenOptionsRef = useRef<Partial<Record<Dimension, FacetOption[]>>>({});
 
   useEffect(() => {
-    if (options) setLiveOptions(options);
-  }, [options]);
+    if (options && !openFacet) setLiveOptions(options);
+  }, [options, openFacet]);
 
   // Close open facet popover or drawer on outside click or Escape
   useEffect(() => {
     if (!openFacet && !drawerOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        frozenOptionsRef.current = {};
         setOpenFacet(null);
         setDrawerOpen(false);
       }
     };
     const onClick = (e: MouseEvent) => {
       if (openFacet && barRef.current && !barRef.current.contains(e.target as Node)) {
+        frozenOptionsRef.current = {};
         setOpenFacet(null);
       }
     };
@@ -212,18 +218,33 @@ export function UnifiedFilterBar({
   const hasAnyActive = activeChips.length > 0 || Boolean(kpiChipText) || Boolean(conditions?.conditions.length) || Boolean(metricConditions?.conditions.length);
 
   const toggleFacetValue = (field: Dimension, val: string) => {
-    const prev = filters[field] ?? [];
+    const cur = latestFiltersRef.current;
+    const prev = cur[field] ?? [];
     const nextVals = prev.includes(val) ? prev.filter((x) => x !== val) : [...prev, val];
-    const next: FilterValues = { ...filters };
+    const next: FilterValues = { ...cur };
     if (nextVals.length) next[field] = nextVals;
     else delete next[field];
+    latestFiltersRef.current = next;
+    onFiltersChange(next);
+    runRelationalFacets(next);
+  };
+
+  const selectAllFacetField = (field: Dimension, valuesToSelect: string[]) => {
+    const cur = latestFiltersRef.current;
+    const prev = cur[field] ?? [];
+    const merged = Array.from(new Set([...prev, ...valuesToSelect]));
+    const next: FilterValues = { ...cur };
+    if (merged.length) next[field] = merged;
+    else delete next[field];
+    latestFiltersRef.current = next;
     onFiltersChange(next);
     runRelationalFacets(next);
   };
 
   const clearFacetField = (field: Dimension) => {
-    const next: FilterValues = { ...filters };
+    const next: FilterValues = { ...latestFiltersRef.current };
     delete next[field];
+    latestFiltersRef.current = next;
     onFiltersChange(next);
     runRelationalFacets(next);
   };
@@ -334,8 +355,9 @@ export function UnifiedFilterBar({
         <div className="ufb-group ufb-facets">
           {quickFields.map((field) => {
             const selected = filters[field] ?? [];
-            const opts = normalizeOptions(field, effectiveOptions);
             const isOpen = openFacet === field;
+            const liveOpts = normalizeOptions(field, effectiveOptions);
+            const opts = isOpen && frozenOptionsRef.current[field]?.length ? frozenOptionsRef.current[field]! : liveOpts;
             const firstLabel = selected.length
               ? opts.find((o) => o.value === selected[0])?.label ?? dimensionLabel(field, { [field]: selected[0] })
               : null;
@@ -356,6 +378,7 @@ export function UnifiedFilterBar({
             const filtered = merged.filter((o) =>
               o.label.toLocaleLowerCase('vi').includes(facetSearch.trim().toLocaleLowerCase('vi')),
             );
+            const allFilteredSelected = filtered.length > 0 && filtered.every((o) => selected.includes(o.value));
 
             return (
               <div key={field} className="ufb-facet-anchor">
@@ -365,7 +388,13 @@ export function UnifiedFilterBar({
                   aria-expanded={isOpen}
                   onClick={() => {
                     setFacetSearch('');
-                    setOpenFacet(isOpen ? null : field);
+                    if (isOpen) {
+                      delete frozenOptionsRef.current[field];
+                      setOpenFacet(null);
+                    } else {
+                      frozenOptionsRef.current[field] = liveOpts;
+                      setOpenFacet(field);
+                    }
                   }}
                 >
                   <span>{summaryText}</span>
@@ -381,11 +410,24 @@ export function UnifiedFilterBar({
                         value={facetSearch}
                         onChange={(e) => setFacetSearch(e.target.value)}
                       />
-                      {selected.length > 0 && (
-                        <button type="button" className="btn btn-sm btn-ghost" onClick={() => clearFacetField(field)}>
-                          Bỏ chọn
-                        </button>
-                      )}
+                    </div>
+                    <div className="ufb-popover-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        disabled={filtered.length === 0 || allFilteredSelected}
+                        onClick={() => selectAllFacetField(field, filtered.map((o) => o.value))}
+                      >
+                        Chọn tất cả ({filtered.length})
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        disabled={selected.length === 0}
+                        onClick={() => clearFacetField(field)}
+                      >
+                        Bỏ chọn{selected.length > 0 ? ` (${selected.length})` : ''}
+                      </button>
                     </div>
                     <div className="ufb-popover-unit">Số bên phải là số bản ghi dữ liệu khớp trong kỳ</div>
                     <div className="ufb-popover-list">
@@ -593,32 +635,75 @@ export function UnifiedFilterBar({
                     style={{ flex: '1 1 160px', padding: '5px 9px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
                   />
                 </div>
-                <div className="ufb-drawer-values">
-                  {normalizeOptions(drawerField, effectiveOptions)
-                    .filter((o) => o.label.toLocaleLowerCase('vi').includes(drawerSearch.trim().toLocaleLowerCase('vi')))
-                    .map((opt) => {
-                      const sel = filterDraft[drawerField] ?? [];
-                      return (
-                        <label key={opt.value} className="ufb-option">
-                          <input
-                            type="checkbox"
-                            checked={sel.includes(opt.value)}
-                            onChange={(e) => {
-                              const nextVals = e.target.checked ? [...sel, opt.value] : sel.filter((x) => x !== opt.value);
-                              const next = { ...filterDraft };
-                              if (nextVals.length) next[drawerField] = nextVals;
-                              else delete next[drawerField];
-                              setFilterDraft(next);
-                            }}
-                          />
-                          <span className="ufb-option-label">{opt.label}</span>
-                          {typeof opt.count === 'number' && (
-                            <span className="ufb-option-count">{opt.count.toLocaleString('vi-VN')}</span>
-                          )}
-                        </label>
-                      );
-                    })}
-                </div>
+                {(() => {
+                  const baseOpts = normalizeOptions(drawerField, effectiveOptions);
+                  const sel = filterDraft[drawerField] ?? [];
+                  const knownDrawer = new Set(baseOpts.map((o) => o.value));
+                  const mergedDrawer: FacetOption[] = [
+                    ...baseOpts,
+                    ...sel
+                      .filter((v) => !knownDrawer.has(v))
+                      .map((v): FacetOption => ({ value: v, label: dimensionLabel(drawerField, { [drawerField]: v }), count: 0 })),
+                  ];
+                  const visibleDrawer = mergedDrawer.filter((o) =>
+                    o.label.toLocaleLowerCase('vi').includes(drawerSearch.trim().toLocaleLowerCase('vi')),
+                  );
+                  const allDrawerSelected = visibleDrawer.length > 0 && visibleDrawer.every((o) => sel.includes(o.value));
+                  return (
+                    <>
+                      <div className="ufb-popover-actions" style={{ marginBottom: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          disabled={visibleDrawer.length === 0 || allDrawerSelected}
+                          onClick={() => {
+                            const mergedVals = Array.from(new Set([...sel, ...visibleDrawer.map((o) => o.value)]));
+                            setFilterDraft({ ...filterDraft, [drawerField]: mergedVals });
+                          }}
+                        >
+                          Chọn tất cả ({visibleDrawer.length})
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          disabled={sel.length === 0}
+                          onClick={() => {
+                            const next = { ...filterDraft };
+                            delete next[drawerField];
+                            setFilterDraft(next);
+                          }}
+                        >
+                          Bỏ chọn{sel.length > 0 ? ` (${sel.length})` : ''}
+                        </button>
+                      </div>
+                      <div className="ufb-drawer-values">
+                        {visibleDrawer.length === 0 ? (
+                          <div className="ufb-empty">Không có giá trị phù hợp</div>
+                        ) : (
+                          visibleDrawer.map((opt) => (
+                            <label key={opt.value} className="ufb-option">
+                              <input
+                                type="checkbox"
+                                checked={sel.includes(opt.value)}
+                                onChange={(e) => {
+                                  const nextVals = e.target.checked ? [...sel, opt.value] : sel.filter((x) => x !== opt.value);
+                                  const next = { ...filterDraft };
+                                  if (nextVals.length) next[drawerField] = nextVals;
+                                  else delete next[drawerField];
+                                  setFilterDraft(next);
+                                }}
+                              />
+                              <span className="ufb-option-label">{opt.label}</span>
+                              {typeof opt.count === 'number' && (
+                                <span className="ufb-option-count">{opt.count.toLocaleString('vi-VN')}</span>
+                              )}
+                            </label>
+                          ))
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
               </section>
 
               {onConditionsChange && (

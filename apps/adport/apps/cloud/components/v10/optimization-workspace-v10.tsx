@@ -1,10 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useGlobalAnalysis } from '@/lib/cloud/analysis-context';
+import { DATE_PRESETS, resolveDatePreset, type DatePresetKey } from '@/lib/cloud/ads-metric-catalog';
 import {
   DIMENSIONS,
   dimensionLabel,
+  viDate,
   type BusinessReport,
   type ConditionGroup,
   type Dimension,
@@ -207,15 +210,16 @@ export function OptimizationWorkspaceV10({
   const { askCopilot, updateState } = useGlobalAnalysis();
 
   const [activeSubview, setActiveSubview] = useState<SubviewKey>('ads');
-  // Default to `tracking` (Mã quảng cáo) — matches Hiệu quả Marketing so all 29 BC MKT TT columns are populated!
+  // Default to `tracking` (Mã quảng cáo) — matches Hiệu quả Marketing so all 29 BC MKT TT columns are populated
   const [hierarchy, setHierarchy] = useState<HierarchyLevel>('tracking');
+  const [datePreset, setDatePreset] = useState<DatePresetKey>('30d');
   const [dateRange, setDateRange] = useState<{ from: string; to: string }>({ from: initialFrom, to: initialTo });
+
+  // Tab 1 (Tối ưu quảng cáo) full BI filters
   const [filters, setFilters] = useState<FilterValues>({});
   const [conditions, setConditions] = useState<ConditionGroup | undefined>(undefined);
   const [metricConditions, setMetricConditions] = useState<ConditionGroup | undefined>(undefined);
   const [kpiFilter, setKpiFilter] = useState<KpiFilterSpec | null>(null);
-
-  // Table controls (single compact row matching Hiệu suất Quảng cáo)
   const [search, setSearch] = useState('');
   const [optStatusFilter, setOptStatusFilter] = useState<OptStatusFilter>('all');
   const [hideUnmapped, setHideUnmapped] = useState(false);
@@ -223,6 +227,18 @@ export function OptimizationWorkspaceV10({
   const [sort, setSort] = useState<{ field: string; direction: 'asc' | 'desc' }>({ field: 'spend', direction: 'desc' });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(25);
+
+  // Tab 2 (Việc cần xử lý) dedicated filters — actually filter decisionQueue!
+  const [issuePlatformFilter, setIssuePlatformFilter] = useState<'all' | 'meta' | 'tiktok'>('all');
+  const [issueSeverityFilter, setIssueSeverityFilter] = useState<'all' | 'critical' | 'warning' | 'opportunity'>('all');
+  const [issueTypeFilter, setIssueTypeFilter] = useState<string>('all');
+  const [issueSearch, setIssueSearch] = useState('');
+
+  // Tab 4 (Quy tắc tự động) dedicated saved-rules filter
+  const [ruleStatusFilter, setRuleStatusFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
+
+  // Tab 5 (Lịch sử & kết quả) dedicated ledger filter
+  const [historyPlatformFilter, setHistoryPlatformFilter] = useState<'all' | 'meta' | 'tiktok'>('all');
 
   // Live report & optimization states
   const [reportData, setReportData] = useState<BusinessReport | null>(null);
@@ -235,13 +251,12 @@ export function OptimizationWorkspaceV10({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // Row selection, lifecycle, inline investigation drawer & modals
+  // Row selection, lifecycle, slide-over investigation drawer & modals
   const [selection, setSelection] = useState<Selection[]>([]);
   const [lifecycleMap, setLifecycleMap] = useState<Record<string, 'watching' | 'snoozed'>>({});
   const [activeRow, setActiveRow] = useState<ReportRow | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('overview');
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
-  const [issueTypeFilter, setIssueTypeFilter] = useState<string>('all');
   const [compareOpen, setCompareOpen] = useState(false);
 
   // V10 Action Boundary state
@@ -260,7 +275,9 @@ export function OptimizationWorkspaceV10({
   } | null>(null);
 
   // Plan builder state
-  const [planRows, setPlanRows] = useState<Array<{ key: string; label: string; spend: number; cost_per_c3: unknown; pl_pct: unknown; ref: ReturnType<typeof extractEntityRef> }>>([]);
+  const [planRows, setPlanRows] = useState<
+    Array<{ key: string; label: string; spend: number; cost_per_c3: unknown; pl_pct: unknown; ref: ReturnType<typeof extractEntityRef> }>
+  >([]);
   const [planDeltaPct, setPlanDeltaPct] = useState<number>(15);
 
   // Visual AND/OR Rule Builder state
@@ -294,6 +311,14 @@ export function OptimizationWorkspaceV10({
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 4000);
   }, []);
+
+  const handleQuickDatePreset = (preset: DatePresetKey) => {
+    setDatePreset(preset);
+    if (preset !== 'custom') {
+      setDateRange(resolveDatePreset(preset));
+      setBudgetPlan(null);
+    }
+  };
 
   const loadWorkspaceData = useCallback(async () => {
     setLoading(true);
@@ -743,9 +768,31 @@ export function OptimizationWorkspaceV10({
   };
 
   const filteredIssues = useMemo(() => {
-    if (issueTypeFilter === 'all') return diagnosisQueue;
-    return diagnosisQueue.filter((d) => d.queueType === issueTypeFilter || d.severity === issueTypeFilter);
-  }, [diagnosisQueue, issueTypeFilter]);
+    const q = issueSearch.trim().toLocaleLowerCase('vi');
+    return diagnosisQueue.filter((d) => {
+      if (issuePlatformFilter !== 'all' && parseProvider(d.provider) !== issuePlatformFilter) return false;
+      if (issueSeverityFilter !== 'all' && d.severity !== issueSeverityFilter) return false;
+      if (issueTypeFilter !== 'all' && d.queueType !== issueTypeFilter) return false;
+      if (q && !d.title.toLocaleLowerCase('vi').includes(q) && !d.entityName.toLocaleLowerCase('vi').includes(q)) return false;
+      return true;
+    });
+  }, [diagnosisQueue, issuePlatformFilter, issueSeverityFilter, issueTypeFilter, issueSearch]);
+
+  const filteredRules = useMemo(() => {
+    if (ruleStatusFilter === 'enabled') return savedRules.filter((r) => Boolean(r.enabled));
+    if (ruleStatusFilter === 'disabled') return savedRules.filter((r) => !r.enabled);
+    return savedRules;
+  }, [savedRules, ruleStatusFilter]);
+
+  const filteredDrafts = useMemo(() => {
+    if (historyPlatformFilter === 'all') return ledger.drafts;
+    return ledger.drafts.filter((d) => d.entityRef.provider === historyPlatformFilter);
+  }, [ledger.drafts, historyPlatformFilter]);
+
+  const filteredEvalRows = useMemo(() => {
+    if (historyPlatformFilter === 'all') return evalRows;
+    return evalRows.filter((e) => parseProvider(e.provider) === historyPlatformFilter);
+  }, [evalRows, historyPlatformFilter]);
 
   const activeIssue = filteredIssues.find((d) => d.id === selectedIssueId) ?? filteredIssues[0] ?? null;
   const summary = reportData?.summary ?? {};
@@ -753,7 +800,7 @@ export function OptimizationWorkspaceV10({
 
   return (
     <div className="v5-page" data-testid="v10-optimization-workspace">
-      {/* Clean Page Header matching Hiệu quả Marketing (no Read-only pill, no icon clutter) */}
+      {/* Clean Page Header matching Hiệu quả Marketing */}
       <div className="v5-head">
         <div>
           <h1>Trung tâm tối ưu</h1>
@@ -768,7 +815,7 @@ export function OptimizationWorkspaceV10({
         </div>
       </div>
 
-      {/* Native .v5-tabs matching Hiệu quả Marketing */}
+      {/* Native .v5-tabs — each tab owns ONLY the filters that genuinely apply to its dataset */}
       <div className="v5-tabs" role="tablist" aria-label="Phân khu Trung tâm tối ưu">
         <button type="button" role="tab" aria-selected={activeSubview === 'ads'} className={`v5-tab ${activeSubview === 'ads' ? 'is-active' : ''}`} onClick={() => setActiveSubview('ads')}>
           Tối ưu quảng cáo ({filteredBlock.totalMatched})
@@ -787,27 +834,6 @@ export function OptimizationWorkspaceV10({
         </button>
       </div>
 
-      {/* ONE Shared UnifiedFilterBar (identical to Hiệu quả Marketing) */}
-      <UnifiedFilterBar
-        dateRange={dateRange}
-        onDateRangeChange={setDateRange}
-        scope="marketing"
-        filters={filters}
-        onFiltersChange={setFilters}
-        conditions={conditions}
-        metricConditions={metricConditions}
-        onConditionsChange={(rowsCond, metCond) => {
-          setConditions(rowsCond);
-          setMetricConditions(metCond);
-        }}
-        kpiFilter={kpiFilter}
-        onKpiFilterChange={setKpiFilter}
-        options={reportData?.filterOptions}
-        quickFields={QUICK_FILTER_FIELDS}
-        allowedFields={ALL_FILTER_FIELDS}
-        showKpiQuickFilter={true}
-      />
-
       {toastMsg && (
         <p role="status" className="business-inline-note" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span>{toastMsg}</span>
@@ -816,37 +842,62 @@ export function OptimizationWorkspaceV10({
       )}
       {errorMsg && <p role="alert">{errorMsg}</p>}
 
-      {/* Compact 4-KPI Summary Strip */}
-      <div className="opt-kpi-strip">
-        <div className="opt-kpi-card">
-          <span className="opt-kpi-label">Tổng chi tiêu kỳ</span>
-          <span className="opt-kpi-value">{fmtVnd(summary.spend)}</span>
-          <span className="opt-kpi-sub">Meta &amp; TikTok Ads</span>
-        </div>
-        <div className="opt-kpi-card">
-          <span className="opt-kpi-label">Contact Marketing (C3)</span>
-          <span className="opt-kpi-value">{fmtNum(summary.c3)}</span>
-          <span className="opt-kpi-sub">L4: {fmtNum(summary.l4)} · L8: {fmtNum(summary.l8)}</span>
-        </div>
-        <div className="opt-kpi-card">
-          <span className="opt-kpi-label">Giá C3 trung bình</span>
-          <span className="opt-kpi-value">{fmtVnd(summary.cost_per_c3)}</span>
-          <span className="opt-kpi-sub">Ngưỡng: &lt;180k · 180–200k · &gt;200k</span>
-        </div>
-        <div className="opt-kpi-card">
-          <span className="opt-kpi-label">PL &amp; Độ phủ dữ liệu</span>
-          <span className="opt-kpi-value">{fmtPct(summary.pl_pct)}</span>
-          <span className="opt-kpi-sub">{dataReadiness?.label || 'Ngưỡng: <28% · 28–30% · >30%'}</span>
-        </div>
-      </div>
-
-      {/* SUBVIEW 1: TỐI ƯU QUẢNG CÁO — Shared Hiệu suất Quảng cáo BusinessTable (29 BC MKT TT columns) */}
+      {/* ═══════════════════════════════════════════════════════════════════════════
+          SUBVIEW 1: TỐI ƯU QUẢNG CÁO — Owns UnifiedFilterBar + 4 KPI Cards + Shared BusinessTable
+         ═══════════════════════════════════════════════════════════════════════════ */}
       {activeSubview === 'ads' && (
-        <div className={`opt-split ${activeRow ? 'has-drawer' : ''}`}>
+        <>
+          <UnifiedFilterBar
+            dateRange={dateRange}
+            onDateRangeChange={(next) => {
+              setDateRange(next);
+              setBudgetPlan(null);
+            }}
+            datePreset={datePreset}
+            onDatePresetChange={setDatePreset}
+            scope="marketing"
+            filters={filters}
+            onFiltersChange={setFilters}
+            conditions={conditions}
+            metricConditions={metricConditions}
+            onConditionsChange={(rowsCond, metCond) => {
+              setConditions(rowsCond);
+              setMetricConditions(metCond);
+            }}
+            kpiFilter={kpiFilter}
+            onKpiFilterChange={setKpiFilter}
+            options={reportData?.filterOptions}
+            quickFields={QUICK_FILTER_FIELDS}
+            allowedFields={ALL_FILTER_FIELDS}
+            showKpiQuickFilter={false}
+          />
+
+          <div className="opt-kpi-strip">
+            <div className="opt-kpi-card">
+              <span className="opt-kpi-label">Tổng chi tiêu kỳ</span>
+              <span className="opt-kpi-value">{fmtVnd(summary.spend)}</span>
+              <span className="opt-kpi-sub">Meta &amp; TikTok Ads</span>
+            </div>
+            <div className="opt-kpi-card">
+              <span className="opt-kpi-label">Contact Marketing (C3)</span>
+              <span className="opt-kpi-value">{fmtNum(summary.c3)}</span>
+              <span className="opt-kpi-sub">L4: {fmtNum(summary.l4)} · L8: {fmtNum(summary.l8)}</span>
+            </div>
+            <div className="opt-kpi-card">
+              <span className="opt-kpi-label">Giá C3 trung bình</span>
+              <span className="opt-kpi-value">{fmtVnd(summary.cost_per_c3)}</span>
+              <span className="opt-kpi-sub">Ngưỡng: &lt;180k · 180–200k · &gt;200k</span>
+            </div>
+            <div className="opt-kpi-card">
+              <span className="opt-kpi-label">PL &amp; Độ phủ dữ liệu</span>
+              <span className="opt-kpi-value">{fmtPct(summary.pl_pct)}</span>
+              <span className="opt-kpi-sub">{dataReadiness?.label || 'Ngưỡng: <28% · 28–30% · >30%'}</span>
+            </div>
+          </div>
+
           <section className="business-panel mkt-ads-section" aria-label="Bảng tối ưu quảng cáo">
-            {/* Single-row balanced toolbar matching Hiệu suất Quảng cáo */}
-            <div className="mkt-ads-toolbar">
-              <div className="mkt-ads-toolbar-left">
+            <div className="opt-table-toolbar">
+              <div className="opt-table-toolbar-left">
                 <h2 className="mkt-ads-heading">Hiệu suất Quảng cáo</h2>
                 <div className="business-segmented" role="tablist" aria-label="Cấp bảng quảng cáo">
                   {HIERARCHY_TABS.map((tab) => (
@@ -868,14 +919,13 @@ export function OptimizationWorkspaceV10({
                 </div>
               </div>
 
-              <div className="mkt-ads-toolbar-right">
+              <div className="opt-table-toolbar-right">
                 <input
                   id="opt-ads-search"
                   name="optAdsSearch"
                   type="search"
-                  className="mkt-ads-search-input"
                   aria-label="Tìm nhanh đối tượng quảng cáo"
-                  placeholder="Tìm mã quảng cáo, chiến dịch, marketer..."
+                  placeholder="Tìm mã quảng cáo, chiến dịch..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
@@ -959,7 +1009,6 @@ export function OptimizationWorkspaceV10({
               </div>
             )}
 
-            {/* Shared BusinessTable with full 2-tier BC MKT TT columns + Pinned Right "Tối ưu" column */}
             <BusinessTable
               block={filteredBlock.block}
               metrics={metrics}
@@ -1001,7 +1050,6 @@ export function OptimizationWorkspaceV10({
               }}
             />
 
-            {/* Pagination Footer matching Hiệu suất Quảng cáo ({5, 15, 25, 50, 100}) */}
             <div className="opt-table-footer">
               <span>
                 Hiển thị <strong>{filteredBlock.block?.rows.length ?? 0}</strong> / <strong>{filteredBlock.totalMatched}</strong> dòng
@@ -1027,255 +1075,170 @@ export function OptimizationWorkspaceV10({
               </div>
             </div>
           </section>
-
-          {/* Inline Side Investigation Drawer */}
-          {activeRow && activeRef && (
-            <aside className="opt-drawer" aria-label="Bảng điều tra thực thể">
-              <div className="opt-drawer-head">
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 700 }}>
-                    {activeRef.provider === 'meta' ? 'Meta Ads' : 'TikTok Ads'} · {DIMENSIONS[hierarchy]}
-                  </div>
-                  <div style={{ fontWeight: 750, fontSize: '0.9rem', wordBreak: 'break-word', marginTop: 2 }}>
-                    {activeRef.name}
-                  </div>
-                </div>
-                <button type="button" className="btn btn-sm btn-ghost" aria-label="Đóng ngăn chi tiết" onClick={() => setActiveRow(null)}>
-                  ×
-                </button>
-              </div>
-
-              <div className="v5-tabs" style={{ padding: '0 10px' }} role="tablist">
-                {(
-                  [
-                    ['overview', 'Tổng quan'],
-                    ['evidence', 'Bằng chứng'],
-                    ['actions', 'Phương án'],
-                    ['history', 'Lịch sử'],
-                  ] as Array<[DrawerTab, string]>
-                ).map(([k, lbl]) => (
-                  <button key={k} type="button" role="tab" aria-selected={drawerTab === k} className={`v5-tab ${drawerTab === k ? 'is-active' : ''}`} onClick={() => setDrawerTab(k)}>
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-
-              <div className="opt-drawer-body">
-                {drawerTab === 'overview' && (
-                  <>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                      <div className="opt-kpi-card">
-                        <span className="opt-kpi-label">Chi phí</span>
-                        <span className="opt-kpi-value" style={{ fontSize: '0.96rem' }}>{fmtVnd(activeRow.spend)}</span>
-                      </div>
-                      <div className="opt-kpi-card">
-                        <span className="opt-kpi-label">Giá C3</span>
-                        <span className="opt-kpi-value" style={{ fontSize: '0.96rem' }}>{fmtVnd(activeRow.cost_per_c3)}</span>
-                      </div>
-                      <div className="opt-kpi-card">
-                        <span className="opt-kpi-label">PL (lũy kế)</span>
-                        <span className="opt-kpi-value" style={{ fontSize: '0.96rem' }}>{fmtPct(activeRow.pl_pct)}</span>
-                      </div>
-                      <div className="opt-kpi-card">
-                        <span className="opt-kpi-label">C3 / L4 / L8</span>
-                        <span className="opt-kpi-value" style={{ fontSize: '0.96rem' }}>
-                          {fmtNum(activeRow.c3)} / {fmtNum(activeRow.l4)} / {fmtNum(activeRow.l8)}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="business-inline" style={{ flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        onClick={() =>
-                          askCopilot(
-                            `Phân tích chi tiết "${activeRef.name}" (Chi phí ${fmtVnd(activeRow.spend)}, C3=${fmtNum(activeRow.c3)}, Giá C3=${fmtVnd(activeRow.cost_per_c3)}, PL=${fmtPct(activeRow.pl_pct)}) và đề xuất tối ưu.`,
-                          )
-                        }
-                      >
-                        Hỏi AI phân tích
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-ghost"
-                        onClick={() => {
-                          const rowKey = String(activeRow[hierarchy] ?? activeRow.key ?? '');
-                          setLifecycleMap((m) => ({ ...m, [rowKey]: 'watching' }));
-                          showToast(`Đã đánh dấu theo dõi "${activeRef.name}".`);
-                        }}
-                      >
-                        Đánh dấu theo dõi
-                      </button>
-                    </div>
-                  </>
-                )}
-
-                {drawerTab === 'evidence' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <div>
-                      <strong>Phễu Marketing &amp; Sale:</strong>
-                      <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-                        <li>C1 (cộng Ads): {fmtNum(activeRow.c1)} · C2: {fmtNum(activeRow.c2)} · C2B: {fmtNum(activeRow.c2b)}</li>
-                        <li>C3: {fmtNum(activeRow.c3)} · L4: {fmtNum(activeRow.l4)} · L6: {fmtNum(activeRow.l6)} · L8: {fmtNum(activeRow.l8)}</li>
-                        <li>DT theo cts: {fmtVnd(activeRow.cohort_revenue)} · DT lũy kế: {fmtVnd(activeRow.collected_revenue)}</li>
-                      </ul>
-                    </div>
-                  </div>
-                )}
-
-                {drawerTab === 'actions' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <button type="button" className="btn btn-sm btn-primary" onClick={() => void openLiveActionPreview(activeRef, 'pause')}>
-                      Xem trước Tạm dừng
-                    </button>
-                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => void openLiveActionPreview(activeRef, 'resume')}>
-                      Xem trước Bật lại
-                    </button>
-                    <div className="business-inline">
-                      <button type="button" className="btn btn-sm btn-ghost" style={{ flex: 1 }} onClick={() => void openLiveActionPreview(activeRef, 'adjust_budget', -15)}>
-                        Giảm ngân sách -15%
-                      </button>
-                      <button type="button" className="btn btn-sm btn-ghost" style={{ flex: 1 }} onClick={() => void openLiveActionPreview(activeRef, 'adjust_budget', 15)}>
-                        Tăng ngân sách +15%
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {drawerTab === 'history' && (
-                  <div style={{ color: '#64748b' }}>
-                    {ledger.receipts.filter((rec) => rec.entityRef.entityId === activeRef.entityId).length === 0
-                      ? 'Chưa có thao tác thực thi nào cho đối tượng này.'
-                      : ledger.receipts
-                          .filter((rec) => rec.entityRef.entityId === activeRef.entityId)
-                          .map((rec) => (
-                            <div key={rec.receiptId} style={{ padding: '6px 0', borderBottom: '1px solid #e2e8f0' }}>
-                              <strong>{rec.actionType}</strong> · {rec.status}
-                              <div style={{ fontSize: '0.74rem' }}>{rec.note}</div>
-                            </div>
-                          ))}
-                  </div>
-                )}
-              </div>
-            </aside>
-          )}
-        </div>
+        </>
       )}
 
-      {/* SUBVIEW 2: VIỆC CẦN XỬ LÝ */}
+      {/* ═══════════════════════════════════════════════════════════════════════════
+          SUBVIEW 2: VIỆC CẦN XỬ LÝ — Dedicated Worklist Filter Bar (Date + Platform + Severity + Category + Search)
+         ═══════════════════════════════════════════════════════════════════════════ */}
       {activeSubview === 'issues' && (
-        <div className="opt-master-detail">
-          <section className="business-panel" style={{ padding: 0, maxHeight: 640, overflowY: 'auto' }}>
-            <div style={{ padding: '12px 14px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <strong style={{ fontSize: '0.86rem' }}>Hàng đợi ưu tiên ({filteredIssues.length})</strong>
-              <select aria-label="Lọc nhóm cảnh báo" value={issueTypeFilter} onChange={(e) => setIssueTypeFilter(e.target.value)}>
-                <option value="all">Tất cả nhóm</option>
+        <>
+          <div className="opt-local-bar">
+            <div className="opt-local-bar-group">
+              <select aria-label="Khoảng ngày hàng đợi" value={datePreset} onChange={(e) => handleQuickDatePreset(e.target.value as DatePresetKey)}>
+                {DATE_PRESETS.filter((p) => p.key !== 'custom').map((p) => (
+                  <option key={p.key} value={p.key}>{p.label}</option>
+                ))}
+              </select>
+              <span style={{ fontSize: '0.78rem', color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>
+                {viDate(dateRange.from)} – {viDate(dateRange.to)}
+              </span>
+              <select aria-label="Lọc nền tảng cảnh báo" value={issuePlatformFilter} onChange={(e) => setIssuePlatformFilter(e.target.value as 'all' | 'meta' | 'tiktok')}>
+                <option value="all">Tất cả nền tảng</option>
+                <option value="meta">Meta Ads</option>
+                <option value="tiktok">TikTok Ads</option>
+              </select>
+              <select aria-label="Lọc mức độ cảnh báo" value={issueSeverityFilter} onChange={(e) => setIssueSeverityFilter(e.target.value as 'all' | 'critical' | 'warning' | 'opportunity')}>
+                <option value="all">Mọi mức độ</option>
                 <option value="critical">Nghiêm trọng</option>
+                <option value="warning">Cảnh báo</option>
+                <option value="opportunity">Cơ hội</option>
+              </select>
+              <select aria-label="Lọc nhóm cảnh báo" value={issueTypeFilter} onChange={(e) => setIssueTypeFilter(e.target.value)}>
+                <option value="all">Tất cả nhóm vấn đề</option>
                 <option value="potential_waste">Lãng phí tiềm năng</option>
                 <option value="high_performing">Cơ hội nhân rộng</option>
                 <option value="contact_quality">Chất lượng C3</option>
                 <option value="creative_fatigue">Creative suy giảm</option>
+                <option value="conversion_deterioration">Biến động KPI</option>
               </select>
             </div>
-            {filteredIssues.length === 0 && (
-              <div style={{ padding: 20, textAlign: 'center', color: '#64748b', fontSize: '0.82rem' }}>
-                Không có cảnh báo nào khớp bộ lọc.
-              </div>
-            )}
-            {filteredIssues.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`opt-issue-btn ${activeIssue?.id === item.id ? 'is-active' : ''}`}
-                onClick={() => setSelectedIssueId(item.id)}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
-                  <span className={`opt-pill ${item.severity === 'critical' ? 'is-bad' : item.severity === 'opportunity' ? 'is-good' : 'is-warn'}`}>
-                    {item.severity === 'critical' ? 'Nghiêm trọng' : item.severity === 'opportunity' ? 'Cơ hội' : 'Cảnh báo'}
-                  </span>
-                  <span style={{ fontSize: '0.72rem', color: '#64748b' }}>{item.confidenceLabel}</span>
-                </div>
-                <div style={{ fontWeight: 700, fontSize: '0.82rem', color: '#0f172a' }}>{item.title}</div>
-                <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
-                  {(item.provider || 'ads').toUpperCase()} · {item.entityName}
-                </div>
-              </button>
-            ))}
-          </section>
+            <div className="opt-local-bar-group">
+              <input
+                type="search"
+                aria-label="Tìm cảnh báo"
+                placeholder="Tìm chiến dịch, lý do..."
+                value={issueSearch}
+                onChange={(e) => setIssueSearch(e.target.value)}
+                style={{ width: 220 }}
+              />
+            </div>
+          </div>
 
-          <section className="business-panel">
-            {!activeIssue ? (
-              <p className="empty">Chọn một mục bên trái để xem bằng chứng và phương án xử lý.</p>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div className="business-inline">
-                  <span className={`opt-pill ${activeIssue.severity === 'critical' ? 'is-bad' : activeIssue.severity === 'opportunity' ? 'is-good' : 'is-warn'}`}>
-                    {activeIssue.severity === 'critical' ? 'Nghiêm trọng' : activeIssue.severity === 'opportunity' ? 'Cơ hội' : 'Cảnh báo'}
-                  </span>
-                  <span className="opt-pill is-info">Độ tin cậy: {activeIssue.confidenceLabel}</span>
-                  <span className="opt-pill is-neutral">{(activeIssue.provider || 'ads').toUpperCase()}</span>
-                </div>
-                <h2 style={{ margin: 0, fontSize: '1.05rem' }}>{activeIssue.title}</h2>
-                <div style={{ fontSize: '0.84rem', color: '#334155' }}>
-                  <strong>Bằng chứng quan sát:</strong>
-                  <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-                    {(activeIssue.reasons ?? []).map((rsn, idx) => (
-                      <li key={idx}>{rsn}</li>
-                    ))}
-                  </ul>
-                </div>
-                <div style={{ padding: 12, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '0.84rem' }}>
-                  <strong>Đề xuất hành động:</strong> {activeIssue.recommendedAction}
-                  {activeIssue.expectedOutcome && <div style={{ marginTop: 6, color: '#475569' }}>{activeIssue.expectedOutcome}</div>}
-                </div>
-                <div className="business-inline" style={{ flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    onClick={() =>
-                      void openLiveActionPreview(
-                        activeIssue.entityRef ?? {
-                          provider: parseProvider(activeIssue.provider),
-                          accountId: 'unknown',
-                          entityLevel: 'campaign',
-                          entityId: activeIssue.entityId,
-                          name: activeIssue.entityName,
-                        },
-                        activeIssue.actionType === 'adjust_budget' ? 'adjust_budget' : 'pause',
-                        activeIssue.actionType === 'adjust_budget' ? 15 : undefined,
-                      )
-                    }
-                  >
-                    Xem trước thao tác
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost"
-                    onClick={() => askCopilot(`Kiểm chứng và giải thích chi tiết cảnh báo: "${activeIssue.title}".`)}
-                  >
-                    Hỏi AI kiểm chứng
-                  </button>
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => setActiveSubview('ads')}>
-                    Về bảng Hiệu suất Quảng cáo
-                  </button>
-                </div>
+          <div className="opt-master-detail">
+            <div className="opt-issue-list-panel">
+              <div className="opt-issue-list-head">
+                <strong style={{ fontSize: '0.86rem' }}>Hàng đợi ưu tiên ({filteredIssues.length}/{diagnosisQueue.length})</strong>
               </div>
-            )}
-          </section>
-        </div>
+              <div className="opt-issue-list-scroll">
+                {filteredIssues.length === 0 && (
+                  <div style={{ padding: 24, textAlign: 'center', color: '#64748b', fontSize: '0.82rem' }}>
+                    Không có cảnh báo nào khớp bộ lọc hiện tại.
+                  </div>
+                )}
+                {filteredIssues.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`opt-issue-btn ${activeIssue?.id === item.id ? 'is-active' : ''}`}
+                    onClick={() => setSelectedIssueId(item.id)}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <span className={`opt-pill ${item.severity === 'critical' ? 'is-bad' : item.severity === 'opportunity' ? 'is-good' : 'is-warn'}`}>
+                        {item.severity === 'critical' ? 'Nghiêm trọng' : item.severity === 'opportunity' ? 'Cơ hội' : 'Cảnh báo'}
+                      </span>
+                      <span style={{ fontSize: '0.72rem', color: '#64748b' }}>{item.confidenceLabel}</span>
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: '0.82rem', color: '#0f172a' }}>{item.title}</div>
+                    <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                      {(item.provider || 'ads').toUpperCase()} · {item.entityName}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <section className="business-panel">
+              {!activeIssue ? (
+                <p className="empty">Chọn một mục bên trái để xem bằng chứng và phương án xử lý.</p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="business-inline">
+                    <span className={`opt-pill ${activeIssue.severity === 'critical' ? 'is-bad' : activeIssue.severity === 'opportunity' ? 'is-good' : 'is-warn'}`}>
+                      {activeIssue.severity === 'critical' ? 'Nghiêm trọng' : activeIssue.severity === 'opportunity' ? 'Cơ hội' : 'Cảnh báo'}
+                    </span>
+                    <span className="opt-pill is-info">Độ tin cậy: {activeIssue.confidenceLabel}</span>
+                    <span className="opt-pill is-neutral">{(activeIssue.provider || 'ads').toUpperCase()}</span>
+                  </div>
+                  <h2 style={{ margin: 0, fontSize: '1.05rem' }}>{activeIssue.title}</h2>
+                  <div style={{ fontSize: '0.84rem', color: '#334155' }}>
+                    <strong>Bằng chứng quan sát:</strong>
+                    <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                      {(activeIssue.reasons ?? []).map((rsn, idx) => (
+                        <li key={idx}>{rsn}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div style={{ padding: 12, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '0.84rem' }}>
+                    <strong>Đề xuất hành động:</strong> {activeIssue.recommendedAction}
+                    {activeIssue.expectedOutcome && <div style={{ marginTop: 6, color: '#475569' }}>{activeIssue.expectedOutcome}</div>}
+                  </div>
+                  <div className="business-inline" style={{ flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() =>
+                        void openLiveActionPreview(
+                          activeIssue.entityRef ?? {
+                            provider: parseProvider(activeIssue.provider),
+                            accountId: 'unknown',
+                            entityLevel: 'campaign',
+                            entityId: activeIssue.entityId,
+                            name: activeIssue.entityName,
+                          },
+                          activeIssue.actionType === 'adjust_budget' ? 'adjust_budget' : 'pause',
+                          activeIssue.actionType === 'adjust_budget' ? 15 : undefined,
+                        )
+                      }
+                    >
+                      Xem trước thao tác
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      onClick={() => askCopilot(`Kiểm chứng và giải thích chi tiết cảnh báo: "${activeIssue.title}".`)}
+                    >
+                      Hỏi AI kiểm chứng
+                    </button>
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => setActiveSubview('ads')}>
+                      Về bảng Hiệu suất Quảng cáo
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+        </>
       )}
 
-      {/* SUBVIEW 3: KẾ HOẠCH TỐI ƯU */}
+      {/* ═══════════════════════════════════════════════════════════════════════════
+          SUBVIEW 3: KẾ HOẠCH TỐI ƯU — Only Date Period + Budget Scenario Controls
+         ═══════════════════════════════════════════════════════════════════════════ */}
       {activeSubview === 'plans' && (
-        <section className="business-panel" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-            <div>
-              <h2 style={{ margin: 0, fontSize: '1.02rem' }}>Kế hoạch tối ưu &amp; Phân bổ ngân sách</h2>
-              <p className="business-subtitle" style={{ marginTop: 2 }}>
-                Tổng hợp từ các đối tượng đã chọn ({planRows.length}) và kịch bản phân bổ thực tế.
-              </p>
+        <>
+          <div className="opt-local-bar">
+            <div className="opt-local-bar-group">
+              <strong style={{ fontSize: '0.84rem' }}>Kỳ tham chiếu:</strong>
+              <select aria-label="Khoảng ngày kế hoạch" value={datePreset} onChange={(e) => handleQuickDatePreset(e.target.value as DatePresetKey)}>
+                {DATE_PRESETS.filter((p) => p.key !== 'custom').map((p) => (
+                  <option key={p.key} value={p.key}>{p.label}</option>
+                ))}
+              </select>
+              <span style={{ fontSize: '0.78rem', color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>
+                {viDate(dateRange.from)} – {viDate(dateRange.to)}
+              </span>
             </div>
-            <div className="business-inline">
+            <div className="opt-local-bar-group">
               <select aria-label="Mức điều chỉnh kế hoạch" value={planDeltaPct} onChange={(e) => setPlanDeltaPct(Number(e.target.value))}>
                 <option value={-20}>Giảm -20%</option>
                 <option value={-15}>Giảm -15%</option>
@@ -1321,44 +1284,49 @@ export function OptimizationWorkspaceV10({
             </div>
           </div>
 
-          {planRows.length === 0 ? (
-            <p className="empty">Tích chọn các dòng ở tab <strong>Tối ưu quảng cáo</strong> rồi bấm <strong>+ Đưa vào Kế hoạch</strong>.</p>
-          ) : (
-            <div className="v5-table-wrap">
-              <table className="v5-table">
-                <thead>
-                  <tr>
-                    <th>Đối tượng</th>
-                    <th className="is-num">Chi phí</th>
-                    <th className="is-num">Giá C3</th>
-                    <th className="is-num">PL</th>
-                    <th className="is-num">Đề xuất</th>
-                    <th>Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {planRows.map((p) => (
-                    <tr key={p.key}>
-                      <th scope="row">{p.label}</th>
-                      <td className="is-num">{fmtVnd(p.spend)}</td>
-                      <td className="is-num">{fmtVnd(p.cost_per_c3)}</td>
-                      <td className="is-num">{fmtPct(p.pl_pct)}</td>
-                      <td className="is-num">{planDeltaPct > 0 ? `+${planDeltaPct}%` : `${planDeltaPct}%`}</td>
-                      <td>
-                        <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPlanRows((prev) => prev.filter((x) => x.key !== p.key))}>
-                          Gỡ
-                        </button>
-                      </td>
+          <section className="business-panel">
+            <h2 style={{ margin: '0 0 10px', fontSize: '1rem' }}>Danh sách đối tượng đưa vào kế hoạch ({planRows.length})</h2>
+            {planRows.length === 0 ? (
+              <p className="empty">Tích chọn các dòng ở tab <strong>Tối ưu quảng cáo</strong> rồi bấm <strong>+ Đưa vào Kế hoạch</strong>.</p>
+            ) : (
+              <div className="v5-table-wrap">
+                <table className="v5-table">
+                  <thead>
+                    <tr>
+                      <th>Đối tượng</th>
+                      <th className="is-num">Chi phí</th>
+                      <th className="is-num">Giá C3</th>
+                      <th className="is-num">PL</th>
+                      <th className="is-num">Đề xuất</th>
+                      <th>Thao tác</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+                  </thead>
+                  <tbody>
+                    {planRows.map((p) => (
+                      <tr key={p.key}>
+                        <th scope="row">{p.label}</th>
+                        <td className="is-num">{fmtVnd(p.spend)}</td>
+                        <td className="is-num">{fmtVnd(p.cost_per_c3)}</td>
+                        <td className="is-num">{fmtPct(p.pl_pct)}</td>
+                        <td className="is-num">{planDeltaPct > 0 ? `+${planDeltaPct}%` : `${planDeltaPct}%`}</td>
+                        <td>
+                          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPlanRows((prev) => prev.filter((x) => x.key !== p.key))}>
+                            Gỡ
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
       )}
 
-      {/* SUBVIEW 4: QUY TẮC TỰ ĐỘNG */}
+      {/* ═══════════════════════════════════════════════════════════════════════════
+          SUBVIEW 4: QUY TẮC TỰ ĐỘNG — Configuration-only (NO irrelevant report filters)
+         ═══════════════════════════════════════════════════════════════════════════ */}
       {activeSubview === 'rules' && (
         <>
           <section className="business-panel" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -1366,7 +1334,7 @@ export function OptimizationWorkspaceV10({
               <div>
                 <h2 style={{ margin: 0, fontSize: '1.02rem' }}>Trình tạo quy tắc tự động (VÀ / HOẶC)</h2>
                 <p className="business-subtitle" style={{ marginTop: 2 }}>
-                  Quy tắc mới luôn lưu ở trạng thái Chưa bật; chạy thử Dry-Run để kiểm tra tác động trước khi bật.
+                  Quy tắc mới luôn lưu ở trạng thái Chưa bật · Dry-Run kiểm thử trên dữ liệu kỳ {viDate(dateRange.from)} – {viDate(dateRange.to)}.
                 </p>
               </div>
               <div className="business-inline">
@@ -1386,25 +1354,34 @@ export function OptimizationWorkspaceV10({
               </div>
             </div>
 
-            <div className="business-inline" style={{ flexWrap: 'wrap' }}>
-              <input style={{ flex: 1, minWidth: 260 }} value={ruleName} onChange={(e) => setRuleName(e.target.value)} aria-label="Tên quy tắc" />
-              <select aria-label="Phạm vi quy tắc" value={ruleScope} onChange={(e) => setRuleScope(e.target.value as 'campaign' | 'adset' | 'ad')}>
-                <option value="campaign">Chiến dịch</option>
-                <option value="adset">Nhóm quảng cáo</option>
-                <option value="ad">Quảng cáo</option>
-              </select>
-              <select aria-label="Hành động quy tắc" value={ruleAction} onChange={(e) => setRuleAction(e.target.value as 'alert_only' | 'suggest_pause' | 'suggest_reduce_15')}>
-                <option value="alert_only">Chỉ cảnh báo</option>
-                <option value="suggest_pause">Đề xuất tạm dừng</option>
-                <option value="suggest_reduce_15">Đề xuất giảm -15%</option>
-              </select>
-              <label className="business-inline">
-                <span>C3 tối thiểu:</span>
-                <input type="number" style={{ width: 72 }} value={ruleMinSampleC3} onChange={(e) => setRuleMinSampleC3(Number(e.target.value))} />
+            <div className="opt-rule-meta-grid">
+              <label className="opt-field">
+                <strong>Tên quy tắc</strong>
+                <input value={ruleName} onChange={(e) => setRuleName(e.target.value)} aria-label="Tên quy tắc" />
               </label>
-              <label className="business-inline">
-                <span>Cooldown (phút):</span>
-                <input type="number" style={{ width: 82 }} value={ruleCooldownMin} onChange={(e) => setRuleCooldownMin(Number(e.target.value))} />
+              <label className="opt-field">
+                <strong>Phạm vi áp dụng</strong>
+                <select aria-label="Phạm vi quy tắc" value={ruleScope} onChange={(e) => setRuleScope(e.target.value as 'campaign' | 'adset' | 'ad')}>
+                  <option value="campaign">Chiến dịch</option>
+                  <option value="adset">Nhóm quảng cáo</option>
+                  <option value="ad">Quảng cáo</option>
+                </select>
+              </label>
+              <label className="opt-field">
+                <strong>Hành động</strong>
+                <select aria-label="Hành động quy tắc" value={ruleAction} onChange={(e) => setRuleAction(e.target.value as 'alert_only' | 'suggest_pause' | 'suggest_reduce_15')}>
+                  <option value="alert_only">Chỉ cảnh báo</option>
+                  <option value="suggest_pause">Đề xuất tạm dừng</option>
+                  <option value="suggest_reduce_15">Đề xuất giảm -15%</option>
+                </select>
+              </label>
+              <label className="opt-field">
+                <strong>C3 tối thiểu</strong>
+                <input type="number" value={ruleMinSampleC3} onChange={(e) => setRuleMinSampleC3(Number(e.target.value))} />
+              </label>
+              <label className="opt-field">
+                <strong>Cooldown (phút)</strong>
+                <input type="number" value={ruleCooldownMin} onChange={(e) => setRuleCooldownMin(Number(e.target.value))} />
               </label>
             </div>
 
@@ -1495,19 +1472,26 @@ export function OptimizationWorkspaceV10({
 
             {dryRunResult && (
               <div style={{ padding: 12, borderRadius: 8, background: '#ecfdf5', border: '1px solid #a7f3d0', fontSize: '0.82rem', color: '#065f46' }}>
-                <strong>Kết quả Dry-Run:</strong> khớp <strong>{dryRunResult.matched}/{reportData?.rows?.length ?? 0}</strong> dòng thực tế.
+                <strong>Kết quả Dry-Run:</strong> khớp <strong>{dryRunResult.matched}/{reportData?.rows?.length ?? 0}</strong> dòng thực tế trong kỳ.
                 {dryRunResult.sampleNames.length > 0 && <div style={{ marginTop: 4 }}>Ví dụ: {dryRunResult.sampleNames.join(' · ')}</div>}
               </div>
             )}
           </section>
 
           <section className="business-panel">
-            <h3 style={{ margin: '0 0 10px', fontSize: '0.94rem' }}>Quy tắc đã lưu ({savedRules.length})</h3>
-            {savedRules.length === 0 ? (
-              <p className="empty">Chưa có quy tắc nào được lưu.</p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+              <h3 style={{ margin: 0, fontSize: '0.96rem' }}>Quy tắc đã lưu ({filteredRules.length}/{savedRules.length})</h3>
+              <select aria-label="Lọc trạng thái quy tắc" value={ruleStatusFilter} onChange={(e) => setRuleStatusFilter(e.target.value as 'all' | 'enabled' | 'disabled')}>
+                <option value="all">Tất cả trạng thái</option>
+                <option value="enabled">Đang bật</option>
+                <option value="disabled">Chưa bật</option>
+              </select>
+            </div>
+            {filteredRules.length === 0 ? (
+              <p className="empty">Chưa có quy tắc nào khớp bộ lọc.</p>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {savedRules.map((rl) => (
+                {filteredRules.map((rl) => (
                   <div key={rl.id} style={{ padding: '8px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.82rem' }}>
                     <span><strong>{rl.name}</strong> · {rl.entity_level || 'campaign'} · {rl.action_type || 'alert_only'}</span>
                     <span className={`opt-pill ${rl.enabled ? 'is-good' : 'is-neutral'}`}>{rl.enabled ? 'Đang bật' : 'Chưa bật'}</span>
@@ -1519,7 +1503,9 @@ export function OptimizationWorkspaceV10({
         </>
       )}
 
-      {/* SUBVIEW 5: LỊCH SỬ & KẾT QUẢ */}
+      {/* ═══════════════════════════════════════════════════════════════════════════
+          SUBVIEW 5: LỊCH SỬ & KẾT QUẢ — Platform Capability + Policy + Ledger + D1-D30 (NO report filters)
+         ═══════════════════════════════════════════════════════════════════════════ */}
       {activeSubview === 'history' && (
         <>
           <section className="business-panel">
@@ -1585,7 +1571,7 @@ export function OptimizationWorkspaceV10({
               </button>
             </div>
             <div className="opt-policy-grid">
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.8rem' }}>
+              <label className="opt-field">
                 <strong>Chế độ vận hành</strong>
                 <select value={policy.mode} disabled={policySaving} onChange={(e) => void handleUpdatePolicy({ mode: e.target.value as V10ExecutionMode })}>
                   <option value="read_only">Đề xuất &amp; Xem trước (Mặc định)</option>
@@ -1593,11 +1579,11 @@ export function OptimizationWorkspaceV10({
                   <option value="rule_auto">Tự động theo quy tắc</option>
                 </select>
               </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.8rem' }}>
+              <label className="opt-field">
                 <strong>Trần đổi ngân sách / thao tác (%)</strong>
                 <input type="number" defaultValue={policy.maxBudgetDeltaPct} onBlur={(e) => void handleUpdatePolicy({ maxBudgetDeltaPct: Number(e.target.value) })} />
               </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.8rem' }}>
+              <label className="opt-field">
                 <strong>Giới hạn thao tác / ngày</strong>
                 <input type="number" defaultValue={policy.maxDailyActions} onBlur={(e) => void handleUpdatePolicy({ maxDailyActions: Number(e.target.value) })} />
               </label>
@@ -1607,14 +1593,37 @@ export function OptimizationWorkspaceV10({
           <section className="business-panel">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
               <div>
-                <h2 style={{ margin: 0, fontSize: '1.02rem' }}>Đánh giá kết quả sau thực thi (D1 / D3 / D7 / D14 / D30)</h2>
+                <h2 style={{ margin: 0, fontSize: '1.02rem' }}>Sổ xem trước &amp; Đánh giá sau thực thi (D1–D30)</h2>
                 <p className="business-subtitle" style={{ marginTop: 2 }}>Chỉ tính cho các thao tác đã thực thi xác minh, so sánh 2 cửa sổ ngày bằng nhau.</p>
               </div>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => void refreshPostActionEval()}>
-                Tính lại đánh giá
-              </button>
+              <div className="business-inline">
+                <select aria-label="Lọc nền tảng lịch sử" value={historyPlatformFilter} onChange={(e) => setHistoryPlatformFilter(e.target.value as 'all' | 'meta' | 'tiktok')}>
+                  <option value="all">Tất cả nền tảng</option>
+                  <option value="meta">Meta Ads</option>
+                  <option value="tiktok">TikTok Ads</option>
+                </select>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => void refreshPostActionEval()}>
+                  Tính lại đánh giá
+                </button>
+              </div>
             </div>
-            {evalRows.length === 0 ? (
+
+            {filteredDrafts.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
+                {filteredDrafts.slice(0, 8).map((d) => (
+                  <div key={d.draftId} style={{ padding: '8px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: '0.8rem' }}>
+                    <span>
+                      <strong>{d.actionType}</strong> · {d.entityRef.name || d.entityRef.entityId} ({d.entityRef.provider.toUpperCase()})
+                    </span>
+                    <span className={`opt-pill ${d.approvedAt ? 'is-info' : d.eligible ? 'is-good' : 'is-bad'}`}>
+                      {d.approvedAt ? 'Đã duyệt bản nháp' : d.eligible ? 'Đạt kiểm tra an toàn' : d.rejectionReason || 'Bị chặn'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {filteredEvalRows.length === 0 ? (
               <p className="empty">Chưa có thao tác thực thi nào trong sổ đánh giá.</p>
             ) : (
               <div className="v5-table-wrap">
@@ -1632,7 +1641,7 @@ export function OptimizationWorkspaceV10({
                     </tr>
                   </thead>
                   <tbody>
-                    {evalRows.slice(0, 15).map((ev) => (
+                    {filteredEvalRows.slice(0, 15).map((ev) => (
                       <tr key={ev.id}>
                         <th scope="row">{ev.provider.toUpperCase()} · {ev.entity_id}</th>
                         <td>{ev.action_type}</td>
@@ -1652,10 +1661,142 @@ export function OptimizationWorkspaceV10({
         </>
       )}
 
+      {/* PORTALED SLIDE-OVER INVESTIGATION DRAWER (Never crushes the 29-column table!) */}
+      {activeRow && activeRef && typeof document !== 'undefined' && createPortal(
+        <div className="ufb-drawer-backdrop" onClick={() => setActiveRow(null)}>
+          <aside className="ufb-drawer" role="complementary" aria-label="Bảng điều tra thực thể" onClick={(e) => e.stopPropagation()}>
+            <div className="ufb-drawer-head">
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 700 }}>
+                  {activeRef.provider === 'meta' ? 'Meta Ads' : 'TikTok Ads'} · {DIMENSIONS[hierarchy]}
+                </div>
+                <h3 style={{ marginTop: 2, wordBreak: 'break-word' }}>{activeRef.name}</h3>
+              </div>
+              <button type="button" className="btn btn-sm btn-ghost" aria-label="Đóng ngăn chi tiết" onClick={() => setActiveRow(null)}>
+                ×
+              </button>
+            </div>
+
+            <div className="v5-tabs" style={{ padding: '0 16px' }} role="tablist">
+              {(
+                [
+                  ['overview', 'Tổng quan'],
+                  ['evidence', 'Bằng chứng'],
+                  ['actions', 'Phương án'],
+                  ['history', 'Lịch sử'],
+                ] as Array<[DrawerTab, string]>
+              ).map(([k, lbl]) => (
+                <button key={k} type="button" role="tab" aria-selected={drawerTab === k} className={`v5-tab ${drawerTab === k ? 'is-active' : ''}`} onClick={() => setDrawerTab(k)}>
+                  {lbl}
+                </button>
+              ))}
+            </div>
+
+            <div className="ufb-drawer-body">
+              {drawerTab === 'overview' && (
+                <>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div className="opt-kpi-card">
+                      <span className="opt-kpi-label">Chi phí</span>
+                      <span className="opt-kpi-value" style={{ fontSize: '1rem' }}>{fmtVnd(activeRow.spend)}</span>
+                    </div>
+                    <div className="opt-kpi-card">
+                      <span className="opt-kpi-label">Giá C3</span>
+                      <span className="opt-kpi-value" style={{ fontSize: '1rem' }}>{fmtVnd(activeRow.cost_per_c3)}</span>
+                    </div>
+                    <div className="opt-kpi-card">
+                      <span className="opt-kpi-label">PL (lũy kế)</span>
+                      <span className="opt-kpi-value" style={{ fontSize: '1rem' }}>{fmtPct(activeRow.pl_pct)}</span>
+                    </div>
+                    <div className="opt-kpi-card">
+                      <span className="opt-kpi-label">C3 / L4 / L8</span>
+                      <span className="opt-kpi-value" style={{ fontSize: '1rem' }}>
+                        {fmtNum(activeRow.c3)} / {fmtNum(activeRow.l4)} / {fmtNum(activeRow.l8)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="business-inline" style={{ flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() => {
+                        setActiveRow(null);
+                        askCopilot(
+                          `Phân tích chi tiết "${activeRef.name}" (Chi phí ${fmtVnd(activeRow.spend)}, C3=${fmtNum(activeRow.c3)}, Giá C3=${fmtVnd(activeRow.cost_per_c3)}, PL=${fmtPct(activeRow.pl_pct)}) và đề xuất tối ưu.`,
+                        );
+                      }}
+                    >
+                      Hỏi AI phân tích
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      onClick={() => {
+                        const rowKey = String(activeRow[hierarchy] ?? activeRow.key ?? '');
+                        setLifecycleMap((m) => ({ ...m, [rowKey]: 'watching' }));
+                        showToast(`Đã đánh dấu theo dõi "${activeRef.name}".`);
+                      }}
+                    >
+                      Đánh dấu theo dõi
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {drawerTab === 'evidence' && (
+                <div className="ufb-drawer-sec">
+                  <h4>Phễu Marketing &amp; Sale chi tiết</h4>
+                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: '0.84rem', lineHeight: 1.7 }}>
+                    <li>C1 (cộng Ads): <strong>{fmtNum(activeRow.c1)}</strong> · C2: <strong>{fmtNum(activeRow.c2)}</strong> · C2B: <strong>{fmtNum(activeRow.c2b)}</strong></li>
+                    <li>C3: <strong>{fmtNum(activeRow.c3)}</strong> · L4: <strong>{fmtNum(activeRow.l4)}</strong> · L6: <strong>{fmtNum(activeRow.l6)}</strong> · L8: <strong>{fmtNum(activeRow.l8)}</strong></li>
+                    <li>DT theo cts: <strong>{fmtVnd(activeRow.cohort_revenue)}</strong> · DT lũy kế: <strong>{fmtVnd(activeRow.collected_revenue)}</strong></li>
+                  </ul>
+                </div>
+              )}
+
+              {drawerTab === 'actions' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={() => void openLiveActionPreview(activeRef, 'pause')}>
+                    Xem trước Tạm dừng
+                  </button>
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => void openLiveActionPreview(activeRef, 'resume')}>
+                    Xem trước Bật lại
+                  </button>
+                  <div className="business-inline">
+                    <button type="button" className="btn btn-sm btn-ghost" style={{ flex: 1 }} onClick={() => void openLiveActionPreview(activeRef, 'adjust_budget', -15)}>
+                      Giảm ngân sách -15%
+                    </button>
+                    <button type="button" className="btn btn-sm btn-ghost" style={{ flex: 1 }} onClick={() => void openLiveActionPreview(activeRef, 'adjust_budget', 15)}>
+                      Tăng ngân sách +15%
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {drawerTab === 'history' && (
+                <div style={{ color: '#64748b', fontSize: '0.84rem' }}>
+                  {ledger.receipts.filter((rec) => rec.entityRef.entityId === activeRef.entityId).length === 0
+                    ? 'Chưa có thao tác thực thi nào cho đối tượng này.'
+                    : ledger.receipts
+                        .filter((rec) => rec.entityRef.entityId === activeRef.entityId)
+                        .map((rec) => (
+                          <div key={rec.receiptId} style={{ padding: '8px 0', borderBottom: '1px solid #e2e8f0' }}>
+                            <strong>{rec.actionType}</strong> · {rec.status}
+                            <div style={{ fontSize: '0.76rem' }}>{rec.note}</div>
+                          </div>
+                        ))}
+                </div>
+              )}
+            </div>
+          </aside>
+        </div>,
+        document.body,
+      )}
+
       {/* SIDE-BY-SIDE COMPARE MODAL */}
       {compareOpen && selectedRows.length >= 2 && (
-        <div className="opt-modal-backdrop" role="dialog" aria-modal="true" aria-label="So sánh đối tượng quảng cáo">
-          <div className="opt-modal" style={{ maxWidth: 820 }}>
+        <div className="opt-modal-backdrop" role="dialog" aria-modal="true" aria-label="So sánh đối tượng quảng cáo" onClick={() => setCompareOpen(false)}>
+          <div className="opt-modal" style={{ maxWidth: 820 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: '1rem' }}>So sánh song song ({selectedRows.length} mục)</h3>
               <button type="button" className="btn btn-sm btn-ghost" aria-label="Đóng so sánh" onClick={() => setCompareOpen(false)}>×</button>
@@ -1696,8 +1837,8 @@ export function OptimizationWorkspaceV10({
 
       {/* LIVE ACTION PREVIEW MODAL */}
       {previewModal && (
-        <div className="opt-modal-backdrop" role="dialog" aria-modal="true" aria-label="Xem trước thao tác quảng cáo">
-          <div className="opt-modal">
+        <div className="opt-modal-backdrop" role="dialog" aria-modal="true" aria-label="Xem trước thao tác quảng cáo" onClick={() => setPreviewModal(null)}>
+          <div className="opt-modal" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: '1rem' }}>{previewModal.actionLabel}</h3>
               <button type="button" className="btn btn-sm btn-ghost" aria-label="Đóng hộp thoại" onClick={() => setPreviewModal(null)}>×</button>

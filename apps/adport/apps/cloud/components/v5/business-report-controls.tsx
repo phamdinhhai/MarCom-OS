@@ -308,6 +308,28 @@ export function BusinessFilters({ values, options, change, allowed = dimensionKe
         </select></label>
         <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Tìm giá trị" placeholder="Tìm giá trị" />
       </div>
+      <div className="business-inline" style={{ justifyContent: 'space-between', marginTop: 6 }}>
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          disabled={matches.length === 0 || matches.every((m) => selected.includes(m.value))}
+          onClick={() => setDraft({ ...draft, [activeField]: Array.from(new Set([...selected, ...matches.map((m) => m.value)])) })}
+        >
+          Chọn tất cả ({matches.length})
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost"
+          disabled={selected.length === 0}
+          onClick={() => {
+            const next = { ...draft };
+            delete next[activeField];
+            setDraft(next);
+          }}
+        >
+          Bỏ chọn{selected.length > 0 ? ` (${selected.length})` : ''}
+        </button>
+      </div>
       <div className="business-filter-values">
         {matches.map(({ value, label }) => <label key={value}><input type="checkbox" checked={selected.includes(value)}
           onChange={(e) => setDraft({ ...draft, [activeField]: e.target.checked ? [...selected, value] : selected.filter((item) => item !== value) })} /> {label}</label>)}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   formatMetricValue,
@@ -91,17 +91,22 @@ export function OverviewClient({
   const [quickPreviewAd, setQuickPreviewAd] = useState<QuickPreviewAd | null>(null);
   const { locale } = useLocale();
 
-  // Sync Copilot UI patches live onto Overview
+  // Sync external Copilot UI patches live onto Overview without erasing local multi-select platform choices (e.g. Meta + TikTok)
+  const lastLocalPlatformsRef = useRef<string>(JSON.stringify(globalState.platforms));
   useEffect(() => {
-    const nextPlats = globalState.platforms.length === 1 ? globalState.platforms : undefined;
-    setFilters((prev) => {
-      const curr = prev.platform;
-      if (JSON.stringify(curr) === JSON.stringify(nextPlats)) return prev;
-      const copy = { ...prev };
-      if (nextPlats) copy.platform = nextPlats;
-      else delete copy.platform;
-      return copy;
-    });
+    const incoming = JSON.stringify(globalState.platforms);
+    if (incoming !== lastLocalPlatformsRef.current) {
+      lastLocalPlatformsRef.current = incoming;
+      const nextPlats = globalState.platforms.length === 1 ? globalState.platforms : undefined;
+      setFilters((prev) => {
+        const curr = prev.platform;
+        if (JSON.stringify(curr) === JSON.stringify(nextPlats)) return prev;
+        const copy = { ...prev };
+        if (nextPlats) copy.platform = nextPlats;
+        else delete copy.platform;
+        return copy;
+      });
+    }
     if (globalState.dateRange.from && globalState.dateRange.to && (globalState.dateRange.from !== dateFrom || globalState.dateRange.to !== dateTo)) {
       setDateFrom(globalState.dateRange.from);
       setDateTo(globalState.dateRange.to);
@@ -280,7 +285,9 @@ export function OverviewClient({
         onFiltersChange={(next) => {
           setFilters(next);
           const plats = (next.platform ?? []).filter((p): p is AdsPlatform => p === 'meta' || p === 'tiktok');
-          updateGlobalState({ platforms: plats.length ? plats : ['meta', 'tiktok'] });
+          const nextGlobalPlats: AdsPlatform[] = plats.length ? plats : ['meta', 'tiktok'];
+          lastLocalPlatformsRef.current = JSON.stringify(nextGlobalPlats);
+          updateGlobalState({ platforms: nextGlobalPlats });
         }}
         conditions={conditions}
         metricConditions={metricConditions}

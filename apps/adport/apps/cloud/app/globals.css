@@ -3474,7 +3474,19 @@ button.business-chip.is-active { background: #fff7ed; border-color: #f97316; col
   box-shadow: 0 12px 32px rgba(15, 23, 42, 0.15);
   padding: 10px;
 }
-.ufb-popover-head { display: flex; gap: 6px; margin-bottom: 8px; }
+.ufb-popover-head { display: flex; gap: 6px; margin-bottom: 6px; }
+.ufb-popover-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.ufb-popover-actions .btn {
+  padding: 2px 7px;
+  font-size: 0.73rem;
+  min-height: 24px;
+}
 .ufb-popover-head input {
   flex: 1 1 auto;
   min-width: 0;
@@ -3499,6 +3511,15 @@ button.business-chip.is-active { background: #fff7ed; border-color: #f97316; col
   font-size: 0.8rem;
   color: #1e293b;
   cursor: pointer;
+}
+.ufb-option input[type="checkbox"] {
+  width: 15px !important;
+  height: 15px !important;
+  min-width: 15px !important;
+  min-height: 15px !important;
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: var(--signal);
 }
 .ufb-option:hover { background: #f8fafc; }
 .ufb-option-label { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
