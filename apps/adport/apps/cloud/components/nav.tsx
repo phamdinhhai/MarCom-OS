@@ -80,8 +80,15 @@ const SINGLE_USER_NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    groupKey: 'nav.group.ads',
+    groupKey: 'nav.group.optimization',
     items: [
+      {
+        label: 'Tối ưu quảng cáo',
+        i18nKey: 'nav.optimization',
+        href: '/dashboard/marcom/optimization',
+        icon: icon.findings,
+        paths: ['/dashboard/marcom/optimization', '/dashboard/marcom/optimization-v101'],
+      },
       {
         label: 'Nội dung quảng cáo',
         i18nKey: 'nav.creatives',
@@ -94,7 +101,6 @@ const SINGLE_USER_NAV_GROUPS: NavGroup[] = [
   {
     groupKey: 'nav.group.system',
     items: [
-      { label: 'Trung tâm tối ưu', i18nKey: 'nav.optimization', href: '/dashboard/marcom/optimization', icon: icon.findings, paths: ['/dashboard/marcom/optimization'] },
       {
         label: 'Dữ liệu & Kết nối',
         i18nKey: 'nav.sources',

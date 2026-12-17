@@ -9,7 +9,7 @@ import {
 import { OptimizationWorkspaceV10 } from '@/components/v10/optimization-workspace-v10';
 
 export const metadata: Metadata = {
-  title: 'Trung tâm Tối ưu Quảng cáo — MarCom OS',
+  title: 'Tối ưu Quảng cáo — MarCom OS',
 };
 
 export const dynamic = 'force-dynamic';

@@ -827,7 +827,7 @@ export function OptimizationWorkspaceV10({
       {/* Clean Page Header matching Hiệu quả Marketing */}
       <div className="v5-head">
         <div>
-          <h1>Trung tâm tối ưu</h1>
+          <h1>Tối ưu quảng cáo</h1>
           <p className="business-subtitle">
             Phân tích hiệu suất quảng cáo, xử lý cảnh báo KPI, lập kế hoạch ngân sách và quy tắc tối ưu
           </p>

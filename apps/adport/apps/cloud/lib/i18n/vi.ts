@@ -11,9 +11,9 @@ export const VI_DICT: Record<string, string> = {
   'nav.group.ads': 'Quảng cáo',
   'nav.group.analytics': 'Báo cáo',
   'nav.group.workspace': 'Không gian làm việc',
-  'nav.group.optimization': 'Hành động & Hệ thống',
-  'nav.group.system': 'Hành động & Hệ thống',
-  'nav.group.data': 'Hành động & Hệ thống',
+  'nav.group.optimization': 'Trung tâm tối ưu',
+  'nav.group.system': 'Cài đặt hệ thống',
+  'nav.group.data': 'Cài đặt hệ thống',
 
   // Navigation Items
   'nav.overview': 'Tổng quan',
@@ -26,7 +26,7 @@ export const VI_DICT: Record<string, string> = {
   'nav.creatives': 'Nội dung quảng cáo',
   'nav.bi': 'Hiệu quả Marketing',
   'nav.reports': 'Báo cáo của tôi',
-  'nav.optimization': 'Trung tâm tối ưu',
+  'nav.optimization': 'Tối ưu quảng cáo',
   'nav.rules': 'Quy tắc tự động',
   'nav.actions': 'Lịch sử hành động',
   'nav.sources': 'Dữ liệu & Kết nối',
