@@ -62,11 +62,26 @@ function PriorityAdList({ kind, report, loading, error, context }: {
 }) {
   const bad = kind === 'bad';
   const rows = report?.rows ?? [];
+  const totalCount = report && !loading && !error ? (report.pagination?.totalRows ?? rows.length) : null;
   return (
     <div className="overview-ad-list" data-tone={kind}>
-      <h3>{bad ? 'Ads xấu' : 'Ads tốt'} {report && !loading && !error ? `(${report.pagination?.totalRows ?? rows.length})` : ''}</h3>
-      <p>{bad ? 'Có ít nhất một KPI vượt ngưỡng.' : 'Tất cả KPI áp dụng đều đạt.'}</p>
-      {loading ? <p role="status">Đang tải quảng cáo…</p> : error ? <p role="alert">{error}</p> : rows.length > 0 ? (
+      <div className="overview-ad-list-head">
+        <div>
+          <h3>
+            <span className="overview-ad-dot" aria-hidden="true" />
+            {bad ? 'Ads xấu · Cần xử lý' : 'Ads tốt · Đạt KPI'}
+          </h3>
+          <p>{bad ? 'Có ít nhất một chỉ số KPI vượt ngưỡng cho phép.' : 'Tất cả chỉ số KPI áp dụng đều đạt ngưỡng mục tiêu.'}</p>
+        </div>
+        {totalCount !== null && (
+          <span className="overview-ad-count">{totalCount}</span>
+        )}
+      </div>
+      {loading ? (
+        <p className="overview-ad-state" role="status">Đang tải danh sách quảng cáo…</p>
+      ) : error ? (
+        <p className="overview-ad-state is-error" role="alert">{error}</p>
+      ) : rows.length > 0 ? (
         <ul>
           {rows.map((ad) => {
             const adId = String(ad.ad);
@@ -75,28 +90,53 @@ function PriorityAdList({ kind, report, loading, error, context }: {
             return (
               <li key={adId}>
                 <div className="overview-ad-list-title">
-                  <Link href={buildReportHref('marketing', {
-                    from: context.dateRange.from,
-                    to: context.dateRange.to,
-                    level: 'ad',
-                    filters: { ...context.filters, ad: [adId] },
-                  })}>{name}</Link>
+                  <Link
+                    title={name}
+                    href={buildReportHref('marketing', {
+                      from: context.dateRange.from,
+                      to: context.dateRange.to,
+                      level: 'ad',
+                      filters: { ...context.filters, ad: [adId] },
+                    })}
+                  >
+                    {name}
+                  </Link>
                   {(provider === 'meta' || provider === 'tiktok') && <PlatformBadge platform={provider} />}
                 </div>
-                {ad.entityMeta?.campaignLabel && <p>{ad.entityMeta.campaignLabel}</p>}
-                <dl>
-                  {([
-                    ['spend', 'Chi phí'], ['c3', 'C3'], ['cost_per_c3', 'Giá C3'], ['cost_per_c2b', 'Giá C2B'],
-                    ['attributed_revenue', 'Doanh thu thực thu'], ['pl_pct', 'PL'], ['business_roas', 'ROAS'],
-                  ] as const).map(([metric, label]) => (
-                    <div key={metric}><dt>{label}</dt><dd><BusinessValue row={ad} metric={metric} /></dd></div>
-                  ))}
+                {ad.entityMeta?.campaignLabel && (
+                  <p className="overview-ad-campaign" title={ad.entityMeta.campaignLabel}>{ad.entityMeta.campaignLabel}</p>
+                )}
+                <dl className="overview-ad-metrics">
+                  <div>
+                    <dt>Chi phí</dt>
+                    <dd><BusinessValue row={ad} metric="spend" /></dd>
+                  </div>
+                  <div>
+                    <dt>C3 · Giá C3</dt>
+                    <dd>
+                      <BusinessValue row={ad} metric="c3" />
+                      <span className="overview-ad-sub"> · <BusinessValue row={ad} metric="cost_per_c3" /></span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>DT thực thu</dt>
+                    <dd><BusinessValue row={ad} metric="attributed_revenue" /></dd>
+                  </div>
+                  <div>
+                    <dt>PL · ROAS</dt>
+                    <dd>
+                      <BusinessValue row={ad} metric="pl_pct" />
+                      <span className="overview-ad-sub"> · <BusinessValue row={ad} metric="business_roas" /></span>
+                    </dd>
+                  </div>
                 </dl>
               </li>
             );
           })}
         </ul>
-      ) : <p>Chưa có quảng cáo thuộc nhóm này trong kỳ đang chọn.</p>}
+      ) : (
+        <p className="overview-ad-state">Chưa có quảng cáo thuộc nhóm này trong kỳ đang chọn.</p>
+      )}
     </div>
   );
 }
@@ -395,14 +435,14 @@ export function OverviewClient({
         <BusinessSummary summary={business.data?.summary} metrics={metrics} />
       </section>
 
-      <section className="business-panel" aria-label="?u ti?n x? l? h?m nay">
+      <section className="business-panel" aria-label="Ưu tiên xử lý hôm nay">
         <div className="business-section-head">
           <div>
-            <h2>?u ti?n x? l? h?m nay</h2>
-            <p className="business-section-hint">T?i ?a {PRIORITY_AD_LIMIT} qu?ng c?o m?i nh?m, theo chi ph? trong k? ?ang ch?n.</p>
+            <h2>Ưu tiên xử lý hôm nay</h2>
+            <p className="business-section-hint">Top {PRIORITY_AD_LIMIT} quảng cáo mỗi nhóm sắp xếp theo chi phí trong kỳ đang chọn.</p>
           </div>
           <Link href="/dashboard/marcom/optimization" className="btn btn-sm btn-ghost">
-            M? Trung t?m t?i ?u ?
+            Mở Tối ưu quảng cáo →
           </Link>
         </div>
         <div className="overview-ad-lists">
