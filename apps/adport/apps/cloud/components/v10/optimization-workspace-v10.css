@@ -3,15 +3,18 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-width: 100%;
+  width: 100%;
+  max-width: 1520px;
+  margin: 0 auto;
+  padding: 1.25rem 1.5rem 2.5rem;
   min-width: 0;
   color: #0f172a;
 }
 
 .v10-header-row {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
+  flex-wrap: nowrap;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
@@ -20,6 +23,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .v10-title-line {
@@ -35,6 +39,7 @@
   font-weight: 800;
   letter-spacing: -0.02em;
   color: #0f172a;
+  white-space: nowrap;
 }
 
 .v10-subtitle {
@@ -201,6 +206,8 @@
 
 .v10-select,
 .v10-input {
+  width: auto !important;
+  flex: 0 0 auto;
   height: 32px;
   padding: 0 10px;
   border-radius: 7px;
@@ -208,10 +215,25 @@
   background: #ffffff;
   color: #0f172a;
   font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.v10-select {
+  padding-right: 2rem !important;
 }
 
 .v10-input {
-  min-width: 210px;
+  min-width: 190px;
+  width: 220px !important;
+  flex: 0 1 230px;
+}
+
+.v10-shell input[type="checkbox"] {
+  width: 15px !important;
+  height: 15px !important;
+  min-height: 15px !important;
+  margin: 0;
+  flex: 0 0 auto;
 }
 
 .v10-selection-bar {
@@ -304,11 +326,14 @@
   z-index: 2;
   min-width: 300px;
   max-width: 440px;
+  overflow: hidden;
+  background: #ffffff;
   box-shadow: 2px 0 6px -2px rgba(15, 23, 42, 0.08);
 }
 
 .v10-table th.v10-sticky-left {
   z-index: 4;
+  background: #f1f5f9;
 }
 
 .v10-sticky-right {
@@ -316,11 +341,13 @@
   right: 0;
   z-index: 2;
   min-width: 196px;
+  background: #ffffff;
   box-shadow: -2px 0 6px -2px rgba(15, 23, 42, 0.08);
 }
 
 .v10-table th.v10-sticky-right {
   z-index: 4;
+  background: #f1f5f9;
 }
 
 .v10-entity-name {
@@ -328,6 +355,14 @@
   color: #0f172a;
   white-space: nowrap;
   display: block;
+}
+
+@media (max-width: 900px) {
+  .v10-entity-name {
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 .v10-entity-meta {
@@ -477,6 +512,9 @@
 }
 
 @media (max-width: 1180px) {
+  .v10-header-row {
+    flex-wrap: wrap;
+  }
   .v10-workspace-split.has-drawer {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -489,6 +527,9 @@
 }
 
 @media (max-width: 900px) {
+  .v10-shell {
+    padding: 0.85rem 0.9rem 2rem;
+  }
   .v10-kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

@@ -55,17 +55,22 @@ describe('MarCom OS V10.0 Gate C Production Workspace', () => {
             dataReadiness: { label: 'Sẵn sàng tối ưu dữ liệu' },
             decisionQueue: [
               {
-                id: 'q1',
+                dedupKey: 'q1',
                 queueType: 'potential_waste',
                 severity: 'critical',
-                provider: 'tiktok',
-                entityId: '1880824945993537',
-                entityName: 'TIKTOK_mess_xuandt_P126_LPN_SHIRAKIDEMOCANTIM',
+                platform: 'tiktok',
+                entityRef: {
+                  provider: 'tiktok',
+                  accountId: '7541323488670895440',
+                  entityLevel: 'campaign',
+                  entityId: '1880824945993537',
+                  name: 'TIKTOK_mess_xuandt_P126_LPN_SHIRAKIDEMOCANTIM',
+                },
                 title: 'Giá C3 vượt ngưỡng 200k',
-                reasons: ['Giá C3 225.107 ₫ > 200.000 ₫'],
+                possibleCauses: ['Giá C3 225.107 ₫ > 200.000 ₫'],
                 recommendedAction: 'Rà soát tệp và giảm -15%',
-                actionType: 'adjust_budget',
-                confidenceLabel: 'Cao',
+                proposedActionType: 'adjust_budget',
+                dataConfidence: 'Cao',
                 observedMetrics: { spend: 10_354_910 },
               },
             ],
@@ -124,6 +129,11 @@ describe('MarCom OS V10.0 Gate C Production Workspace', () => {
     // Open inline Investigation Drawer
     fireEvent.click(screen.getByRole('button', { name: /Chi tiết/i }));
     expect(screen.getByRole('complementary', { name: /Bảng điều tra thực thể/i })).toBeTruthy();
+
+    // Switch to Việc cần xử lý & verify real engine payload shape renders without crashing
+    fireEvent.click(screen.getByRole('button', { name: /Việc cần xử lý/i }));
+    expect(screen.getAllByText(/Giá C3 vượt ngưỡng 200k/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Giá C3 225\.107 ₫ > 200\.000 ₫/i)).toBeTruthy();
 
     // Switch to Quy tắc tự động & run live Dry-Run
     fireEvent.click(screen.getByRole('button', { name: /Quy tắc tự động/i }));

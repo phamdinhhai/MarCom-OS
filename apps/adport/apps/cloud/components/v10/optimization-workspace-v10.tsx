@@ -400,10 +400,41 @@ export function OptimizationWorkspaceV10({
 
       if (optRes.ok) {
         const optJson = (await optRes.json().catch(() => ({}))) as {
-          decisionQueue?: DiagnosisItem[];
+          decisionQueue?: Array<Record<string, unknown>>;
           dataReadiness?: { label?: string; contactMappingRate?: number; paymentAllocationRate?: number };
         };
-        const queue = optJson.decisionQueue ?? [];
+        const rawQueue = Array.isArray(optJson.decisionQueue) ? optJson.decisionQueue : [];
+        const queue: DiagnosisItem[] = rawQueue.map((d, idx) => {
+          const eRef = (d.entityRef && typeof d.entityRef === 'object' ? d.entityRef : undefined) as DiagnosisItem['entityRef'];
+          const prov = String(d.provider ?? d.platform ?? eRef?.provider ?? 'meta');
+          const eid = String(d.entityId ?? eRef?.entityId ?? '');
+          const ename = String(d.entityName ?? eRef?.name ?? d.title ?? eid);
+          const causes = Array.isArray(d.reasons)
+            ? (d.reasons as string[])
+            : Array.isArray(d.possibleCauses)
+              ? (d.possibleCauses as string[])
+              : [];
+          const sev = String(d.severity ?? 'info');
+          const normSev: DiagnosisItem['severity'] =
+            sev === 'critical' || sev === 'warning' || sev === 'opportunity' ? sev : 'info';
+          return {
+            id: String(d.id ?? d.dedupKey ?? `issue_${idx}`),
+            queueType: String(d.queueType ?? 'general'),
+            severity: normSev,
+            provider: prov,
+            entityId: eid,
+            entityName: ename,
+            title: String(d.title ?? ename),
+            reasons: causes,
+            recommendedAction: String(d.recommendedAction ?? ''),
+            actionType: String(d.actionType ?? d.proposedActionType ?? 'review'),
+            confidenceLabel: String(d.confidenceLabel ?? d.dataConfidence ?? 'Trung bình'),
+            expectedOutcome: d.expectedOutcome ? String(d.expectedOutcome) : d.expectedBenefitHypothesis ? String(d.expectedBenefitHypothesis) : undefined,
+            risks: Array.isArray(d.risks) ? (d.risks as string[]) : undefined,
+            observedMetrics: (d.observedMetrics && typeof d.observedMetrics === 'object' ? d.observedMetrics : {}) as Record<string, number | null | undefined>,
+            entityRef: eRef,
+          };
+        });
         setDiagnosisQueue(queue);
         setDataReadiness(optJson.dataReadiness ?? null);
         if (queue.length > 0 && !selectedIssueId) {
@@ -798,7 +829,7 @@ export function OptimizationWorkspaceV10({
   const planSpendTotal = planRows.reduce((acc, r) => acc + r.spend, 0);
 
   return (
-    <div className="v10-shell" data-testid="v10-optimization-workspace">
+    <div className="v5-page v10-shell" data-testid="v10-optimization-workspace">
       {/* Workspace Header */}
       <div className="v10-header-row">
         <div className="v10-title-wrap">
@@ -814,7 +845,7 @@ export function OptimizationWorkspaceV10({
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'nowrap', flex: '0 0 auto' }}>
           <div className="v10-segmented" role="group" aria-label="Khoảng thời gian">
             {([7, 14, 30] as const).map((d) => (
               <button
@@ -827,24 +858,12 @@ export function OptimizationWorkspaceV10({
               </button>
             ))}
           </div>
-          <span style={{ fontSize: '0.78rem', color: '#475569', fontVariantNumeric: 'tabular-nums' }}>
+          <span style={{ fontSize: '0.76rem', color: '#475569', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
             {dateFrom} → {dateTo}
           </span>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => void loadWorkspaceData()} disabled={loading}>
+          <button type="button" className="btn btn-sm btn-ghost" style={{ whiteSpace: 'nowrap' }} onClick={() => void loadWorkspaceData()} disabled={loading}>
             <PiArrowClockwise aria-hidden="true" />
             Làm mới
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={() =>
-              askCopilot(
-                `Phân tích Trung tâm Tối ưu kỳ ${dateFrom} → ${dateTo}, chỉ ra top quảng cáo cần xử lý ngay và ứng viên tăng ngân sách đạt PL < 28%.`,
-              )
-            }
-          >
-            <PiSparkle aria-hidden="true" />
-            Hỏi MarCom Copilot
           </button>
         </div>
       </div>
@@ -981,35 +1000,35 @@ export function OptimizationWorkspaceV10({
                   className="v10-input"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Tìm tên quảng cáo, mã tracking, marketer..."
+                  placeholder="Tìm quảng cáo, mã tracking..."
                   aria-label="Tìm quảng cáo"
                 />
                 <select id="v10-filter-platform" name="v10Platform" className="v10-select" aria-label="Nền tảng" value={platformFilter} onChange={(e) => setPlatformFilter(e.target.value as 'all' | 'meta' | 'tiktok')}>
-                  <option value="all">Nền tảng: Tất cả</option>
+                  <option value="all">Nền tảng</option>
                   <option value="meta">Meta Ads</option>
                   <option value="tiktok">TikTok Ads</option>
                 </select>
                 <select id="v10-filter-delivery" name="v10Delivery" className="v10-select" aria-label="Trạng thái phân phối" value={deliveryFilter} onChange={(e) => setDeliveryFilter(e.target.value as 'all' | 'active' | 'paused')}>
-                  <option value="all">Phân phối: Tất cả</option>
+                  <option value="all">Phân phối</option>
                   <option value="active">Đang chạy</option>
                   <option value="paused">Tạm dừng</option>
                 </select>
                 <select id="v10-filter-kpi" name="v10Kpi" className="v10-select" aria-label="Đánh giá KPI" value={kpiFilter} onChange={(e) => setKpiFilter(e.target.value as 'all' | 'bad' | 'warn' | 'good')}>
-                  <option value="all">KPI: Tất cả</option>
+                  <option value="all">Mức KPI</option>
                   <option value="bad">Vượt ngưỡng</option>
                   <option value="warn">Theo dõi</option>
                   <option value="good">Đạt KPI</option>
                 </select>
                 <select id="v10-filter-lifecycle" name="v10Lifecycle" className="v10-select" aria-label="Vòng đời tối ưu" value={lifecycleFilter} onChange={(e) => setLifecycleFilter(e.target.value as 'all' | 'open' | 'watching' | 'snoozed')}>
-                  <option value="all">Xử lý: Tất cả</option>
+                  <option value="all">Xử lý</option>
                   <option value="open">Chưa xử lý</option>
                   <option value="watching">Đang theo dõi</option>
                   <option value="snoozed">Tạm ẩn</option>
                 </select>
                 <select id="v10-filter-capability" name="v10Capability" className="v10-select" aria-label="Khả năng thực thi" value={capabilityFilter} onChange={(e) => setCapabilityFilter(e.target.value as 'all' | 'meta_ready' | 'read_only')}>
-                  <option value="all">Thực thi: Tất cả</option>
-                  <option value="meta_ready">Sẵn sàng ghi Meta</option>
-                  <option value="read_only">Chỉ phân tích (TikTok)</option>
+                  <option value="all">Thực thi</option>
+                  <option value="meta_ready">Ghi Meta</option>
+                  <option value="read_only">Chỉ đọc</option>
                 </select>
                 <select
                   id="v10-page-size"
@@ -1022,7 +1041,7 @@ export function OptimizationWorkspaceV10({
                 >
                   {[5, 15, 25, 50, 100].map((n) => (
                     <option key={n} value={n}>
-                      Hiển thị {n} dòng
+                      {n} dòng
                     </option>
                   ))}
                 </select>
@@ -1539,7 +1558,7 @@ export function OptimizationWorkspaceV10({
                 </div>
                 <div style={{ fontWeight: 700, fontSize: '0.8rem', color: '#0f172a' }}>{item.title}</div>
                 <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                  {item.provider.toUpperCase()} · {item.entityName}
+                  {(item.provider || 'ads').toUpperCase()} · {item.entityName}
                 </div>
               </button>
             ))}
@@ -1555,13 +1574,13 @@ export function OptimizationWorkspaceV10({
                     Mức độ: {activeIssue.severity}
                   </span>
                   <span className="v10-pill is-info">Độ tin cậy: {activeIssue.confidenceLabel}</span>
-                  <span className="v10-pill is-neutral">{activeIssue.provider.toUpperCase()}</span>
+                  <span className="v10-pill is-neutral">{(activeIssue.provider || 'ads').toUpperCase()}</span>
                 </div>
                 <h2 style={{ margin: 0, fontSize: '1.05rem' }}>{activeIssue.title}</h2>
                 <div style={{ fontSize: '0.82rem', color: '#334155' }}>
                   <strong>Bằng chứng quan sát:</strong>
                   <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-                    {activeIssue.reasons.map((rsn, idx) => (
+                    {(activeIssue.reasons ?? []).map((rsn, idx) => (
                       <li key={idx}>{rsn}</li>
                     ))}
                   </ul>
