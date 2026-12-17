@@ -925,7 +925,7 @@ export function OptimizationWorkspaceV10({
                   name="optAdsSearch"
                   type="search"
                   aria-label="Tìm nhanh đối tượng quảng cáo"
-                  placeholder="Tìm mã quảng cáo, chiến dịch..."
+                  placeholder="Tìm kiếm…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
@@ -1036,13 +1036,6 @@ export function OptimizationWorkspaceV10({
                         }}
                       >
                         Chi tiết
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-ghost"
-                        onClick={() => void openLiveActionPreview(extractEntityRef(hierarchy, row), 'pause')}
-                      >
-                        Xem trước
                       </button>
                     </div>
                   );

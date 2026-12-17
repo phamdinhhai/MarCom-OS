@@ -66,10 +66,10 @@
 }
 
 .opt-table-toolbar-right input[type="search"] {
-  width: 200px !important;
-  min-width: 160px !important;
-  max-width: 220px !important;
-  flex: 0 1 200px !important;
+  width: 180px !important;
+  min-width: 140px !important;
+  max-width: 200px !important;
+  flex: 0 1 180px !important;
   height: 32px !important;
   padding: 0 10px !important;
 }
@@ -140,8 +140,18 @@
 
 .opt-row-actions {
   display: inline-flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
+}
+
+/* Keep the pinned action column narrow so metric columns stay visible */
+.business-table .v5-table th.is-sticky-action,
+.business-table .v5-table td.is-sticky-action {
+  width: 1%;
+  min-width: 0;
+  padding-left: 8px;
+  padding-right: 8px;
 }
 
 .opt-pill {
