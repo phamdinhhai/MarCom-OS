@@ -1,383 +1,92 @@
-/* MarCom OS V10.0 — Production Ads Optimization & AI Decision Workspace */
-.v10-shell {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  max-width: 1520px;
-  margin: 0 auto;
-  padding: 1.25rem 1.5rem 2.5rem;
-  min-width: 0;
-  color: #0f172a;
-}
+/* Minimal layout extensions for Trung tâm tối ưu — inherits MarCom OS native .v5-page / .business-panel / .v5-table */
 
-.v10-header-row {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: space-between;
+.opt-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 
-.v10-title-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.v10-title-line {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.v10-title {
-  margin: 0;
-  font-size: 1.38rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  color: #0f172a;
-  white-space: nowrap;
-}
-
-.v10-subtitle {
-  margin: 0;
-  font-size: 0.82rem;
-  color: #475569;
-}
-
-.v10-subnav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  border-bottom: 1px solid #cbd5e1;
-}
-
-.v10-subnav-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 9px 14px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: #475569;
-  font-size: 0.84rem;
-  font-weight: 600;
-  cursor: pointer;
-  margin-bottom: -1px;
-  transition: color 0.15s, border-color 0.15s;
-}
-
-.v10-subnav-btn:hover {
-  color: #0f172a;
-}
-
-.v10-subnav-btn.is-active {
-  color: #c2410c;
-  border-bottom-color: #ea580c;
-}
-
-.v10-count-pill {
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: #f1f5f9;
-  color: #334155;
-  font-size: 0.72rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.v10-subnav-btn.is-active .v10-count-pill {
-  background: #ffedd5;
-  color: #c2410c;
-}
-
-.v10-kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.v10-kpi-card {
+.opt-kpi-card {
   background: #ffffff;
-  border: 1px solid #cbd5e1;
+  border: 1px solid #d6dbe3;
   border-radius: 10px;
-  padding: 10px 14px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
-.v10-kpi-label {
-  font-size: 0.71rem;
+.opt-kpi-label {
+  font-size: 0.72rem;
   font-weight: 700;
   color: #64748b;
   text-transform: uppercase;
   letter-spacing: 0.03em;
 }
 
-.v10-kpi-value {
+.opt-kpi-value {
   font-size: 1.18rem;
-  font-weight: 800;
+  font-weight: 750;
   font-variant-numeric: tabular-nums;
   color: #0f172a;
 }
 
-.v10-kpi-sub {
-  font-size: 0.72rem;
+.opt-kpi-sub {
+  font-size: 0.74rem;
   color: #64748b;
 }
 
-.v10-card {
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 12px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
-  overflow: hidden;
-  min-width: 0;
-}
-
-.v10-toolbar {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
-}
-
-.v10-toolbar-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.v10-segmented {
-  display: inline-flex;
-  background: #e2e8f0;
-  padding: 2px;
-  border-radius: 8px;
-  gap: 2px;
-}
-
-.v10-seg-btn {
-  border: none;
-  background: transparent;
-  padding: 5px 11px;
-  border-radius: 6px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: #475569;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.v10-seg-btn.is-active {
-  background: #ffffff;
-  color: #0f172a;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
-}
-
-.v10-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #334155;
-  font-size: 0.75rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.v10-chip.is-active {
-  background: #0f172a;
-  border-color: #0f172a;
-  color: #ffffff;
-}
-
-.v10-select,
-.v10-input {
-  width: auto !important;
-  flex: 0 0 auto;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 7px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #0f172a;
-  font-size: 0.78rem;
-  white-space: nowrap;
-}
-
-.v10-select {
-  padding-right: 2rem !important;
-}
-
-.v10-input {
-  min-width: 190px;
-  width: 220px !important;
-  flex: 0 1 230px;
-}
-
-.v10-shell input[type="checkbox"] {
-  width: 15px !important;
-  height: 15px !important;
-  min-height: 15px !important;
-  margin: 0;
-  flex: 0 0 auto;
-}
-
-.v10-selection-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 14px;
-  background: #0f172a;
-  color: #ffffff;
-  font-size: 0.8rem;
-}
-
-.v10-workspace-split {
+.opt-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: 14px;
   align-items: start;
 }
 
-.v10-workspace-split.has-drawer {
-  grid-template-columns: minmax(0, 1fr) 410px;
+.opt-split.has-drawer {
+  grid-template-columns: minmax(0, 1fr) 400px;
 }
 
-.v10-table-scroll {
-  width: 100%;
-  overflow-x: auto;
-  max-height: 640px;
-  overflow-y: auto;
-}
-
-.v10-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 0.79rem;
-}
-
-.v10-table th {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  background: #f1f5f9;
-  color: #334155;
-  font-weight: 700;
-  font-size: 0.73rem;
-  padding: 8px 10px;
-  border-bottom: 1px solid #cbd5e1;
-  white-space: nowrap;
-  text-align: right;
-}
-
-.v10-table th.is-sortable {
-  cursor: pointer;
-  user-select: none;
-}
-
-.v10-table th.is-sortable:hover {
-  background: #e2e8f0;
-  color: #0f172a;
-}
-
-.v10-table th.is-left,
-.v10-table td.is-left {
-  text-align: left;
-}
-
-.v10-table td {
-  padding: 8px 10px;
-  border-bottom: 1px solid #e2e8f0;
-  background: #ffffff;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  vertical-align: middle;
-  white-space: nowrap;
-}
-
-.v10-table tr:hover td {
-  background: #f8fafc;
-}
-
-.v10-table tr.is-selected td {
-  background: #eff6ff;
-}
-
-.v10-sticky-left {
-  position: sticky;
-  left: 0;
-  z-index: 2;
-  min-width: 300px;
-  max-width: 440px;
-  overflow: hidden;
-  background: #ffffff;
-  box-shadow: 2px 0 6px -2px rgba(15, 23, 42, 0.08);
-}
-
-.v10-table th.v10-sticky-left {
-  z-index: 4;
-  background: #f1f5f9;
-}
-
-.v10-sticky-right {
+/* Sticky right "Tối ưu" action column on shared BusinessTable */
+.v5-table th.is-sticky-action,
+.v5-table td.is-sticky-action {
   position: sticky;
   right: 0;
   z-index: 2;
-  min-width: 196px;
   background: #ffffff;
-  box-shadow: -2px 0 6px -2px rgba(15, 23, 42, 0.08);
-}
-
-.v10-table th.v10-sticky-right {
-  z-index: 4;
-  background: #f1f5f9;
-}
-
-.v10-entity-name {
-  font-weight: 700;
-  color: #0f172a;
+  text-align: left;
   white-space: nowrap;
-  display: block;
+  border-left: 1px solid #e2e8f0;
+  box-shadow: -3px 0 8px -4px rgba(15, 23, 42, 0.08);
 }
 
-@media (max-width: 900px) {
-  .v10-entity-name {
-    max-width: 190px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+.v5-table thead th.is-sticky-action {
+  z-index: 5;
+  background: #f8fafc;
 }
 
-.v10-entity-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 2px;
-  font-size: 0.7rem;
-  color: #64748b;
+.v5-table tfoot td.is-sticky-action {
+  background: #f8fafc;
 }
 
-.v10-pill {
+.v5-table tbody tr:hover td.is-sticky-action {
+  background: #f8fafc;
+}
+
+.v5-table tbody tr.is-selected td.is-sticky-action {
+  background: #eff6ff;
+}
+
+.opt-row-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+}
+
+.opt-pill {
+  display: inline-flex;
+  align-items: center;
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 0.71rem;
@@ -385,35 +94,49 @@
   white-space: nowrap;
 }
 
-.v10-pill.is-good {
+.opt-pill.is-good {
   background: #dcfce7;
   color: #166534;
 }
 
-.v10-pill.is-warn {
+.opt-pill.is-warn {
   background: #fef3c7;
   color: #92400e;
 }
 
-.v10-pill.is-bad {
+.opt-pill.is-bad {
   background: #fee2e2;
   color: #991b1b;
 }
 
-.v10-pill.is-info {
+.opt-pill.is-info {
   background: #e0f2fe;
   color: #075985;
 }
 
-.v10-pill.is-neutral {
+.opt-pill.is-neutral {
   background: #f1f5f9;
   color: #475569;
 }
 
-.v10-drawer {
+.opt-selection-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 0.8rem;
+}
+
+.opt-drawer {
   background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 12px;
+  border: 1px solid #d6dbe3;
+  border-radius: 10px;
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
   display: flex;
   flex-direction: column;
@@ -421,7 +144,7 @@
   overflow: hidden;
 }
 
-.v10-drawer-head {
+.opt-drawer-head {
   padding: 12px 14px;
   border-bottom: 1px solid #e2e8f0;
   background: #f8fafc;
@@ -431,42 +154,47 @@
   gap: 8px;
 }
 
-.v10-drawer-tabs {
-  display: flex;
-  border-bottom: 1px solid #e2e8f0;
-  background: #ffffff;
-  padding: 0 10px;
-}
-
-.v10-drawer-tab {
-  border: none;
-  background: transparent;
-  padding: 8px 10px;
-  font-size: 0.76rem;
-  font-weight: 600;
-  color: #64748b;
-  border-bottom: 2px solid transparent;
-  cursor: pointer;
-}
-
-.v10-drawer-tab.is-active {
-  color: #c2410c;
-  border-bottom-color: #ea580c;
-}
-
-.v10-drawer-body {
+.opt-drawer-body {
   padding: 14px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
 }
 
-.v10-modal-backdrop {
+.opt-master-detail {
+  display: grid;
+  grid-template-columns: 380px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.opt-issue-btn {
+  width: 100%;
+  text-align: left;
+  padding: 10px 14px;
+  border: none;
+  border-bottom: 1px solid #e2e8f0;
+  background: #ffffff;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.opt-issue-btn:hover {
+  background: #f8fafc;
+}
+
+.opt-issue-btn.is-active {
+  background: #eff6ff;
+}
+
+.opt-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.55);
+  background: rgba(15, 23, 42, 0.5);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -474,14 +202,14 @@
   padding: 16px;
 }
 
-.v10-modal {
+.opt-modal {
   width: 100%;
   max-width: 680px;
   max-height: 88vh;
   overflow-y: auto;
   background: #ffffff;
-  border-radius: 14px;
-  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  border: 1px solid #d6dbe3;
   box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
   padding: 18px 20px;
   display: flex;
@@ -489,55 +217,38 @@
   gap: 14px;
 }
 
-.v10-master-detail {
+.opt-policy-grid {
   display: grid;
-  grid-template-columns: 380px minmax(0, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
-.v10-rule-block {
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
-  padding: 12px 14px;
-  background: #ffffff;
+.opt-table-footer {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: 10px;
-}
-
-.v10-policy-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  margin-top: 10px;
+  font-size: 0.8rem;
+  color: #475569;
 }
 
 @media (max-width: 1180px) {
-  .v10-header-row {
-    flex-wrap: wrap;
-  }
-  .v10-workspace-split.has-drawer {
+  .opt-split.has-drawer,
+  .opt-master-detail {
     grid-template-columns: minmax(0, 1fr);
   }
-  .v10-master-detail {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .v10-policy-grid {
+  .opt-policy-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 900px) {
-  .v10-shell {
-    padding: 0.85rem 0.9rem 2rem;
-  }
-  .v10-kpi-strip {
+@media (max-width: 880px) {
+  .opt-kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .v10-sticky-left {
-    min-width: 210px;
-    max-width: 260px;
-  }
-  .v10-policy-grid {
+  .opt-policy-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

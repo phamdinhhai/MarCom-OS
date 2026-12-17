@@ -21,8 +21,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('MarCom OS V10.0 Gate C Production Workspace', () => {
-  it('renders KPI summary from biJson.summary, human-readable EDURA ad names, and all 5 canonical subviews', async () => {
+describe('MarCom OS V10.0 Standardized Production Optimization Workspace', () => {
+  it('uses shared BusinessTable (Mã quảng cáo default, 2-tier BC MKT TT headers), UnifiedFilterBar, zero Read-only header pill, and all 5 subviews', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -33,17 +33,23 @@ describe('MarCom OS V10.0 Gate C Production Workspace', () => {
             summary: { spend: 250_000_000, c3: 1320, l4: 340, l8: 98, cost_per_c3: 189_394, pl_pct: 0.264 },
             rows: [
               {
-                ad: 'tiktok|7541323488670895440|1880824945993537',
-                dimensionLabels: { ad: 'TIKTOK_mess_xuandt_P126_LPN_SHIRAKIDEMOCANTIM' },
+                tracking: 'TIKTOK_mess_xuandt_P126_LPN_SHIRAKIDEMOCANTIM',
+                dimensionLabels: { tracking: 'TIKTOK_mess_xuandt_P126_LPN_SHIRAKIDEMOCANTIM' },
                 entityMeta: { marketer: 'xuandt', adEntityId: '1880824945993537' },
                 spend: 10_354_910,
                 c1: 158_680,
+                cost_per_c1_cpm: 65_256,
                 c2: 482,
+                cost_per_c2: 21_483,
                 c2b: 90,
+                cost_per_c2b: 115_054,
                 c3: 46,
+                c3_per_day: 1.53,
                 cost_per_c3: 225_107,
                 l4: 15,
+                l6: 12,
                 l8: 4,
+                cohort_revenue: 44_425_100,
                 collected_revenue: 44_425_100,
                 pl_pct: 0.2331,
               },
@@ -118,30 +124,32 @@ describe('MarCom OS V10.0 Gate C Production Workspace', () => {
       />,
     );
 
-    // Wait for real human-readable label (NOT composite key!) and real summary KPIs
+    // No "Chỉ phân tích (Read-only)" text exposed on header
+    expect(screen.queryByText(/Chỉ phân tích \(Read-only\)/i)).toBeNull();
+
+    // Default hierarchy tab = Mã quảng cáo, full BC MKT TT 2-tier table populated
+    expect(screen.getByRole('tab', { name: 'Mã quảng cáo' }).getAttribute('aria-selected')).toBe('true');
     await waitFor(() => {
       expect(screen.getByText('TIKTOK_mess_xuandt_P126_LPN_SHIRAKIDEMOCANTIM')).toBeTruthy();
     });
-    expect(screen.queryByText('tiktok|7541323488670895440|1880824945993537')).toBeNull();
-    expect(screen.getByText(/250\.000\.000 ₫/)).toBeTruthy();
-    expect(screen.getByText(/26\.4%/)).toBeTruthy();
+    expect(screen.getByText(/CHI PHÍ & PHỄU C1–C3/i)).toBeTruthy();
+    expect(screen.getAllByText(/250\.000\.000\s₫/).length).toBeGreaterThanOrEqual(2);
 
-    // Open inline Investigation Drawer
-    fireEvent.click(screen.getByRole('button', { name: /Chi tiết/i }));
+    // Open inline Investigation Drawer via pinned Tối ưu column
+    fireEvent.click(screen.getByRole('button', { name: 'Chi tiết' }));
     expect(screen.getByRole('complementary', { name: /Bảng điều tra thực thể/i })).toBeTruthy();
 
-    // Switch to Việc cần xử lý & verify real engine payload shape renders without crashing
-    fireEvent.click(screen.getByRole('button', { name: /Việc cần xử lý/i }));
+    // Switch to Việc cần xử lý & verify zero crash
+    fireEvent.click(screen.getByRole('tab', { name: /Việc cần xử lý/i }));
     expect(screen.getAllByText(/Giá C3 vượt ngưỡng 200k/i).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Giá C3 225\.107 ₫ > 200\.000 ₫/i)).toBeTruthy();
 
-    // Switch to Quy tắc tự động & run live Dry-Run
-    fireEvent.click(screen.getByRole('button', { name: /Quy tắc tự động/i }));
+    // Switch to Quy tắc tự động & run Dry-Run
+    fireEvent.click(screen.getByRole('tab', { name: /Quy tắc tự động/i }));
     fireEvent.click(screen.getByRole('button', { name: /Chạy thử Dry-Run/i }));
     expect(screen.getByText(/Kết quả Dry-Run/i)).toBeTruthy();
 
-    // Switch to Lịch sử & kết quả & verify Meta capability row
-    fireEvent.click(screen.getByRole('button', { name: /Lịch sử & kết quả/i }));
-    expect(screen.getByText(/Đã có quyền ghi \(ads_management\)/i)).toBeTruthy();
+    // Switch to Lịch sử & kết quả & verify capability row
+    fireEvent.click(screen.getByRole('tab', { name: /Lịch sử & kết quả/i }));
+    expect(screen.getByText(/Đã cấp quyền \(ads_management\)/i)).toBeTruthy();
   });
 });

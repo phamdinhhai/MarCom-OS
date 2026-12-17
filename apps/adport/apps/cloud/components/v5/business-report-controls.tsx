@@ -414,6 +414,7 @@ export function BusinessTable({
   columnLabels,
   columnTooltips,
   renderDimensionCell,
+  actionColumn,
   emptyMessage = 'Không có nhóm nào trong phạm vi đã chọn.',
 }: {
   block?: ReportBlock;
@@ -428,6 +429,7 @@ export function BusinessTable({
   columnLabels?: Record<string, string>;
   columnTooltips?: Record<string, string>;
   renderDimensionCell?: (field: Dimension, row: ReportRow) => React.ReactNode;
+  actionColumn?: { header: string; renderCell: (row: ReportRow) => React.ReactNode };
   emptyMessage?: string;
 }) {
   if (!block) return null;
@@ -462,6 +464,7 @@ export function BusinessTable({
               {grp.label}
             </th>
           ))}
+          {actionColumn && <th className="v5-th-group is-neutral is-sticky-action" />}
         </tr>
       )}
       <tr>
@@ -497,6 +500,7 @@ export function BusinessTable({
             </th>
           );
         })}
+        {actionColumn && <th className="is-sticky-action">{actionColumn.header}</th>}
       </tr>
     </thead>
     <tbody>{rowsToRender.map((row, index) => {
@@ -510,9 +514,11 @@ export function BusinessTable({
           </th>
         )) : <th scope="row" className="is-sticky-entity">Tổng quan</th>}
         {metrics.map((metric, mIdx) => <td className={groupStartIndices.has(mIdx) ? 'is-num is-group-start' : 'is-num'} key={metric}><BusinessValue row={row} metric={metric} /></td>)}
+        {actionColumn && <td className="is-sticky-action">{actionColumn.renderCell(row)}</td>}
       </tr>;
     })}</tbody>
     {showTotal && <tfoot><tr><th scope="row" colSpan={leadingCols} className="is-sticky-lead">Tất cả kết quả</th>
-      {metrics.map((metric, mIdx) => <td className={groupStartIndices.has(mIdx) ? 'is-num is-group-start' : 'is-num'} key={metric}><BusinessValue row={block.summary} metric={metric} /></td>)}</tr></tfoot>}
+      {metrics.map((metric, mIdx) => <td className={groupStartIndices.has(mIdx) ? 'is-num is-group-start' : 'is-num'} key={metric}><BusinessValue row={block.summary} metric={metric} /></td>)}
+      {actionColumn && <td className="is-sticky-action" />}</tr></tfoot>}
   </table>{!rowsToRender.length && <p className="empty">{emptyMessage}</p>}</div>;
 }
