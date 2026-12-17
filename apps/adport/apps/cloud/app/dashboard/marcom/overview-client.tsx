@@ -103,7 +103,7 @@ function PriorityAdList({ kind, report, loading, error, context }: {
                   </Link>
                   {(provider === 'meta' || provider === 'tiktok') && <PlatformBadge platform={provider} />}
                 </div>
-                {ad.entityMeta?.campaignLabel && (
+                {ad.entityMeta?.campaignLabel && ad.entityMeta.campaignLabel !== name && (
                   <p className="overview-ad-campaign" title={ad.entityMeta.campaignLabel}>{ad.entityMeta.campaignLabel}</p>
                 )}
                 <dl className="overview-ad-metrics">
@@ -112,22 +112,24 @@ function PriorityAdList({ kind, report, loading, error, context }: {
                     <dd><BusinessValue row={ad} metric="spend" /></dd>
                   </div>
                   <div>
-                    <dt>C3 · Giá C3</dt>
-                    <dd>
-                      <BusinessValue row={ad} metric="c3" />
-                      <span className="overview-ad-sub"> · <BusinessValue row={ad} metric="cost_per_c3" /></span>
-                    </dd>
+                    <dt>C3</dt>
+                    <dd><BusinessValue row={ad} metric="c3" /></dd>
+                  </div>
+                  <div>
+                    <dt>Giá C3</dt>
+                    <dd><BusinessValue row={ad} metric="cost_per_c3" /></dd>
                   </div>
                   <div>
                     <dt>DT thực thu</dt>
                     <dd><BusinessValue row={ad} metric="attributed_revenue" /></dd>
                   </div>
                   <div>
-                    <dt>PL · ROAS</dt>
-                    <dd>
-                      <BusinessValue row={ad} metric="pl_pct" />
-                      <span className="overview-ad-sub"> · <BusinessValue row={ad} metric="business_roas" /></span>
-                    </dd>
+                    <dt>PL</dt>
+                    <dd><BusinessValue row={ad} metric="pl_pct" /></dd>
+                  </div>
+                  <div>
+                    <dt>ROAS</dt>
+                    <dd><BusinessValue row={ad} metric="business_roas" /></dd>
                   </div>
                 </dl>
               </li>
