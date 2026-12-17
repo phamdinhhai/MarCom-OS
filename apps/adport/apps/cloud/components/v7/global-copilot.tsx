@@ -34,6 +34,36 @@ interface CopilotToolTrace {
   summary: string;
 }
 
+interface CopilotStructuredVisual {
+  id: string;
+  kind: 'kpi_strip' | 'comparison_table' | 'bar_chart';
+  title: string;
+  subtitle?: string;
+  sourceTool: string;
+  columns?: Array<{ key: string; label: string; format?: 'currency' | 'percent' | 'number' | 'text' }>;
+  rows?: Array<Record<string, string | number | null>>;
+  kpis?: Array<{ label: string; value: string; status?: 'good' | 'watch' | 'bad' | 'neutral' }>;
+}
+
+interface CopilotStructuredPayload {
+  summary: string;
+  findings: Array<{
+    id: string;
+    title: string;
+    severity: 'info' | 'warning' | 'critical' | 'positive';
+    metric?: string;
+    value?: string;
+    entityName?: string;
+  }>;
+  visuals: CopilotStructuredVisual[];
+  executionMeta?: {
+    toolCount: number;
+    failedToolCount: number;
+    truncatedToolCount: number;
+    dataGrounded: boolean;
+  };
+}
+
 interface CopilotTurn {
   id: string;
   role: 'user' | 'assistant';
@@ -49,6 +79,7 @@ interface CopilotTurn {
   toolCalls?: CopilotToolTrace[];
   uiActions?: CopilotUiAction[];
   followUpPrompts?: string[];
+  structured?: CopilotStructuredPayload | null;
   fallbackReason?: string | null;
 }
 
@@ -453,6 +484,7 @@ export function GlobalCopilotPanel() {
           toolCalls: (data.toolCalls as CopilotToolTrace[]) ?? [],
           uiActions: (data.uiActions as CopilotUiAction[]) ?? [],
           followUpPrompts: Array.isArray(data.followUpPrompts) ? (data.followUpPrompts as string[]) : [],
+          structured: (data.structured as CopilotStructuredPayload | undefined) ?? null,
           fallbackReason: typeof data.fallbackReason === 'string' ? data.fallbackReason : null,
         };
         setTurns((prev) => [...prev, aiTurn]);
@@ -730,6 +762,120 @@ export function GlobalCopilotPanel() {
                     {copiedTurnId === turn.id ? <PiCheck aria-hidden="true" /> : <PiCopy aria-hidden="true" />}
                     <span>{copiedTurnId === turn.id ? 'Đã chép' : 'Chép'}</span>
                   </button>
+                </div>
+              )}
+
+              {turn.role === 'assistant' && turn.structured && turn.structured.visuals.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8 }}>
+                  {turn.structured.visuals.map((vis) => {
+                    if (vis.kind === 'kpi_strip' && vis.kpis && vis.kpis.length > 0) {
+                      return (
+                        <div
+                          key={vis.id}
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                            gap: 6,
+                            padding: 8,
+                            borderRadius: 8,
+                            background: '#f8fafc',
+                            border: '1px solid #e2e8f0',
+                          }}
+                        >
+                          {vis.kpis.map((k) => {
+                            const accent =
+                              k.status === 'good'
+                                ? '#047857'
+                                : k.status === 'watch'
+                                  ? '#b45309'
+                                  : k.status === 'bad'
+                                    ? '#b91c1c'
+                                    : '#0f172a';
+                            return (
+                              <div key={k.label} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 6, padding: '6px 8px' }}>
+                                <div style={{ fontSize: '0.68rem', color: '#64748b' }}>{k.label}</div>
+                                <div style={{ fontSize: '0.86rem', fontWeight: 700, color: accent, fontVariantNumeric: 'tabular-nums' }}>{k.value}</div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    }
+                    if (vis.kind === 'comparison_table' && vis.columns && vis.rows && vis.rows.length > 0) {
+                      return (
+                        <div
+                          key={vis.id}
+                          style={{
+                            borderRadius: 8,
+                            border: '1px solid #e2e8f0',
+                            background: '#fff',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <div style={{ padding: '6px 8px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', fontSize: '0.72rem', fontWeight: 700, color: '#334155', display: 'flex', justifyContent: 'space-between' }}>
+                            <span>{vis.title}</span>
+                            {vis.subtitle && <span style={{ fontWeight: 500, color: '#64748b' }}>{vis.subtitle}</span>}
+                          </div>
+                          <div style={{ overflowX: 'auto' }}>
+                            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.72rem' }}>
+                              <thead>
+                                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                                  {vis.columns.map((c) => (
+                                    <th key={c.key} style={{ padding: '5px 6px', textAlign: c.format === 'text' ? 'left' : 'right', color: '#475569', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                                      {c.label}
+                                    </th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {vis.rows.map((r, rIdx) => (
+                                  <tr key={rIdx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                    {vis.columns!.map((c) => {
+                                      const raw = r[c.key];
+                                      let display = '—';
+                                      if (raw !== null && raw !== undefined && raw !== '') {
+                                        if (c.format === 'currency') {
+                                          const num = Number(raw);
+                                          display = Number.isFinite(num) ? `${Math.round(num).toLocaleString('vi-VN')} ₫` : String(raw);
+                                        } else if (c.format === 'percent') {
+                                          const num = Number(raw);
+                                          display = Number.isFinite(num) ? `${(Math.abs(num) <= 2 ? num * 100 : num).toFixed(1)}%` : String(raw);
+                                        } else if (c.format === 'number') {
+                                          const num = Number(raw);
+                                          display = Number.isFinite(num) ? num.toLocaleString('vi-VN') : String(raw);
+                                        } else {
+                                          display = String(raw);
+                                        }
+                                      }
+                                      return (
+                                        <td
+                                          key={c.key}
+                                          style={{
+                                            padding: '5px 6px',
+                                            textAlign: c.format === 'text' ? 'left' : 'right',
+                                            fontVariantNumeric: 'tabular-nums',
+                                            color: '#0f172a',
+                                            maxWidth: c.format === 'text' ? 150 : undefined,
+                                            overflow: 'hidden',
+                                            textOverflow: 'ellipsis',
+                                            whiteSpace: 'nowrap',
+                                          }}
+                                          title={display}
+                                        >
+                                          {display}
+                                        </td>
+                                      );
+                                    })}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      );
+                    }
+                    return null;
+                  })}
                 </div>
               )}
 

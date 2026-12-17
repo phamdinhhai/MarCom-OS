@@ -90,29 +90,42 @@ def compute_data_readiness(coverage: dict[str, Any], sources: list[dict[str, Any
     }
 
 
-def _attach_campaign_business_report(token, tenant, ads_report, fetcher=None):
+def _attach_entity_business_report(token, tenant, ads_report, entity_level="campaign", fetcher=None):
     from v6_bi_engine import query_v6_bi
 
     rows = ads_report.get("rows") or []
     if not rows:
         return
     dates = ads_report["dateRange"]
+    valid_group = entity_level if entity_level in ("account", "campaign", "adset", "ad", "tracking") else "campaign"
     report = query_v6_bi(token, tenant, {
         "view": "performance", "scope": "marketing", "dateRange": dates,
         "filters": {"platform": ads_report["platforms"]},
-        "groupBy": ["campaign"], "detailLevel": "campaign",
-        "pagination": {"page": 1, "pageSize": 1},
+        "groupBy": [valid_group],
+        "pagination": {"page": 1, "pageSize": 500},
     }, fetcher=fetcher)
-    details = report.get("detailRows") or {}
+    by_key = {}
+    for brow in report.get("rows") or []:
+        dim_val = brow.get(valid_group)
+        if dim_val and dim_val != "unknown":
+            by_key[str(dim_val)] = brow
     for row in rows:
-        key = "|".join(str(row.get(field) or "") for field in ("provider", "account_id", "entity_id"))
-        values = details.get(key)
+        if valid_group == "account":
+            key = f"{row.get('provider') or ''}|{row.get('entity_id') or ''}"
+        elif valid_group == "tracking":
+            key = str(row.get("tracking") or row.get("name") or "").strip().casefold()
+        else:
+            key = "|".join(str(row.get(field) or "") for field in ("provider", "account_id", "entity_id"))
+        values = by_key.get(key)
         if values is None:
             attach_kpis(row, date_range=dates)
+            row["attributionGrain"] = "provider_delivery_only"
             continue
-        for field in ("c2b", "c3", "l2_per_c3", "l4", "l8", "paid_any", "collected_revenue",
-                      "business_roas", "cost_per_c2b", "cost_per_c3", "pl_pct", "kpi"):
-            row[field] = values.get(field)
+        for field in ("c1", "c1_account", "c2", "c2b", "c3", "l2_per_c3", "l4", "l6", "l8", "paid_any",
+                      "cohort_revenue", "collected_revenue", "business_roas", "cost_per_c2b", "cost_per_c3", "pl_pct", "kpi", "coverage"):
+            if field in values:
+                row[field] = values.get(field)
+        row["attributionGrain"] = valid_group
 
 
 def build_v7_optimization_diagnosis(
@@ -121,9 +134,9 @@ def build_v7_optimization_diagnosis(
     req: dict[str, Any] | None = None,
     fetcher=None,
 ) -> dict[str, Any]:
-    """Multi-layer optimization diagnosis (Delivery -> Creative -> Traffic -> C3 -> Quality -> Sale -> Tuition -> Efficiency)
-    with peer-group anomaly detection, structured V7 recommendation contracts, and separate performance vs confidence scores.
-    """
+    """Multi-layer entity-aware optimization diagnosis (Delivery -> Creative -> Traffic -> C3 -> Quality -> Sale -> Tuition -> Efficiency)
+    supporting account, campaign, adset, ad, and tracking grains with peer-group anomaly detection, per-entity confidence,
+    and truthful action eligibility (never fabricating child-Ad business attribution)."""
     from v6_advanced import query_v6_mapping_coverage
 
     fetch = fetcher or fetch_paginated
@@ -132,19 +145,23 @@ def build_v7_optimization_diagnosis(
     dr = req.get("dateRange") or {}
     date_from = str(dr.get("from") or (today - timedelta(days=29)).isoformat())
     date_to = str(dr.get("to") or today.isoformat())
+    requested_level = str(req.get("entityLevel") or "campaign").lower()
+    if requested_level not in ("account", "campaign", "adset", "ad", "tracking"):
+        requested_level = "campaign"
+    v5_level = "ad" if requested_level == "tracking" else requested_level
 
     ads_res = query_v5_ads(
         token,
         tenant,
         {
-            "entityLevel": "campaign",
+            "entityLevel": v5_level,
             "platforms": req.get("platforms") or ["meta", "tiktok"],
             "dateRange": {"from": date_from, "to": date_to},
-            "pagination": {"page": 1, "pageSize": 100},
+            "pagination": {"page": 1, "pageSize": 150},
         },
         fetcher=fetch,
     )
-    _attach_campaign_business_report(token, tenant, ads_res, fetcher=fetcher)
+    _attach_entity_business_report(token, tenant, ads_res, entity_level=requested_level, fetcher=fetcher)
 
     coverage = query_v6_mapping_coverage(token, tenant, {"dateRange": {"from": date_from, "to": date_to}}, fetcher=fetcher)
     sources = fetch(
@@ -207,20 +224,49 @@ def build_v7_optimization_diagnosis(
         seen_dedup.add(dedup_key)
         plat = str(row.get("provider") or "tiktok")
         eid = str(row.get("entity_id") or "portfolio")
+        acct_id = str(row.get("account_id") or "")
         spend = _to_float(row.get("spend"))
         c3 = _to_float(row.get("c3"))
         l4 = _to_float(row.get("l4"))
         l8 = _to_float(row.get("l8"))
         rev = _to_float(row.get("collected_revenue"))
+        attr_grain = str(row.get("attributionGrain") or requested_level)
+        cov_row = row.get("coverage") if isinstance(row.get("coverage"), dict) else {}
+        opt_eligible = bool(cov_row.get("optimizationEligible", True))
+        if requested_level == "tracking":
+            eligibility = "analytical_only_tracking"
+        elif not opt_eligible:
+            eligibility = "blocked_insufficient_data"
+        elif action_type == "adjust_budget" and requested_level == "ad":
+            eligibility = "requires_parent_budget_owner"
+        elif action_type in ("pause", "resume", "adjust_budget"):
+            eligibility = "eligible_manual_preview"
+        else:
+            eligibility = "advisory_review"
+        sev_weight = {"critical": 40, "warning": 25, "opportunity": 20, "info": 10}.get(severity, 10)
+        spend_weight = min(40.0, ((spend or 0.0) / 1_000_000.0) * 4.0)
+        conf_weight = 20 if "Cao" in confidence_label else (12 if "Trung bình" in confidence_label or "cỡ mẫu" in confidence_label else 5)
+        priority_score = round(sev_weight + spend_weight + conf_weight, 1)
         decision_queue.append({
             "dedupKey": dedup_key,
             "queueType": queue_type,
             "severity": severity,
+            "priorityScore": priority_score,
+            "lifecycleStatus": "new",
             "layer": layer,
             "title": title,
-            "affectedEntities": [{"entityLevel": "campaign", "entityId": eid, "name": str(row.get("name") or eid)}],
+            "entityRef": {
+                "provider": plat,
+                "accountId": acct_id,
+                "entityLevel": requested_level,
+                "entityId": eid,
+                "name": str(row.get("name") or eid),
+            },
+            "affectedEntities": [{"entityLevel": requested_level, "entityId": eid, "name": str(row.get("name") or eid)}],
             "platform": plat,
-            "accountId": row.get("account_id"),
+            "accountId": acct_id or None,
+            "attributionGrain": attr_grain,
+            "actionEligibility": eligibility,
             "analysisPeriod": {"from": date_from, "to": date_to},
             "observedMetrics": {
                 "spend": spend,
@@ -552,42 +598,81 @@ def evaluate_post_action_outcomes(
     if not actions:
         return {"ok": True, "evaluatedCount": 0, "actions": []}
 
-    lookback_from = (today - timedelta(days=45)).isoformat()
+    lookback_from = (today - timedelta(days=65)).isoformat()
     facts = fetch(
         token,
         "v_ad_fact_daily",
-        "provider,entity_level,entity_id,report_date,spend,impressions,clicks,conversions",
+        "provider,account_id,entity_level,entity_id,report_date,spend,impressions,reach,clicks,conversions",
         "report_date.asc",
         tenant_id=f"eq.{tenant}",
         source_type="eq.live",
         report_date=f"gte.{lookback_from}",
     )
-    facts_by_key: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    facts_by_key: dict[tuple[str, str, str], list[dict]] = defaultdict(list)
+    facts_by_entity: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for f in facts:
-        facts_by_key[(str(f.get("provider")), str(f.get("entity_id")))].append(f)
+        prov = str(f.get("provider") or "")
+        lvl = str(f.get("entity_level") or "")
+        eid = str(f.get("entity_id") or "")
+        facts_by_key[(prov, lvl, eid)].append(f)
+        facts_by_entity[(prov, eid)].append(f)
 
     updated = 0
     out_actions = []
     for act in actions[:50]:
-        created_raw = str(act.get("created_at") or "")
+        act_status = str(act.get("status") or "").lower()
+        if act_status not in ("executed", "executed_verified", "succeeded"):
+            not_exec = {
+                "applicable": False,
+                "mature": False,
+                "note": "Chưa thực thi live đã xác minh — không đánh giá hiệu quả sau thực thi.",
+            }
+            out_actions.append({
+                **act,
+                "evaluation_d1": not_exec,
+                "evaluation_d3": not_exec,
+                "evaluation_d7": not_exec,
+                "evaluation_d14": not_exec,
+                "evaluation_d30": not_exec,
+            })
+            continue
+
+        after_st = act.get("after_state") if isinstance(act.get("after_state"), dict) else {}
+        before_st = act.get("before_state") if isinstance(act.get("before_state"), dict) else {}
+        confirmed_ts = str(after_st.get("verified_at") or after_st.get("executed_at") or act.get("created_at") or "")
+        anchor_source = "confirmed_execution" if (after_st.get("verified_at") or after_st.get("executed_at")) else "created_at_fallback"
         try:
-            act_date = date.fromisoformat(created_raw[:10])
+            act_date = date.fromisoformat(confirmed_ts[:10])
         except ValueError:
             act_date = today
-        elapsed = (today - act_date).days
-        efacts = facts_by_key.get((str(act.get("provider")), str(act.get("entity_id")))) or []
+        # Exclude partial execution day: full post-action days begin at act_date + 1
+        complete_post_days = max(0, (today - act_date).days - 1)
+        prov = str(act.get("provider") or "")
+        eid = str(act.get("entity_id") or "")
+        elvl = str(before_st.get("entity_level") or after_st.get("entity_level") or "")
+        acct_filter = str(before_st.get("account_id") or after_st.get("account_id") or "")
+        efacts = facts_by_key.get((prov, elvl, eid)) if elvl else None
+        if not efacts:
+            efacts = facts_by_entity.get((prov, eid)) or []
+        if acct_filter:
+            efacts = [x for x in efacts if not x.get("account_id") or str(x.get("account_id")) == acct_filter]
 
-        def window_stats(start_d: date, end_d: date) -> dict[str, Any]:
+        def window_stats(start_d: date, end_d: date, expected_days: int) -> dict[str, Any]:
             s_iso, e_iso = start_d.isoformat(), end_d.isoformat()
-            sub = [x for x in efacts if s_iso <= str(x.get("source_date") or x.get("report_date") or "") <= e_iso]
+            sub = [x for x in efacts if s_iso <= str(x.get("source_date") or x.get("report_date") or "")[:10] <= e_iso]
+            distinct_dates = sorted({str(x.get("source_date") or x.get("report_date") or "")[:10] for x in sub if x.get("source_date") or x.get("report_date")})
             sp = sum(_to_float(x.get("spend")) or 0.0 for x in sub)
             clk = sum(_to_float(x.get("clicks")) or 0.0 for x in sub)
             imp = sum(_to_float(x.get("impressions")) or 0.0 for x in sub)
             conv = sum(_to_float(x.get("conversions")) or 0.0 for x in sub)
+            obs = len(distinct_dates)
             return {
                 "window": f"{s_iso}..{e_iso}",
-                "daysObserved": len(sub),
+                "expectedDays": expected_days,
+                "daysObserved": obs,
+                "completeWindow": obs >= expected_days,
                 "spend": sp,
+                "spendPerDay": _safe_div(sp, obs),
                 "clicks": clk,
                 "ctr": _safe_div(clk, imp),
                 "cpc": _safe_div(sp, clk),
@@ -595,36 +680,53 @@ def evaluate_post_action_outcomes(
                 "cpa": _safe_div(sp, conv),
             }
 
-        act_status = str(act.get("status") or "").lower()
-        if act_status not in ("executed", "succeeded"):
-            not_exec = {"applicable": False, "mature": False, "note": "Chưa thực thi live — không đánh giá hiệu quả sau thực thi."}
-            out_actions.append({**act, "evaluation_d1": not_exec, "evaluation_d3": not_exec, "evaluation_d7": not_exec})
-            continue
+        def build_horizon(days_n: int) -> dict[str, Any]:
+            if complete_post_days < days_n:
+                return {
+                    "applicable": True,
+                    "mature": False,
+                    "expectedDays": days_n,
+                    "completePostDays": complete_post_days,
+                    "anchorDate": act_date.isoformat(),
+                    "anchorSource": anchor_source,
+                    "excludedPartialActionDay": act_date.isoformat(),
+                    "note": f"Chưa đủ {days_n} ngày trọn vẹn sau ngày thực thi ({complete_post_days}/{days_n} ngày, đã loại ngày thao tác một phần {act_date.isoformat()}).",
+                }
+            post_w = window_stats(act_date + timedelta(days=1), act_date + timedelta(days=days_n), days_n)
+            pre_w = window_stats(act_date - timedelta(days=days_n), act_date - timedelta(days=1), days_n)
+            return {
+                **post_w,
+                "applicable": True,
+                "mature": True,
+                "anchorDate": act_date.isoformat(),
+                "anchorSource": anchor_source,
+                "excludedPartialActionDay": act_date.isoformat(),
+                "baselineEqualWindow": pre_w,
+                "baseline7d": window_stats(act_date - timedelta(days=7), act_date - timedelta(days=1), 7),
+                "caveat": "Quan sát đồng thời trên hai cửa sổ bằng nhau (đã loại ngày thao tác); không đồng nghĩa chứng minh quan hệ nhân quả do mùa vụ hoặc thay đổi đồng thời khác.",
+            }
 
-        baseline = window_stats(act_date - timedelta(days=7), act_date - timedelta(days=1))
-        d1 = window_stats(act_date, act_date + timedelta(days=1)) if elapsed >= 1 else {"mature": False, "note": "Chưa đủ 1 ngày quan sát"}
-        d3 = window_stats(act_date, act_date + timedelta(days=3)) if elapsed >= 3 else {"mature": False, "note": "Chưa đủ 3 ngày quan sát"}
-        d7 = window_stats(act_date, act_date + timedelta(days=7)) if elapsed >= 7 else {"mature": False, "note": "Chưa đủ 7 ngày quan sát"}
+        d1 = build_horizon(1)
+        d3 = build_horizon(3)
+        d7 = build_horizon(7)
+        d14 = build_horizon(14)
+        d30 = build_horizon(30)
 
-        if isinstance(d1, dict) and "daysObserved" in d1:
-            d1["mature"] = True
-            d1["baseline7d"] = baseline
-            d1["caveat"] = "Quan sát sau thời điểm ghi nhận hành động; không đồng nghĩa chứng minh quan hệ nhân quả."
-        if isinstance(d3, dict) and "daysObserved" in d3:
-            d3["mature"] = True
-            d3["baseline7d"] = baseline
-        if isinstance(d7, dict) and "daysObserved" in d7:
-            d7["mature"] = True
-            d7["baseline7d"] = baseline
-
-        if act.get("id") and elapsed >= 1:
+        if act.get("id") and complete_post_days >= 1:
             call_rpc(
                 "rpc/update_v7_action_evaluation",
                 token,
                 {"p_tenant_id": tenant, "p_action_id": act["id"], "p_d1": d1, "p_d3": d3, "p_d7": d7},
             )
             updated += 1
-        out_actions.append({**act, "evaluation_d1": d1, "evaluation_d3": d3, "evaluation_d7": d7})
+        out_actions.append({
+            **act,
+            "evaluation_d1": d1,
+            "evaluation_d3": d3,
+            "evaluation_d7": d7,
+            "evaluation_d14": d14,
+            "evaluation_d30": d30,
+        })
 
     return {
         "ok": True,
