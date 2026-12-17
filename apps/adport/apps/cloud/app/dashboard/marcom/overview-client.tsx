@@ -51,9 +51,7 @@ const OVERVIEW_CUSTOM_MODES: { id: string; label: string; groupBy: Dimension[]; 
   { id: 'source', label: 'Nguồn contact', groupBy: ['source'], metrics: ['c3', 'l4', 'l6', 'l8', 'collected_revenue', 'arpu_paid'] },
 ];
 const OVERVIEW_CUSTOM_ALLOWED: Dimension[] = ['product', 'market', 'page', 'platform', 'marketer', 'source'];
-const PRIORITY_AD_LIMIT = 5;
-
-function PriorityAdList({ kind, report, loading, error, context }: {
+function PriorityAdCount({ kind, report, loading, error, context }: {
   kind: 'bad' | 'good';
   report?: ReportBlock;
   loading: boolean;
@@ -61,10 +59,20 @@ function PriorityAdList({ kind, report, loading, error, context }: {
   context: BusinessContext;
 }) {
   const bad = kind === 'bad';
-  const rows = report?.rows ?? [];
-  const totalCount = report && !loading && !error ? (report.pagination?.totalRows ?? rows.length) : null;
+  const count = report && !loading && !error ? (report.pagination?.totalRows ?? report.rows.length) : null;
   return (
-    <div className="overview-ad-list" data-tone={kind}>
+    <Link
+      className="overview-ad-list"
+      data-tone={kind}
+      title="Xem danh sách quảng cáo trong báo cáo Hiệu quả Marketing"
+      href={buildReportHref('marketing', {
+        from: context.dateRange.from,
+        to: context.dateRange.to,
+        level: 'ad',
+        filters: context.filters,
+        kpiFilter: { mode: bad ? 'any_bad' : 'all_good' },
+      })}
+    >
       <div className="overview-ad-list-head">
         <div>
           <h3>
@@ -73,73 +81,13 @@ function PriorityAdList({ kind, report, loading, error, context }: {
           </h3>
           <p>{bad ? 'Có ít nhất một chỉ số KPI vượt ngưỡng cho phép.' : 'Tất cả chỉ số KPI áp dụng đều đạt ngưỡng mục tiêu.'}</p>
         </div>
-        {totalCount !== null && (
-          <span className="overview-ad-count">{totalCount}</span>
-        )}
+        <div className="overview-ad-total">
+          {loading ? <span className="overview-ad-total-state" role="status">Đang tải…</span>
+            : error ? <span className="overview-ad-total-state is-error" role="alert" title={error}>Lỗi tải</span>
+            : <><strong>{count ?? 0}</strong><span>quảng cáo</span></>}
+        </div>
       </div>
-      {loading ? (
-        <p className="overview-ad-state" role="status">Đang tải danh sách quảng cáo…</p>
-      ) : error ? (
-        <p className="overview-ad-state is-error" role="alert">{error}</p>
-      ) : rows.length > 0 ? (
-        <ul>
-          {rows.map((ad) => {
-            const adId = String(ad.ad);
-            const provider = ad.entityMeta?.provider;
-            const name = dimensionLabel('ad', ad);
-            return (
-              <li key={adId}>
-                <div className="overview-ad-list-title">
-                  <Link
-                    title={name}
-                    href={buildReportHref('marketing', {
-                      from: context.dateRange.from,
-                      to: context.dateRange.to,
-                      level: 'ad',
-                      filters: { ...context.filters, ad: [adId] },
-                    })}
-                  >
-                    {name}
-                  </Link>
-                  {(provider === 'meta' || provider === 'tiktok') && <PlatformBadge platform={provider} />}
-                </div>
-                {ad.entityMeta?.campaignLabel && ad.entityMeta.campaignLabel !== name && (
-                  <p className="overview-ad-campaign" title={ad.entityMeta.campaignLabel}>{ad.entityMeta.campaignLabel}</p>
-                )}
-                <dl className="overview-ad-metrics">
-                  <div>
-                    <dt>Chi phí</dt>
-                    <dd><BusinessValue row={ad} metric="spend" /></dd>
-                  </div>
-                  <div>
-                    <dt>C3</dt>
-                    <dd><BusinessValue row={ad} metric="c3" /></dd>
-                  </div>
-                  <div>
-                    <dt>Giá C3</dt>
-                    <dd><BusinessValue row={ad} metric="cost_per_c3" /></dd>
-                  </div>
-                  <div>
-                    <dt>DT thực thu</dt>
-                    <dd><BusinessValue row={ad} metric="attributed_revenue" /></dd>
-                  </div>
-                  <div>
-                    <dt>PL</dt>
-                    <dd><BusinessValue row={ad} metric="pl_pct" /></dd>
-                  </div>
-                  <div>
-                    <dt>ROAS</dt>
-                    <dd><BusinessValue row={ad} metric="business_roas" /></dd>
-                  </div>
-                </dl>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="overview-ad-state">Chưa có quảng cáo thuộc nhóm này trong kỳ đang chọn.</p>
-      )}
-    </div>
+    </Link>
   );
 }
 
@@ -269,7 +217,7 @@ export function OverviewClient({
     groupBy: ['ad'],
     includeFilterOptions: false,
     sort: { field: 'spend', direction: 'desc' },
-    pagination: { page: 1, pageSize: PRIORITY_AD_LIMIT },
+    pagination: { page: 1, pageSize: 1 },
   } : null;
   const badAds = useBusinessReport(priorityRequest && { ...priorityRequest, kpiFilter: { mode: 'any_bad' } }, businessRevision, 120);
   const goodAds = useBusinessReport(priorityRequest && { ...priorityRequest, kpiFilter: { mode: 'all_good' } }, businessRevision, 120);
@@ -441,15 +389,14 @@ export function OverviewClient({
         <div className="business-section-head">
           <div>
             <h2>Ưu tiên xử lý hôm nay</h2>
-            <p className="business-section-hint">Top {PRIORITY_AD_LIMIT} quảng cáo mỗi nhóm sắp xếp theo chi phí trong kỳ đang chọn.</p>
           </div>
           <Link href="/dashboard/marcom/optimization" className="btn btn-sm btn-ghost">
             Mở Tối ưu quảng cáo →
           </Link>
         </div>
         <div className="overview-ad-lists">
-          <PriorityAdList kind="bad" report={badAds.data} loading={badAds.loading} error={badAds.error} context={businessContext} />
-          <PriorityAdList kind="good" report={goodAds.data} loading={goodAds.loading} error={goodAds.error} context={businessContext} />
+          <PriorityAdCount kind="bad" report={badAds.data} loading={badAds.loading} error={badAds.error} context={businessContext} />
+          <PriorityAdCount kind="good" report={goodAds.data} loading={goodAds.loading} error={goodAds.error} context={businessContext} />
         </div>
       </section>
 

@@ -5044,3 +5044,15 @@ button.business-chip.is-active { background: #fff7ed; border-color: #f97316; col
     align-items: flex-start;
   }
 }
+
+/* Priority Ads — count-only overview cards */
+a.overview-ad-list { text-decoration: none; color: inherit; transition: box-shadow 120ms ease, transform 120ms ease; }
+a.overview-ad-list:hover { box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08); }
+a.overview-ad-list:focus-visible { outline: 2px solid #ea580c; outline-offset: 2px; }
+.overview-ad-list-head { align-items: center; padding: 1rem 1.15rem; border-bottom: 0; }
+.overview-ad-total { display: flex; flex-direction: column; align-items: flex-end; gap: 0.1rem; flex: 0 0 auto; }
+.overview-ad-total strong { font-size: 1.9rem; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; color: #166534; }
+.overview-ad-list[data-tone="bad"] .overview-ad-total strong { color: #b91c1c; }
+.overview-ad-total span { font-size: 0.72rem; font-weight: 600; color: #64748b; }
+.overview-ad-total-state { font-size: 0.8rem; font-weight: 600; color: #64748b; }
+.overview-ad-total-state.is-error { color: #b91c1c; }
