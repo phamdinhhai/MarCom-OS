@@ -1,5 +1,14 @@
 # Resume checkpoint — update each session
 
+## Checkpoint 2026-12-17 · MarCom OS V10.0 Track C & Isolated Gate B Preview Deployed (`1b99713`)
+
+- **Đã hoàn tất & đẩy lên VPS (`123.31.39.227` · `https://marcom.losa247.vn`):**
+  - Track A: [V10-0-audit-and-capability-matrix.md](../evidence/V10-0-audit-and-capability-matrix.md) (Meta `ads_management: granted` trên System User token `v27.0`, ABO VND; TikTok MCP chỉ đọc, `40105` trên `v1.3`).
+  - Track C: `v10-action-executor.ts` + `/api/marcom/v10/actions` (`7/7` Vitest PASS), `v7_workspace_engine.py` multi-level diagnosis + post-action `D1/D3/D7/D14/D30` (`29/29` Python PASS), `v6-ai-agent.ts` + `global-copilot.tsx` strict JSON / bounded payloads / prompt-injection filter / grounded `StructuredAiResponse` + 25-Q EDURA gold suite (`29/29` Vitest PASS), `tsc --noEmit` **0 lỗi**.
+  - Track B: Bản xem trước cô lập Gate B tại `https://marcom.losa247.vn/dashboard/marcom/v10-preview` (`marcom-engine` & `marcom-cloud` `active`, RAM trống `2.93 GB`, `mode: read_only`, không thay đổi `/dashboard/marcom/optimization`).
+  - Lưu ý vận hành VPS 4 GB RAM: luôn dừng tạm `marcom-cloud` + `marcom-engine` (với `trap` tự khởi động lại) + `RAYON_NUM_THREADS=1 NODE_OPTIONS="--max-old-space-size=1280"` khi chạy `next build` để tránh swap thrashing HDD (rút từ 35+ phút xuống `2.1m` compile + `71s` tsc).
+- **Việc tiếp theo:** Chờ Owner bấm **Allow** trên Chrome remote debugging để hoàn tất chụp ảnh 3 viewport (`1440×900`, `1280×800`, `768×1024`) + duyệt **Gate B** ([V10-0-gate-b-review-package.md](../evidence/V10-0-gate-b-review-package.md)) trước khi chạy Gate C.
+
 ## Checkpoint 2026-12-15 · VPS Development Baseline Operational (`123.31.39.227` · `https://marcom.losa247.vn`)
 
 - Đã thiết lập đầy đủ môi trường phát triển chính trên VPS `123.31.39.227` (`ubuntu-2vcpu-4gb-1-0ui6p`):

@@ -1,5 +1,20 @@
 # Current state — handoff snapshot
 
+## 2026-12-17 · MarCom OS V10.0 Track C (Execution Boundary, AI Accuracy, Post-Action Eval) & Isolated Gate B Preview (`1b99713`) · REVIEW
+
+- Đã hoàn tất **Track A (Audit + Live Capability Matrix)**, **Track C (Backend Execution Boundary, AI Accuracy & Post-Action Evaluation)** và triển khai bản xem trước cô lập **Gate B** tại **`https://marcom.losa247.vn/dashboard/marcom/v10-preview`** (giữ nguyên 100% trang sản xuất `/dashboard/marcom/optimization` và giữ mặc định `mode: read_only`, không thực thi bất kỳ lệnh ghi live nào):
+  1. **Ma trận khả năng ghi thực tế (Live Read-Only Probe trên VPS Vault):**
+     - **Meta Ads (`0bf5a035-1a02-4b66-94af-874b55dc7416`):** MCP có 40 tool đọc (`0` tool ghi), nhưng System User token hiện tại **đã có quyền `ads_management: granted`** qua Graph API `v27.0` (xác minh chiến dịch `EDA95` chạy ABO, ngân sách ở Ad Set theo đơn vị VND không thập phân).
+     - **TikTok Ads (`128d553c-69a9-40fa-8189-01526b27adba`):** Official MCP chỉ đọc (`31` tool đọc), token OAuth MCP trả `code: 40105` trên Marketing API `v1.3` — khóa ghi trung thực cho đến khi Owner gắn Native TikTok Marketing API `v1.3` write token.
+  2. **Track C — Execution Service, Multi-Level Diagnosis, Post-Action D1–D30 & AI Accuracy:**
+     - `apps/adport/apps/cloud/lib/cloud/v10-action-executor.ts` + `/api/marcom/v10/actions`: live capability matrix, execution policy (`read_only` mặc định, trần `±20%`, `50tr đ/ngày`, `5 thao tác/ngày`, `360 phút` cooldown, Kill Switch), live Meta state preview, kiểm tra ABO/CBO & từ chối sửa ngân sách cấp Ad kèm `suggestedBudgetOwner`, phê duyệt gắn `payloadHash` 15 phút, idempotency và đọc lại xác minh (`executed_verified`).
+     - `apps/web/v7_workspace_engine.py`: chẩn đoán đa cấp (`account`/`campaign`/`adset`/`ad`/`tracking`) không bịa C3/doanh thu xuống Ad con; nâng cấp `evaluate_post_action_outcomes` neo theo ngày thực thi đã xác minh, loại ngày thao tác một phần, đếm ngày quan sát phân biệt cho `D1/D3/D7/D14/D30`.
+     - `apps/adport/apps/cloud/lib/cloud/v6-ai-agent.ts` + `components/v7/global-copilot.tsx`: từ chối JSON tham số lỗi thay vì `{}` (`parseToolArgumentsStrict`), giới hạn payload bằng JSON hợp lệ có `_meta` thay vì `.slice()` (`boundStructuredPayload`), lọc prompt injection + PII (`sanitizeUntrustedText`), và hiển thị `StructuredAiResponse` (`kpi_strip`, `comparison_table`) bám dữ liệu tool thật.
+  3. **Track B — Bản xem trước cô lập Gate B (`/dashboard/marcom/v10-preview`):**
+     - Đủ 5 phân khu (`Tối ưu quảng cáo` table-first với 4 cấp + `Mã Tracking`, bộ lọc tách biệt, cột `Tối ưu` ghim phải, ngăn `Chi tiết` 4 tab và hộp thoại `Xem trước` trực tiếp; `Việc cần xử lý` master-detail; `Kế hoạch tối ưu`; `Quy tắc tự động` AND/OR + Dry-Run dữ liệu thật; `Lịch sử & kết quả` kèm Ma trận khả năng thực thi).
+- **Kiểm thử & Deploy VPS (`1b99713`):** Python `pytest` **29/29 PASS** (`test_v10_optimization.py` + `test_v81_performance.py`), TypeScript Vitest **36/36 PASS** (`v10-action-executor.test.ts` 7/7 + `v10-ai-accuracy-gold.test.ts` 29/29 gồm bộ 25 câu hỏi vàng EDURA), `tsc --noEmit` **0 lỗi**, `next build` trên VPS **PASS** (`2.1m` compile + `71s` tsc sau khi giải phóng RAM vật lý), `marcom-engine` (`4173`) & `marcom-cloud` (`3110`) đều `active` (`2,931 MB` RAM trống). Chi tiết tại [V10-0-gate-b-review-package.md](../evidence/V10-0-gate-b-review-package.md).
+- **Cổng chặn hiện tại:** Chờ Owner bấm **Allow** hộp thoại Chrome remote debugging để chụp tự động 3 kích thước màn hình (`1440×900`, `1280×800`, `768×1024`) và phê duyệt chính thức **Gate B** trước khi chuyển sang Gate C.
+
 ## 2026-12-15 · Dedicated VPS Provisioning & Development Runtime (`123.31.39.227` · `https://marcom.losa247.vn`) · OPERATIONAL
 
 - Đã khởi tạo trọn vẹn môi trường phát triển chính trên VPS riêng **Bizfly Cloud `123.31.39.227` (`ubuntu-2vcpu-4gb-1-0ui6p`, Ubuntu 26.04 LTS, 2 vCPU, 3.8 GiB RAM, 4 GiB swap, 38 GB disk / 27 GB trống)** theo đúng chỉ dẫn *Dedicated VPS Initialization & Development Execution Directive* & phê duyệt public HTTPS của Chủ sở hữu:
