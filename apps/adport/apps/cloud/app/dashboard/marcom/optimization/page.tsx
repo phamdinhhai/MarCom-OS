@@ -1,33 +1,36 @@
-import { headers } from 'next/headers';
-import { sessionPrincipal } from '@/lib/cloud/auth';
+import type { Metadata } from 'next';
 import { resolveDatePreset } from '@/lib/cloud/ads-metric-catalog';
-import { resolveV5EngineConfig } from '@/lib/marcom-v5';
-import { fetchV6Sources, queryV6Optimization } from '@/lib/marcom-v6';
-import { OptimizationClient } from './optimization-client';
+import { sessionPrincipal } from '@/lib/cloud/auth';
+import {
+  getV10CapabilityMatrix,
+  getV10ExecutionPolicy,
+  listV10ActionLedger,
+} from '@/lib/cloud/v10-action-executor';
+import { OptimizationWorkspaceV10 } from '@/components/v10/optimization-workspace-v10';
+
+export const metadata: Metadata = {
+  title: 'Trung tâm Tối ưu Quảng cáo — MarCom OS',
+};
 
 export const dynamic = 'force-dynamic';
 
 export default async function OptimizationPage() {
   const principal = await sessionPrincipal();
-  const h = await headers();
-  const config = resolveV5EngineConfig(principal.organizationId, h.get('host'));
   const range = resolveDatePreset('30d');
 
-  const [optData, srcData] = config
-    ? await Promise.all([
-        queryV6Optimization(config, { dateRange: range }).catch(() => null),
-        fetchV6Sources(config).catch(() => null),
-      ])
-    : [null, null];
-
-  const kpis = ((srcData as { kpiTargets?: Array<Record<string, unknown>> } | null)?.kpiTargets) ?? [];
+  const [capabilities, policy, ledger] = await Promise.all([
+    getV10CapabilityMatrix(principal.organizationId).catch(() => []),
+    Promise.resolve(getV10ExecutionPolicy()),
+    Promise.resolve(listV10ActionLedger(principal.organizationId)),
+  ]);
 
   return (
-    <OptimizationClient
-      initialData={optData}
-      initialKpis={kpis}
+    <OptimizationWorkspaceV10
       initialFrom={range.from}
       initialTo={range.to}
+      initialCapabilities={capabilities}
+      initialPolicy={policy}
+      initialLedger={ledger}
     />
   );
 }

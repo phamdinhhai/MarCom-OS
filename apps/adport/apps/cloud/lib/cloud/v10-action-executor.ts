@@ -135,7 +135,7 @@ let capabilityCache: { organizationId: string; checkedAtMs: number; rows: V10Pro
 
 function ensureVaultDir(): void {
   const dir = vaultDir();
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  if (!existsSync(/*turbopackIgnore: true*/ dir)) mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true });
 }
 
 function sha256Hex(value: unknown): string {
@@ -157,8 +157,9 @@ export function fromMetaMinorUnits(raw: unknown, currency: string): number | nul
 
 export function getV10ExecutionPolicy(): V10ExecutionPolicy {
   try {
-    if (existsSync(policyFile())) {
-      const parsed = JSON.parse(readFileSync(policyFile(), 'utf8')) as Partial<V10ExecutionPolicy>;
+    const pf = policyFile();
+    if (existsSync(/*turbopackIgnore: true*/ pf)) {
+      const parsed = JSON.parse(readFileSync(/*turbopackIgnore: true*/ pf, 'utf8')) as Partial<V10ExecutionPolicy>;
       return {
         mode: parsed.mode === 'manual_approval' || parsed.mode === 'rule_auto' ? parsed.mode : 'read_only',
         killSwitchActive: Boolean(parsed.killSwitchActive),
@@ -210,7 +211,7 @@ export function updateV10ExecutionPolicy(patch: Partial<V10ExecutionPolicy>): V1
     updatedAt: new Date().toISOString(),
   };
   ensureVaultDir();
-  writeFileSync(policyFile(), JSON.stringify(next, null, 2), { mode: 0o600 });
+  writeFileSync(/*turbopackIgnore: true*/ policyFile(), JSON.stringify(next, null, 2), { mode: 0o600 });
   return next;
 }
 
@@ -221,8 +222,9 @@ interface V10LedgerState {
 
 function readLedger(): V10LedgerState {
   try {
-    if (existsSync(ledgerFile())) {
-      const parsed = JSON.parse(readFileSync(ledgerFile(), 'utf8')) as Partial<V10LedgerState>;
+    const lf = ledgerFile();
+    if (existsSync(/*turbopackIgnore: true*/ lf)) {
+      const parsed = JSON.parse(readFileSync(/*turbopackIgnore: true*/ lf, 'utf8')) as Partial<V10LedgerState>;
       return {
         drafts: Array.isArray(parsed.drafts) ? parsed.drafts : [],
         receipts: Array.isArray(parsed.receipts) ? parsed.receipts : [],
@@ -240,7 +242,7 @@ function writeLedger(state: V10LedgerState): void {
     drafts: state.drafts.slice(-150),
     receipts: state.receipts.slice(-300),
   };
-  writeFileSync(ledgerFile(), JSON.stringify(trimmed, null, 2), { mode: 0o600 });
+  writeFileSync(/*turbopackIgnore: true*/ ledgerFile(), JSON.stringify(trimmed, null, 2), { mode: 0o600 });
 }
 
 export function listV10ActionLedger(organizationId: string): { drafts: V10ActionDraft[]; receipts: V10ExecutionReceipt[] } {
