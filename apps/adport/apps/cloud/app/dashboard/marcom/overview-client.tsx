@@ -235,6 +235,7 @@ export function OverviewClient({
   }, [contextKey, saleScope, customGroupBy]);
 
   const [sectionSort, setSectionSort] = useState<Record<string, { field: string; direction: 'asc' | 'desc' }>>({});
+  const [adsDetailsOpen, setAdsDetailsOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!validRange) return;
@@ -284,11 +285,12 @@ export function OverviewClient({
   }, [activePlatforms, activeAccountIds, dateFrom, dateTo, compareRange, validRange]);
 
   useEffect(() => {
+    if (!adsDetailsOpen) return;
     const t = setTimeout(() => {
       void refresh();
-    }, 120);
+    }, 80);
     return () => clearTimeout(t);
-  }, [refresh]);
+  }, [refresh, adsDetailsOpen]);
 
   const totals = accountData?.totals ?? {};
   const currency = typeof totals.currency === 'string' ? totals.currency : 'VND';
@@ -595,7 +597,12 @@ export function OverviewClient({
       />
 
       {/* 6–9. Four Preserved Final Overview Sections in a Clean Collapsible Group (Owner Decision 1) */}
-      <details className="business-panel" style={{ marginTop: 4 }}>
+      <details
+        className="business-panel"
+        style={{ marginTop: 4 }}
+        open={adsDetailsOpen}
+        onToggle={(e) => setAdsDetailsOpen(e.currentTarget.open)}
+      >
         <summary
           className="business-section-head"
           style={{ cursor: 'pointer', listStyle: 'none', marginBottom: 0 }}

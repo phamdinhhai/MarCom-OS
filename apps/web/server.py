@@ -3,6 +3,7 @@
 import argparse
 import base64
 import csv
+import gzip
 import hashlib
 import hmac
 import json
@@ -1911,8 +1912,18 @@ class Dashboard(BaseHTTPRequestHandler):
     def send(self, status, payload=b"", content_type="text/html; charset=utf-8", **headers):
         if isinstance(payload, str):
             payload = payload.encode()
+        use_gzip = (
+            len(payload) >= 2048
+            and "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+            and "Content_Encoding" not in headers
+        )
+        if use_gzip:
+            payload = gzip.compress(payload, compresslevel=5)
         self.send_response(status)
         self.send_header("Content-Type", content_type)
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
@@ -2420,7 +2431,7 @@ class Dashboard(BaseHTTPRequestHandler):
                     sync_interval_minutes=int(payload.get("syncIntervalMinutes") or 5),
                     min_date_cutoff=payload.get("minDateCutoff") if "minDateCutoff" in payload else "2026-09-01",
                 )
-                invalidate_v6_cache(expected_tenant)
+                invalidate_v6_cache(expected_tenant, soft=True)
                 return self.json(200, json_safe(res))
             except (KeyError, ValueError) as exc:
                 return self.json(400, {"error": f"Invalid V6 sync parameters: {exc}"})

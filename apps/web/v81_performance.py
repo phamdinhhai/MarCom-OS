@@ -91,15 +91,36 @@ FACT_FIELDS = (
 )
 
 _V81_CACHE_LOCK = threading.Lock()
-_V81_LOAD_LOCK = threading.Lock()
-_V81_SNAPSHOT_CACHE: dict[tuple[str, str, str, str], tuple[float, dict]] = {}
+_V81_KEY_LOCKS: dict[tuple[str, str, str, str], threading.Lock] = {}
+_V81_SNAPSHOT_CACHE: dict[tuple[str, str, str, str], tuple[float, bool, dict]] = {}
+_V81_REVALIDATING: set[tuple[str, str, str, str]] = set()
 _V81_CACHE_TTL_SEC = 900.0
+_V81_STALE_MAX_SEC = 1800.0
 _V81_CACHE_MAX_ENTRIES = 16
 
 
-def invalidate_v81_cache(tenant: str | None = None) -> None:
-    """Clear V8.1 prepared window snapshots whenever upstream sync or policy writes occur."""
+def _get_key_lock(cache_key: tuple[str, str, str, str]) -> threading.Lock:
     with _V81_CACHE_LOCK:
+        lock = _V81_KEY_LOCKS.get(cache_key)
+        if lock is None:
+            lock = threading.Lock()
+            _V81_KEY_LOCKS[cache_key] = lock
+        return lock
+
+
+def invalidate_v81_cache(tenant: str | None = None, *, soft: bool = False) -> None:
+    """Invalidate V8.1 prepared window snapshots.
+
+    When soft=True (periodic background Sheets/Ads sync), existing snapshots are marked stale
+    and refreshed asynchronously on next read (stale-while-revalidate) so users never hit a
+    multi-second cold-cache stall every 5 minutes.
+    """
+    with _V81_CACHE_LOCK:
+        if soft:
+            for key, (loaded_at, _stale, bundle) in list(_V81_SNAPSHOT_CACHE.items()):
+                if tenant is None or key[0] == tenant:
+                    _V81_SNAPSHOT_CACHE[key] = (loaded_at, True, bundle)
+            return
         if tenant is None:
             _V81_SNAPSHOT_CACHE.clear()
         else:
@@ -111,11 +132,7 @@ def _load_prepared_window(fetch, token, tenant, start, end, cutoff):
     """Fetch, prepare, and cache a live tenant reporting window (bypassed for custom test fetchers)."""
     use_cache = fetch is fetch_paginated
     cache_key = (tenant, start, end, cutoff)
-    if use_cache:
-        with _V81_CACHE_LOCK:
-            hit = _V81_SNAPSHOT_CACHE.get(cache_key)
-            if hit and (time.monotonic() - hit[0]) < _V81_CACHE_TTL_SEC:
-                return hit[1], True
+    now_mono = time.monotonic()
 
     def build():
         data = _fetch_inputs(fetch, token, tenant, start, end, cutoff)
@@ -192,20 +209,53 @@ def _load_prepared_window(fetch, token, tenant, start, end, cutoff):
             "coverage": coverage, "platform_days": platform_days, "snapshot": snapshot,
         }
 
+    def store_bundle(bundle: dict) -> None:
+        with _V81_CACHE_LOCK:
+            if len(_V81_SNAPSHOT_CACHE) >= _V81_CACHE_MAX_ENTRIES and cache_key not in _V81_SNAPSHOT_CACHE:
+                oldest = min(_V81_SNAPSHOT_CACHE, key=lambda k: _V81_SNAPSHOT_CACHE[k][0])
+                _V81_SNAPSHOT_CACHE.pop(oldest, None)
+            _V81_SNAPSHOT_CACHE[cache_key] = (time.monotonic(), False, bundle)
+
+    def spawn_background_refresh() -> None:
+        with _V81_CACHE_LOCK:
+            if cache_key in _V81_REVALIDATING:
+                return
+            _V81_REVALIDATING.add(cache_key)
+
+        def _bg():
+            try:
+                with _get_key_lock(cache_key):
+                    store_bundle(build())
+            except Exception:
+                pass
+            finally:
+                with _V81_CACHE_LOCK:
+                    _V81_REVALIDATING.discard(cache_key)
+
+        threading.Thread(target=_bg, daemon=True, name="v81-swr-refresh").start()
+
+    if use_cache:
+        with _V81_CACHE_LOCK:
+            hit = _V81_SNAPSHOT_CACHE.get(cache_key)
+            if hit:
+                loaded_at, is_stale, cached_bundle = hit
+                age = now_mono - loaded_at
+                if not is_stale and age < _V81_CACHE_TTL_SEC:
+                    return cached_bundle, True
+                if age < _V81_STALE_MAX_SEC:
+                    spawn_background_refresh()
+                    return cached_bundle, True
+
     if not use_cache:
         return build(), False
 
-    with _V81_LOAD_LOCK:
+    with _get_key_lock(cache_key):
         with _V81_CACHE_LOCK:
             hit = _V81_SNAPSHOT_CACHE.get(cache_key)
-            if hit and (time.monotonic() - hit[0]) < _V81_CACHE_TTL_SEC:
-                return hit[1], True
+            if hit and not hit[1] and (time.monotonic() - hit[0]) < _V81_CACHE_TTL_SEC:
+                return hit[2], True
         bundle = build()
-        with _V81_CACHE_LOCK:
-            if len(_V81_SNAPSHOT_CACHE) >= _V81_CACHE_MAX_ENTRIES:
-                oldest = min(_V81_SNAPSHOT_CACHE, key=lambda k: _V81_SNAPSHOT_CACHE[k][0])
-                _V81_SNAPSHOT_CACHE.pop(oldest, None)
-            _V81_SNAPSHOT_CACHE[cache_key] = (time.monotonic(), bundle)
+        store_bundle(bundle)
         return bundle, False
 
 
@@ -346,18 +396,14 @@ def _fetch_inputs(fetch, token, tenant, start, end, cutoff):
     }
     cutoff_next = (date.fromisoformat(cutoff) + timedelta(days=1)).isoformat()
     if fetch is fetch_paginated:
-        # Split OR into two partial-indexed queries so PostgreSQL avoids Seq Scan across 101k+ rows.
+        # Fetch only verified_source_date events across the window in parallel; observed_snapshot_change
+        # events are fetched ONLY for the contacts inside this window (avoids scanning 31k+ historical
+        # snapshot rows whose observed_at is the latest sync timestamp!).
         requests["events_verified"] = (
             "v_contact_level_events",
             "contact_key,level_code,event_kind,occurred_at,observed_at,evidence",
             "contact_key,level_code",
             {**tenant_filter, "event_kind": "eq.verified_source_date", "occurred_at": [f"gte.{start}", f"lte.{cutoff}"]},
-        )
-        requests["events_observed"] = (
-            "v_contact_level_events",
-            "contact_key,level_code,event_kind,occurred_at,observed_at,evidence",
-            "contact_key,level_code",
-            {**tenant_filter, "event_kind": "eq.observed_snapshot_change", "observed_at": [f"gte.{start}", f"lt.{cutoff_next}"]},
         )
     else:
         requests["events"] = (
@@ -377,7 +423,50 @@ def _fetch_inputs(fetch, token, tenant, start, end, cutoff):
     if fetch is fetch_paginated:
         with ThreadPoolExecutor(max_workers=6) as executor:
             data = dict(executor.map(fetch_input, requests.items()))
-        data["events"] = data.pop("events_verified", []) + data.pop("events_observed", [])
+        # Fetch observed_snapshot_change strictly for contacts in this window (150 keys/chunk in parallel)
+        window_contact_keys = sorted({
+            str(row.get("contact_key") or "")
+            for row in data["contacts"]
+            if re.fullmatch(r"[\w:./@+\-=]+", str(row.get("contact_key") or ""))
+        })
+        obs_chunks = [window_contact_keys[i:i + 150] for i in range(0, len(window_contact_keys), 150)]
+        contacts = {row["contact_key"]: row for row in data["contacts"]}
+        additional_keys = sorted({
+            p["contact_key"] for p in data["payments"]
+            if _window(p, "paid_at", start, end) and p["contact_key"] not in contacts
+            and re.fullmatch(r"[\w:./@+\-=]+", str(p.get("contact_key") or ""))
+        })
+        add_chunks = [additional_keys[i:i + 150] for i in range(0, len(additional_keys), 150)]
+
+        def fetch_obs_chunk(chunk):
+            return fetch(
+                token,
+                "v_contact_level_events",
+                "contact_key,level_code,event_kind,occurred_at,observed_at,evidence",
+                "contact_key,level_code",
+                **tenant_filter,
+                event_kind="eq.observed_snapshot_change",
+                observed_at=[f"gte.{start}", f"lt.{cutoff_next}"],
+                contact_key=f"in.({','.join(chunk)})",
+            )
+
+        def fetch_add_chunk(chunk):
+            return fetch(
+                token, "v_business_contacts", CONTACT_FIELDS, "contact_key",
+                **tenant_filter, contact_key=f"in.({','.join(chunk)})",
+            )
+
+        events_observed = []
+        if obs_chunks or add_chunks:
+            with ThreadPoolExecutor(max_workers=6) as executor:
+                obs_futs = [executor.submit(fetch_obs_chunk, ch) for ch in obs_chunks]
+                add_futs = [executor.submit(fetch_add_chunk, ch) for ch in add_chunks]
+                for fut in obs_futs:
+                    events_observed.extend(fut.result())
+                for fut in add_futs:
+                    data["contacts"].extend(fut.result())
+        data["events"] = data.pop("events_verified", []) + events_observed
+        return data
     else:
         data = dict(map(fetch_input, requests.items()))
 

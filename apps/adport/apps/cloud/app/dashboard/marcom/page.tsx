@@ -14,7 +14,6 @@ import {
   marcomAnalyticsUrl,
   marcomTenantIdForOrganization,
 } from '@/lib/marcom-analytics';
-import { queryV5Ads, resolveV5EngineConfig } from '@/lib/marcom-v5';
 import { OverviewClient } from './overview-client';
 
 export const metadata = { title: 'Overview' };
@@ -34,32 +33,15 @@ export default async function MarcomAnalyticsPage({
 
   // V5.0 Internal Single-User Meta & TikTok Ads Intelligence Overview
   if (isSingleUserMode(process.env.MARCOM_ANALYTICS_ORIGIN, hostHeader)) {
-    const v5Config = resolveV5EngineConfig(tenant.organizationId, hostHeader);
     const range = resolveDatePreset('30d');
-    let initialAccountData = null;
-    let initialCampaignData = null;
-    let initialAdData = null;
-    let initialPlatformData = null;
-    if (v5Config) {
-      const base = {
-        platforms: ['meta', 'tiktok'] as ['meta', 'tiktok'],
-        dateRange: range,
-        includeBusinessMetrics: false,
-        includeTimeSeries: false,
-      };
-      [initialAccountData, initialCampaignData, initialAdData, initialPlatformData] = await Promise.all([
-        queryV5Ads(v5Config, { ...base, entityLevel: 'account', groupBy: 'entity', pagination: { page: 1, pageSize: 20 } }).catch(() => null),
-        queryV5Ads(v5Config, { ...base, entityLevel: 'campaign', groupBy: 'entity', pagination: { page: 1, pageSize: 10 } }).catch(() => null),
-        queryV5Ads(v5Config, { ...base, entityLevel: 'ad', groupBy: 'entity', pagination: { page: 1, pageSize: 8 } }).catch(() => null),
-        queryV5Ads(v5Config, { ...base, entityLevel: 'account', groupBy: 'platform', pagination: { page: 1, pageSize: 5 } }).catch(() => null),
-      ]);
-    }
+    // The 4 lower platform/account/campaign/ad blocks live inside a collapsed <details> panel;
+    // avoid blocking SSR HTML with 4 heavy /reporting/v5/query calls — OverviewClient lazy-loads them on expand.
     return (
       <OverviewClient
-        initialAccountData={initialAccountData}
-        initialCampaignData={initialCampaignData}
-        initialAdData={initialAdData}
-        initialPlatformData={initialPlatformData}
+        initialAccountData={null}
+        initialCampaignData={null}
+        initialAdData={null}
+        initialPlatformData={null}
         initialFrom={range.from}
         initialTo={range.to}
       />

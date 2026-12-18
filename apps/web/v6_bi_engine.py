@@ -30,7 +30,7 @@ _V6_DATASET_CACHE: dict[str, tuple[float, dict[str, list[dict]]]] = {}
 _V6_CACHE_TTL_SEC = 900.0
 
 
-def invalidate_v6_cache(tenant: str | None = None) -> None:
+def invalidate_v6_cache(tenant: str | None = None, *, soft: bool = False) -> None:
     with _V6_CACHE_LOCK:
         if tenant:
             _V6_DATASET_CACHE.pop(tenant, None)
@@ -38,7 +38,7 @@ def invalidate_v6_cache(tenant: str | None = None) -> None:
             _V6_DATASET_CACHE.clear()
     try:
         from v81_performance import invalidate_v81_cache
-        invalidate_v81_cache(tenant)
+        invalidate_v81_cache(tenant, soft=soft)
     except Exception:
         pass
 
