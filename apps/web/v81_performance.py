@@ -90,7 +90,7 @@ FACT_FIELDS = (
     "conversions,conversion_value,leads,purchases,video_views,thruplay,engagements,messages_started,extra_metrics,ingested_at"
 )
 
-_V81_CACHE_LOCK = threading.Lock()
+_V81_CACHE_LOCK = threading.RLock()
 _V81_KEY_LOCKS: dict[tuple[str, str, str, str], threading.Lock] = {}
 _V81_SNAPSHOT_CACHE: dict[tuple[str, str, str, str], tuple[float, bool, dict]] = {}
 _V81_REVALIDATING: set[tuple[str, str, str, str]] = set()
@@ -235,6 +235,7 @@ def _load_prepared_window(fetch, token, tenant, start, end, cutoff):
         threading.Thread(target=_bg, daemon=True, name="v81-swr-refresh").start()
 
     if use_cache:
+        stale_bundle = None
         with _V81_CACHE_LOCK:
             hit = _V81_SNAPSHOT_CACHE.get(cache_key)
             if hit:
@@ -243,8 +244,10 @@ def _load_prepared_window(fetch, token, tenant, start, end, cutoff):
                 if not is_stale and age < _V81_CACHE_TTL_SEC:
                     return cached_bundle, True
                 if age < _V81_STALE_MAX_SEC:
-                    spawn_background_refresh()
-                    return cached_bundle, True
+                    stale_bundle = cached_bundle
+        if stale_bundle is not None:
+            spawn_background_refresh()
+            return stale_bundle, True
 
     if not use_cache:
         return build(), False
